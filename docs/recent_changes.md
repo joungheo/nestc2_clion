@@ -21,6 +21,10 @@
 
 ---
 
+### 2026-11-30 ubuntu2 — vtalib-systolic `EVTA_WGT_CHUNK`(1×1 conv weight를 입력 블록 묶음으로), run 비용 모델 runsim
+- **바뀐 것:** `vtalib-zcu102-systolic/lib/Bundle/VTABundle.cpp`: 한 번에 다 못 읽는 1×1 conv의 weight를 입력 블록 q개씩(8 KB 행) 읽는다(Resnet50 conv5의 add가 붙은 1×1: 256 B 행 8,192개 → 8 KB 행). 7개 모델 conv dump byte 동일, Resnet50 / Resnet50Tv 62.26 → 59.29 / 61.69 → 58.71 ms, 나머지 같음. `EVTA_WGT_CHUNK=0`이면 예전. 같은 파일에 `EVTA_ACC_KMOD`(기본 0, 결과·시간 같음)도 들어간다. 새 비용 모델 `vtalib-zcu102-systolic/tests/runsim.py`([evta_runsim.md](evta_runsim.md)).
+- **다른 쪽이 할 일:** `실행 파일 다시 빌드` (systolic vtalib을 쓰는 build dir: 보드 `build_sys*`, `build_multievtax4_sys*`, PC `build_pc*`)
+
 ### 2026-11-27 ubuntu2 — 하드웨어 판 관리: `build_info.txt`(make bin), tag `hw-*`, 보관 dir 실행 파일 세트, `old_vtalib.sh`
 - **바뀐 것:**
   - 네 하드웨어 트리(systolic, multi4, single, multi2)의 Makefile이 `utils/hwver/build_info.sh`를 부른다. HLS / Vivado 시작 때 소스 commit stamp를 남기고, `.bin` 옆에 `<이름>.build_info.txt`를 쓴다.

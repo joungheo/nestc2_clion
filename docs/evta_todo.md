@@ -36,7 +36,7 @@ CNN은 CPU에 남은 일이 거의 없다. 더 빨라지려면 EVTA 자체(sched
 | 보드 `_sys*` 실행 파일 다시 빌드 (ALU 확장 vtalib) | 끝 (11-22, PC cross build 37 bundle × 3) |
 | 확장 없는 bitstream의 CPU 정수 softmax가 느림 (36.9 ms) | 보류. `_alux3`가 기본이면 필요 없다 |
 | `vta/vtalib`(HLS bitstream용)에 `EVTA_CONV_BURST`, `EVTA_LOAD_AHEAD` 없음 | 보류. HLS bitstream을 다시 쓸 때만 |
-| 보드 fail2ban IP 확인 | 남음 |
+| 보드 fail2ban IP 확인 | fail2ban 설치(11-27), 외부 비밀번호 로그인 IP 확인은 남음([board_security.md](board_security.md)) |
 | PC onnx venv 시험 | 끝 (`~/.venvs/onnxeval`, `float_ref_cnn.py`) |
 | `-vta-round-shift`를 다른 모델에도 기본으로 할지 | 남음 (지금 MobileNetV2, DeiT만) |
 | CNN 네 모델의 데이터셋 정확도 | 끝 (`evta_accuracy.md`) |

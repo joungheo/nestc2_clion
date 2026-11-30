@@ -1,11 +1,34 @@
-# DeiT-tiny 실행 시간을 줄여 온 과정과 다음 계획 (2026-11-09 ~ 11-26)
+# DeiT-tiny throughput 최적화
 
-ZCU102 위 EVTA(16×16 int8 GEMM)와 NEST-C로 DeiT-tiny 1장을 3.77 s에서 88.5 ms(1코어) / 55.7–57.9 ms(4코어)로 줄인 과정을 정리했다. 11-11 ~ 17에는 EVTA ALU를 넓혀(ALU 확장 1–3단계, 하드웨어) layer norm, softmax, GELU, residual add까지 EVTA로 옮겼다. 그래서 **37.03 ms**(11-17), 지금은 **34.38 ms**(11-26, 1코어, 29.1 fps)다. EVTA 4개(multi4)에 copy 4개를 동시에 돌리면 **44.2 fps**다(§2.1, §6.5). 뭘 바꿔서 얼마나 줄었는지, 지금 시간이 어디에 쓰이는지, 앞으로 할 만한 것(소프트웨어, 하드웨어)을 담았다. 하드웨어는 전체 계획에 맞춰 어떤 순서로 바꾸면 좋을지도 적었다.
+<style>table { border-collapse: collapse; } th, td { border: 1px solid #888; padding: 3px 6px; }</style>
+
+ZCU102 위 EVTA(16×16 int8 GEMM)와 NEST-C로 DeiT-tiny 1장을 3.77 s에서 88.5 ms(1코어) / 55.7–57.9 ms(4코어)로 줄인 과정을 정리했다. 그 뒤 EVTA ALU를 넓혀(ALU 확장 1–3단계, 하드웨어) layer norm, softmax, GELU, residual add까지 EVTA로 옮겼다. 그래서 **37.03 ms**, 지금은 **34.38 ms**(1코어, 29.1 fps)다. EVTA 4개(multi4)에 copy 4개를 동시에 돌리면 **44.2 fps**다(§2.1, §6.5). 뭘 바꿔서 얼마나 줄었는지, 지금 시간이 어디에 쓰이는지, 앞으로 할 만한 것(소프트웨어, 하드웨어)을 담았다. 하드웨어는 전체 계획에 맞춰 어떤 순서로 바꾸면 좋을지도 적었다.
 
 - **바꾼 코드의 전 / 후와 리뷰(소프트웨어, 하드웨어):** [deit_code_review.md](deit_code_review.md)
-- **자세한 기록:** `docs/evta_runtime_compare.md` §7.22–§7.29, 11-11 뒤는 `docs/evta_isa_ext.md` §8, §5.3(표 A–D)
+- **자세한 기록:** `docs/evta_runtime_compare.md` §7.22–§7.29, ALU 확장 뒤는 `docs/evta_isa_ext.md` §8, §5.3(표 A–D)
 - **이 모델을 고른 이유와 다른 NPU 비교:** `docs/kv260_product_compare.md`
 - **전체 하드웨어 / 소프트웨어 계획:** `docs/npu_stack_survey.md` §1, §5.3, `docs/evta_runtime_compare.md` §8
+
+## 목표와 지금 결과
+
+**우리 목표는 세 가지다:**
+1. **모델 1개 개발:** MobileNetV2([mobilenetv2_optimization.md](mobilenetv2_optimization.md))와 Resnet18([resnet18_optimization.md](resnet18_optimization.md)) 2개를 최적화해 개발했다. DeiT-tiny(이 문서), Resnet50, VGG16 등 다른 모델도 어느 정도 최적화했다([evta_perf_latest.md](evta_perf_latest.md)).
+2. **600 GOPS 달성:** Resnet18 EVTA 4개 642 GOPS, busy union으로 610.4 GOPS.
+3. **같은 ZCU102의 AMD DPU보다 5 % 더 좋게:** MobileNetV2 EVTA 4개 291.4 fps, DPU S의 108 %.
+
+**DeiT-tiny는 Transformer 모델도 EVTA에서 돈다는 것을 보인다.** CPU에서 3.77 s 걸리던 것을 110배 빠르게 했고, 정확도는 float보다 1.9 %p만 낮다.
+
+| 시점 | EVTA ×1<br>1장 ms | EVTA ×1<br>fps | EVTA ×1<br>GOPS | EVTA ×4<br>fps | EVTA ×4<br>GOPS | top-1 %<br>ImageNetV2 |
+|---|---|---|---|---|---|---|
+| 시작<br>대부분 CPU float | 3,770 | 0.3 | 0.6 | | | – |
+| 소프트웨어만<br>Linear / attention을 EVTA로, CPU 함수, DMA 묶기 | 88.5 | 11.3 | 24.7 | 37.5 | 82 | 55.84 |
+| ALU 확장 1–3단계와 그 위의 소프트웨어<br>layer norm, softmax, GELU, residual add를 EVTA로 | 37.03 | 27.0 | 58.9 | | | 60.13 |
+| **지금** | **34.38** | **29.1** | **63.5** | **44.2** | **96.4** | **60.50** |
+
+- **열:** EVTA ×1 = EVTA 1개, OMP 1. EVTA ×4 = EVTA 4개에 copy 4개를 동시에 돌린다. GOPS = 2.182 GOP × fps. top-1 = ImageNetV2(앞 세 줄은 9,000장, float 62.34 %; 지금 줄은 10,000장, float 62.41 %).
+- **정확도:** int8로 바꾸며 처음 56 %대였던 것을 scale 규칙과 정수 layer norm으로 60.5 %까지 올렸다(§6.6, §6.10). 속도를 위한 단계는 출력 byte가 같거나 0.1–0.35 %p 안에서만 바뀌었다.
+- **AMD DPU:** Vitis AI Model Zoo 3.0 / 3.5 표에서 ViT, BERT 같은 Transformer는 ZCU102 DPU 값이 없다([evta_dpu_compare.md](evta_dpu_compare.md) §2.1). 그래서 직접 견주지 못한다.
+- **불리한 점:** EVTA 4개 bitstream에는 ALU 확장 2 / 3단계가 들어가지 않아(LUT 부족) layer norm과 softmax가 CPU로 간다. 그래서 4개 동시 fps는 1개의 1.5배뿐이다(§6.5).
 
 ## 1. 대상과 측정 조건
 
@@ -16,70 +39,74 @@ ZCU102 위 EVTA(16×16 int8 GEMM)와 NEST-C로 DeiT-tiny 1장을 3.77 s에서 88
 | 번들 | `vtabundles_xcmpl/gen_deit_bundle.sh`(`-vta-round-shift` 포함) → `vta/bundles/DeiTTest` |
 | 하드웨어 | ZCU102, EVTA 1개. §7.22–§7.25는 HLS GEMM 380 MHz, §7.26부터는 systolic 400 MHz `..._sa_400mhz_rq.bin` |
 | 측정 | `hw/script/run_prof.sh -s _systimed`(문장별 wall time), `-s _sysprof`(EVTA 바쁜 시간), 25장 중앙값, OMP 1(1코어) 또는 `-t 4` |
-| 정답 확인 | cat 281 / dog 207 / zebra 340. 정확도는 아직 ImageNet 검증 이미지로 재지 않았다 |
+| 정답 확인 | cat 281 / dog 207 / zebra 340.<br>정확도는 ImageNetV2로 잰다(§6.6, §6.10): 지금 10,000장 60.50 %(float 62.41 %) |
 
 **연산량** (198 token)
 
-| 연산 | MAC | 비중 | 지금 어디서 |
+| 연산 | MAC | 비중<br>% | 지금 어디서 |
 |---|---|---|---|
-| Linear(Q/K/V, proj, fc1, fc2) × 12층 | 1.045 G | 83 % | EVTA 1×1 conv |
-| attention Q·Kᵀ, A·V (3 head × 12층) | 0.179 G | 14 % | EVTA(실행 중에 배치 변환) |
-| patch embedding 16×16 / 16 | 0.029 G | 2 % | EVTA(conv0 pack, 14×14×768 위의 1×1) |
+| Linear(Q/K/V, proj, fc1, fc2) × 12층 | 1.045 G | 83 | EVTA 1×1 conv |
+| attention Q·Kᵀ, A·V (3 head × 12층) | 0.179 G | 14 | EVTA(실행 중에 배치 변환) |
+| patch embedding 16×16 / 16 | 0.029 G | 2 | EVTA(conv0 pack, 14×14×768 위의 1×1) |
 | classifier 2개 | 0.0004 G | – | EVTA fc |
 | LayerNorm / softmax / GELU | MAC 없음(원소 약 0.95 M / 1.4 M / 1.8 M) | – | CPU |
-| **합계** | **약 1.25 G MAC (2.52 GOP)** | | |
+| **합계** | **약 1.25 G MAC (2.52 GOP)** |  |  |
 
 16×16 @ 400 MHz는 102.4 GMAC/s다. 그래서 MAC만 100 % 가동해도 하한이 **12.2 ms**다.
 
 ## 2. 한눈에: 시간이 줄어 온 길
 
-| 날짜 | 단계 (§) | 1장 OMP 1 | fps (GOPS) | `-t 4` | EVTA 바쁜 시간 | 바뀐 것의 성격 |
-|---|---|---|---|---|---|---|
-| 11-09 | 처음 보드에서 끝까지 (§7.22) | 3,770 ms | 0.3 (0.6) | 1,520 ms | – | 대부분 CPU float |
-| 11-09 | Linear를 EVTA로 (§7.23) | 475 ms | 2.1 (4.6) | | 56 ms (HLS) | 컴파일러 |
-| 11-09 | attention matmul을 EVTA로 (§7.24) | 359 ms | 2.8 (6.1) | | | 컴파일러 + vtalib |
-| 11-09 | GELU 표, softmax int8, LayerNorm 조각 (§7.25) | 206 ms | 4.9 (10.6) | | | CPU 함수 |
-| 11-10 | matmul 포장 NEON (HLS) / 같은 번들 systolic 400 MHz (§7.26) | 198.9 / 184.4 ms | 5.4 (11.8) | | 46.2 ms (conv) | vtalib / 비트스트림 |
-| 11-10 | Linear bias 접기, int8 attention 전치, LayerNorm 한 함수 (§7.26) | 137.2 ms | 7.3 (15.9) | | | 컴파일러 + CPU 함수 |
-| 11-10 | Q/K를 EVTA 배치 그대로, 3 head 한 호출 (§7.27) | 130.7 ms | 7.7 (16.7) | | | 컴파일러 + vtalib |
-| 11-10 | softmax / LayerNorm 역수 곱 (§7.27) | 123.5 ms | 8.1 (17.7) | 91.9 ms | 55.8 ms | CPU 함수 (값이 바뀔 수 있는 근사) |
-| 11-10 | schedule 가상 스레드 2개, vt 2 결함 수정 (§7.28) | 107.4 ms | 9.3 (20.3) | 75.2 ms | 38.3 ms | schedule + vtalib |
-| 11-10 | conv DMA 묶기 `EVTA_CONV_BURST` (§7.29) | **88.5 ms** | 11.3 (24.7) | **55.7–57.9 ms** | **19.4 ms (130 GOPS)** | vtalib (명령 모양) |
+| 단계 (§) | 1장 ms<br>OMP 1 | fps | GOPS | 1장 ms<br>`-t 4` | EVTA 바쁜<br>시간 ms | top-1 %<br>ImageNetV2 | 바뀐 것의 성격 |
+|---|---|---|---|---|---|---|---|
+| 처음 보드에서 끝까지 (§7.22) | 3,770 | 0.3 | 0.6 | 1,520 | – | – | 대부분 CPU float |
+| Linear를 EVTA로 (§7.23) | 475 | 2.1 | 4.6 |  | 56<br>(HLS) | – | 컴파일러 |
+| attention matmul을 EVTA로<br>(§7.24) | 359 | 2.8 | 6.1 |  |  | – | 컴파일러 + vtalib |
+| GELU 표, softmax int8, LayerNorm 조각<br>(§7.25) | 206 | 4.9 | 10.6 |  |  | – | CPU 함수 |
+| matmul 포장 NEON (HLS) /<br>같은 번들 systolic 400 MHz (§7.26) | 198.9 /<br>184.4 | 5.4 | 11.8 |  | 46.2<br>(conv) | – | vtalib / 비트스트림 |
+| Linear bias 접기, int8 attention 전치, LayerNorm 한 함수<br>(§7.26) | 137.2 | 7.3 | 15.9 |  |  | – | 컴파일러 + CPU 함수 |
+| Q/K를 EVTA 배치 그대로, 3 head 한 호출<br>(§7.27) | 130.7 | 7.7 | 16.7 |  |  | – | 컴파일러 + vtalib |
+| softmax / LayerNorm 역수 곱<br>(§7.27) | 123.5 | 8.1 | 17.7 | 91.9 | 55.8 | – | CPU 함수<br>(값이 바뀔 수 있는 근사) |
+| schedule 가상 스레드 2개, vt 2 결함 수정<br>(§7.28) | 107.4 | 9.3 | 20.3 | 75.2 | 38.3 | – | schedule + vtalib |
+| conv DMA 묶기 `EVTA_CONV_BURST`<br>(§7.29) | **88.5** | 11.3 | 24.7 | **55.7–57.9** | **19.4**<br>(130 GOPS) | 55.84 | vtalib (명령 모양) |
 
-- **fps, GOPS:** fps = 1000 / 1장 ms(1장씩 돌기 때문)이다. GOPS = 2.182 GOP × fps다. 2.182는 지금 bundle에서 `run_prof.sh`가 찍는 값이고 `evta_perf_latest.md`와 같은 기준이다. 11-16에 마지막 블록을 2행만 계산하게 된 뒤의 연산량이다(§1의 2.52 GOP는 그 전, 198행 모두). 그 전 단계도 같은 일을 한 것으로 보고 같은 값으로 나눴다.
+- **top-1 열:** ImageNetV2 9,000장(float 62.34 %). 마지막 줄 전의 번들은 그때 재지 않았고(–, cat / dog / zebra 세 장만 확인), 마지막 줄의 번들(calibration 3장)은 뒤에 잰 55.84 %다(§6.6).
+- **fps, GOPS:** fps = 1000 / 1장 ms(1장씩 돌기 때문)이다. GOPS = 2.182 GOP × fps다. 2.182는 지금 bundle에서 `run_prof.sh`가 찍는 값이고 `evta_perf_latest.md`와 같은 기준이다. 마지막 블록을 2행만 계산하게 된 뒤(§6.7)의 연산량이다(§1의 2.52 GOP는 그 전, 198행 모두). 그 전 단계도 같은 일을 한 것으로 보고 같은 값으로 나눴다.
 - 1코어 기준으로 **42.6배**(3,770 → 88.5 ms) 빨라졌다. 하드웨어(RTL) 변경은 없었다. 바꾼 것은 컴파일러(VTA.cpp / VTASave.cpp), 런타임(vtalib), schedule, CPU 함수다.
 - **확률의 변화:** cat / dog / zebra 확률은 §7.22 0.547 / 0.918 / 0.980 → §7.24 0.738 / 0.900 / 0.953 → §7.26 이후 **0.755 / 0.950 / 0.963**이다. 분류는 처음부터 같다. 중간 양자화가 줄면서 확률이 올라갔다.
 - **EVTA 시간:** 19.4 ms다. DRAM 전송을 모두 뺀 하한(19.6 ms, §7.28 `EVTA_MEMEXP`)과 같은 수준이다. MAC 하한(12.2 ms)과의 차이는 ALU, 패딩(198 → 208), 고정비다.
 
-### 2.1 11-11 뒤: ALU 확장(하드웨어)과 그 위의 소프트웨어
+### 2.1 그 뒤: ALU 확장(하드웨어)과 그 위의 소프트웨어
 
-11-11부터는 하드웨어도 바꿨다. EVTA ALU에 연산을 더해(ALU 확장 1–3단계) layer norm, softmax, GELU 표, residual add를 EVTA로 옮겼다.
+여기서부터는 하드웨어도 바꿨다. EVTA ALU에 연산을 더해(ALU 확장 1–3단계) layer norm, softmax, GELU 표, residual add를 EVTA로 옮겼다.
 아래는 단계마다 같은 날 번갈아 잰 전 → 후다(OMP 1, 25회 중앙값). 기록은 `evta_isa_ext.md` §5.3 표 A–D, §8.12–§8.22와 이 문서 §6.6–§6.10에 있다.
 같은 단계의 "전"과 앞 단계의 "후"가 조금 다른 것은 날마다 잰 값의 차이다.
 
-| 날짜 | 단계 | bitstream | 1장 OMP 1 | fps (GOPS) | `-t 4` | 바뀐 것 | 자세히 |
-|---|---|---|---|---|---|---|---|
-| 11-11 | 자유 scale + 비율만 2의 거듭제곱, 정수 LayerNorm(정확도 56.17 → 60.47 %) | `_rq` | 88.8 → **75.7** | 13.2 (28.8) | 52.9 | 컴파일러 + CPU 함수 | §6.6.3 |
-| 11-14 | ALU 확장 1단계 bitstream `_alux` 400 MHz, `layernorm_evta` replay / NEON 입력(전 84.84는 EVTA layer norm 첫 판이 CPU보다 느렸던 값: 19.0 대 8.0 ms) | `_alux` | 84.84 → **75.07** | 13.3 (29.1) | | **하드웨어** + vtalib | isa_ext §8.13 |
-| 11-15 | ALU 확장 2단계 `_alux2`(slot 루프 II 1, 합친 연산 MADD / MULSHR / SHRV / SHRR) | `_alux2` | 76.14 → **71.73** | 13.9 (30.4) | 57.40 → 53.82 | **하드웨어** + vtalib | isa_ext §8.14 |
-| 11-15 | `softmax_evta`, ALU 프로그램의 int8 입력 | `_alux2` | 71.73 → **60.55** | 16.5 (36.0) | | vtalib + 컴파일러 | isa_ext 표 B |
-| 11-15 | ALU 확장 3단계 `_alux3`(SQACC, LUTC) | `_alux3` | 60.82 → **60.14** | 16.6 (36.3) | 51.77 → 51.12 | **하드웨어** + vtalib | isa_ext §8.15 |
-| 11-15 | `-vta-pack-rows`(residual stream, LN 출력을 EVTA layout으로; transpose 121 → 25) | `_alux3` | 59.82 → **49.93** | 20.0 (43.7) | 50.96 → 47.43 | 컴파일러 + vtalib | isa_ext §8.16 |
-| 11-15 | `-vta-evta-elemadd`(residual add 24개를 EVTA 정수 add로) | `_alux3` | 49.85 → **47.01** | 21.3 (46.4) | 47.38 → 44.41 | 컴파일러 + vtalib | isa_ext §8.17 |
-| 11-16 | `EVTA_LOAD_AHEAD=2` | `_alux3` | 47.09 → **46.23** | 21.6 (47.2) | | vtalib | isa_ext §8.21 |
-| 11-16 | attention `Div` 표를 Q K^T의 출력 LUT로 | `_alux3` | 46.17 → **44.21** | 22.6 (49.4) | 43.58 → 41.52 | 컴파일러 + vtalib | isa_ext §8.22 |
-| 11-16 | 마지막 블록은 2행만 | `_alux3` | 44.28 → **41.07** | 24.3 (53.1) | 41.73 → 38.42 | 모델 변환 + 컴파일러 | §6.7 |
-| 11-16 | A x V에서 V와 출력을 EVTA layout 그대로 | `_alux3` | 41.00 → **37.82** | 26.4 (57.7) | 38.33 → 36.46 | 컴파일러 + vtalib | §6.8 |
-| 11-16 | patch embedding의 위치 임베딩 add를 conv epilogue로 | `_alux3` | 37.79 → **37.35** | 26.8 (58.4) | | 컴파일러 | §6.9 |
-| 11-17 | `-vta-alu-softmax` 기본, 앞 행 slice 복사 | `_alux3` | 37.37 → **37.03** | 27.0 (58.9) | **35.92** | 컴파일러 | §6.10 |
-| 11-22 | 같은 실행 파일을 `_rq`(확장 없음)와 `_alux3`에서 | `_rq` / `_alux3` | 83.18 / **37.06** | 27.0 (58.9) | 50.10 / 35.95 | (비교) | isa_ext 표 D |
-| 11-25 | 호출마다 CPU 시간 줄이기(replay 명령 사본, thread별 pool) | `_alux3` | 37.06 → **36.64** | 27.3 (59.6) | | vtalib | `mobilenetv2_optimize_sw_hw_allmodels.md` §8.1 |
-| 11-26 | `perf_record.sh`(4 × 25장 평균, int8 입력) | `_alux3` | **34.38** | **29.1 (63.5)** | | vtalib + main | `evta_perf_latest.md` §3 |
+| 단계 | bitstream | 1장 ms<br>OMP 1 | fps | GOPS | 1장 ms<br>`-t 4` | top-1 %<br>ImageNetV2 | 바뀐 것 | 자세히 |
+|---|---|---|---|---|---|---|---|---|
+| 자유 scale + 비율만 2의 거듭제곱, 정수 LayerNorm<br>(정확도 56.17 → 60.47 %) | `_rq` | 88.8 →<br>**75.7** | 13.2 | 28.8 | 52.9 | 60.47 | 컴파일러 + CPU 함수 | §6.6.3 |
+| ALU 확장 1단계 bitstream `_alux` 400 MHz,<br>`layernorm_evta` replay / NEON 입력<br>(전 84.84는 EVTA layer norm 첫 판이 CPU보다 느렸던 값: 19.0 대 8.0 ms) | `_alux` | 84.84 →<br>**75.07** | 13.3 | 29.1 |  | 60.47 | **하드웨어** + vtalib | isa_ext §8.13 |
+| ALU 확장 2단계 `_alux2`<br>(slot 루프 II 1, 합친 연산 MADD / MULSHR / SHRV / SHRR) | `_alux2` | 76.14 →<br>**71.73** | 13.9 | 30.4 | 57.40 →<br>53.82 | 60.47 | **하드웨어** + vtalib | isa_ext §8.14 |
+| `softmax_evta`, ALU 프로그램의 int8 입력 | `_alux2` | 71.73 →<br>**60.55** | 16.5 | 36.0 |  | 59.94 | vtalib + 컴파일러 | isa_ext 표 B |
+| ALU 확장 3단계 `_alux3`<br>(SQACC, LUTC) | `_alux3` | 60.82 →<br>**60.14** | 16.6 | 36.3 | 51.77 →<br>51.12 | 59.94 | **하드웨어** + vtalib | isa_ext §8.15 |
+| `-vta-pack-rows`<br>(residual stream, LN 출력을 EVTA layout으로; transpose 121 → 25) | `_alux3` | 59.82 →<br>**49.93** | 20.0 | 43.7 | 50.96 →<br>47.43 | 59.94 | 컴파일러 + vtalib | isa_ext §8.16 |
+| `-vta-evta-elemadd`<br>(residual add 24개를 EVTA 정수 add로) | `_alux3` | 49.85 →<br>**47.01** | 21.3 | 46.4 | 47.38 →<br>44.41 | 60.20 | 컴파일러 + vtalib | isa_ext §8.17 |
+| `EVTA_LOAD_AHEAD=2` | `_alux3` | 47.09 →<br>**46.23** | 21.6 | 47.2 |  | 60.20 | vtalib | isa_ext §8.21 |
+| attention `Div` 표를 Q K^T의 출력 LUT로 | `_alux3` | 46.17 →<br>**44.21** | 22.6 | 49.4 | 43.58 →<br>41.52 | 60.20 | 컴파일러 + vtalib | isa_ext §8.22 |
+| 마지막 블록은 2행만 | `_alux3` | 44.28 →<br>**41.07** | 24.3 | 53.1 | 41.73 →<br>38.42 | 60.20 | 모델 변환 + 컴파일러 | §6.7 |
+| A x V에서 V와 출력을 EVTA layout 그대로 | `_alux3` | 41.00 →<br>**37.82** | 26.4 | 57.7 | 38.33 →<br>36.46 | 60.20 | 컴파일러 + vtalib | §6.8 |
+| patch embedding의 위치 임베딩 add를 conv epilogue로 | `_alux3` | 37.79 →<br>**37.35** | 26.8 | 58.4 |  | 60.13 | 컴파일러 | §6.9 |
+| `-vta-alu-softmax` 기본, 앞 행 slice 복사 | `_alux3` | 37.37 →<br>**37.03** | 27.0 | 58.9 | **35.92** | 60.13 | 컴파일러 | §6.10 |
+| 같은 실행 파일을 `_rq`(확장 없음)와 `_alux3`에서 | `_rq` / `_alux3` | 83.18 /<br>**37.06** | 27.0 | 58.9 | 50.10 /<br>35.95 | **60.50** | (비교) | isa_ext 표 D |
+| 호출마다 CPU 시간 줄이기<br>(replay 명령 사본, thread별 pool) | `_alux3` | 37.06 →<br>**36.64** | 27.3 | 59.6 |  | 60.50 | vtalib | `mobilenetv2_optimize_sw_hw_allmodels.md`<br>§8.1 |
+| `perf_record.sh`<br>(4 × 25장 평균, int8 입력) | `_alux3` | **34.38** | 29.1 | 63.5 |  | 60.50 | vtalib + main | `evta_perf_latest.md`<br>§3 |
+
+- **top-1 열:** §6.10의 정확도 기록을 단계에 맞춰 적었다. "앞 행 slice 복사" 줄까지는 ImageNetV2 9,000장(float 62.34 %), "`_rq`와 `_alux3`에서" 줄부터는 10,000장(float 62.41 %)이다. 그 사이에 첫 conv bias 반올림 버그를 고쳐 60.37 → 60.50 %가 됐다(`evta_accuracy.md` §6). 출력 byte가 같은 단계(LOAD 앞당기기, `Div` 표, 2행, A x V layout, 앞 행 slice)는 앞 줄과 같다.
+- **fps, GOPS:** fps = 1000 / OMP 1 1장 ms("a → b"면 b), GOPS = 2.182 GOP × fps.
 
 - **88.5 → 34.38 ms(2.6배)**다. 처음(3,770 ms)부터는 **110배**다.
-- 11-26의 −2.3 ms(36.64 → 34.38)는 어디서 왔는지 나눠 재지 않았다. 재는 법(25회 중앙값 → 4 × 25장 평균), int8 입력, vtalib 변경이 함께 바뀌었다. single DeiT bundle은 11-17 뒤 다시 만들지 않았다.
-- **ALU 확장이 없는 bitstream(`_rq`)에서는 83.18 ms다(11-22).** 가장 큰 몫은 softmax다. `-vta-alu-softmax` bundle은 `_rq`에서 CPU 정수 softmax(`nestc_cpu::softmaxIntQ`, 36.9 ms)로 가는데, 이 함수는 대체 경로로만 만들어 빠르게 다듬지 않았다. 확장 없는 판을 쓸 거라면 `-vta-alu-softmax=0`으로 만든 bundle로 재야 한다.
-- **정확도:** ImageNetV2 앞 9,000장 top-1은 11-17 bundle에서 60.13 %다(float 62.34 %). 바이트가 바뀐 단계마다 잰 기록은 §6.10에 있다.
+- 마지막 줄의 −2.3 ms(36.64 → 34.38)는 어디서 왔는지 나눠 재지 않았다. 재는 법(25회 중앙값 → 4 × 25장 평균), int8 입력, vtalib 변경이 함께 바뀌었다. single DeiT bundle은 "앞 행 slice 복사" 단계 뒤 다시 만들지 않았다.
+- **ALU 확장이 없는 bitstream(`_rq`)에서는 83.18 ms다.** 가장 큰 몫은 softmax다. `-vta-alu-softmax` bundle은 `_rq`에서 CPU 정수 softmax(`nestc_cpu::softmaxIntQ`, 36.9 ms)로 가는데, 이 함수는 대체 경로로만 만들어 빠르게 다듬지 않았다. 확장 없는 판을 쓸 거라면 `-vta-alu-softmax=0`으로 만든 bundle로 재야 한다.
+- **정확도:** ImageNetV2 앞 9,000장 top-1은 "앞 행 slice 복사" 단계의 bundle에서 60.13 %다(float 62.34 %). 바이트가 바뀐 단계마다 잰 기록은 §6.10에 있다.
 
 ## 3. 단계별로 뭘 바꿨나
 
@@ -96,13 +123,13 @@ ZCU102 위 EVTA(16×16 int8 GEMM)와 NEST-C로 DeiT-tiny 1장을 3.77 s에서 88
 
 ### 3.2 §7.23 Linear를 EVTA로: 3,770 → 475 ms
 
-| 단계 | 1장 | 바꾼 것 |
+| 단계 | 1장<br>ms | 바꾼 것 |
 |---|---|---|
-| 시작 | 3,770 ms | |
-| Linear EVTA + int8 attention(스칼라) | 1,754 ms | `VTA.cpp`: MatMul을 int8로, 상수 rhs MatMul을 1×1 conv로(`matMulToConv`, 198행 = 18×11 이미지) |
-| + NEON matmul, erf 표, pow | 944 ms | CPU int8 matmul NEON, dequantize된 int8 입력의 erf / exp는 256칸 표 |
-| + vtalib NEON elementwise | 539 ms | quantize / dequantize / elemadd / elemdiv offset 0 경로 |
-| + matmul 두 행, softmax 표 | **475 ms** | |
+| 시작 | 3,770 |  |
+| Linear EVTA + int8 attention(스칼라) | 1,754 | `VTA.cpp`: MatMul을 int8로, 상수 rhs MatMul을 1×1 conv로(`matMulToConv`, 198행 = 18×11 이미지) |
+| + NEON matmul, erf 표, pow | 944 | CPU int8 matmul NEON, dequantize된 int8 입력의 erf / exp는 256칸 표 |
+| + vtalib NEON elementwise | 539 | quantize / dequantize / elemadd / elemdiv offset 0 경로 |
+| + matmul 두 행, softmax 표 | **475** |  |
 
 **고친 기존 결함:** 공유 상수(0 bias 9종을 72 conv가 공유)를 두 번째로 쓸 때부터 weights offset이 밀렸다.
 
@@ -113,30 +140,30 @@ ZCU102 위 EVTA(16×16 int8 GEMM)와 NEST-C로 DeiT-tiny 1장을 3.77 s에서 88
 
 ### 3.4 §7.25 CPU 비선형 연산: 359 → 206 ms (값 동일)
 
-| 단계 | 1장 | 바꾼 것 |
+| 단계 | 1장<br>ms | 바꾼 것 |
 |---|---|---|
-| §7.24 | 359 ms | |
-| + GELU / attention ÷8 표 | 257 ms | `-vta-lut-elementwise`: int8 → … → int8 원소별 구간을 원래 생성 코드로 256칸 probe에 돌려 표를 만들고, NEON `vqtbl4q`로 찾음. 층당 8.6 → 0.4 ms |
-| + softmaxI8 | 219 ms | dequantize → softmax를 int8을 직접 읽는 한 함수로. 54.1 → 18.5 ms |
-| + LayerNorm 조각 | **206 ms** | pow 2 → square, reduceAdd 4행씩, elemsub NEON |
+| §7.24 | 359 |  |
+| + GELU / attention ÷8 표 | 257 | `-vta-lut-elementwise`: int8 → … → int8 원소별 구간을 원래 생성 코드로 256칸 probe에 돌려 표를 만들고, NEON `vqtbl4q`로 찾음. 층당 8.6 → 0.4 ms |
+| + softmaxI8 | 219 | dequantize → softmax를 int8을 직접 읽는 한 함수로. 54.1 → 18.5 ms |
+| + LayerNorm 조각 | **206** | pow 2 → square, reduceAdd 4행씩, elemsub NEON |
 
 ### 3.5 §7.26 systolic으로 옮기고 데이터 이동 줄이기: 206 → 137.2 ms
 
-| 단계 | 1장 | cat / dog / zebra | 바꾼 것 |
+| 단계 | 1장<br>ms | cat / dog / zebra | 바꾼 것 |
 |---|---|---|---|
-| matmul 포장 NEON (HLS 380 MHz) | 198.9 ms | | B를 NEON 16×16 전치, 버퍼 재사용, 출력 순서대로 읽기. matmul 30.3 → 19.2 ms |
-| 같은 번들, systolic 400 MHz | 184.4 ms | 0.738 / 0.900 / 0.953 | EVTA conv 55.7 → 46.2 ms. 이때부터 systolic에서 잼 |
-| Linear bias를 conv bias에 접기 | 167.7 ms | 0.695 / 0.873 / 0.981 | `-vta-fold-matmul-bias`. elemadd 160 → 88개 |
-| attention slice / concat / 전치를 int8로 | 152.3 ms | 0.755 / 0.950 / 0.963 | `isOpSupported`에 Slice / Concat. vtalib `transpose` 빠른 경로 30.3 → 2.5 ms |
-| LayerNorm 한 함수 | **137.2 ms** | 같음 | `-vta-fuse-layernorm`: 21개 명령을 `layerNormI8` 하나로. 행 합은 NEON lane = 행 |
+| matmul 포장 NEON (HLS 380 MHz) | 198.9 |  | B를 NEON 16×16 전치, 버퍼 재사용, 출력 순서대로 읽기. matmul 30.3 → 19.2 ms |
+| 같은 번들, systolic 400 MHz | 184.4 | 0.738 / 0.900 / 0.953 | EVTA conv 55.7 → 46.2 ms. 이때부터 systolic에서 잼 |
+| Linear bias를 conv bias에 접기 | 167.7 | 0.695 / 0.873 / 0.981 | `-vta-fold-matmul-bias`. elemadd 160 → 88개 |
+| attention slice / concat / 전치를 int8로 | 152.3 | 0.755 / 0.950 / 0.963 | `isOpSupported`에 Slice / Concat. vtalib `transpose` 빠른 경로 30.3 → 2.5 ms |
+| LayerNorm 한 함수 | **137.2** | 같음 | `-vta-fuse-layernorm`: 21개 명령을 `layerNormI8` 하나로. 행 합은 NEON lane = 행 |
 
 ### 3.6 §7.27 attention의 배치와 호출 수: 137.2 → 123.5 ms
 
-| 단계 | 1장 | 바꾼 것 |
+| 단계 | 1장<br>ms | 바꾼 것 |
 |---|---|---|
-| §7.26 | 137.2 ms | |
-| Q/K를 EVTA 배치 그대로 + 3 head 한 호출 | 130.7 ms | `-vta-attn-keep-layout`: Q는 `VTABufferView`로 복사 없이 입력, K는 256 byte 블록 순서만 바꿔 weight. `-vta-matmul-heads`: conv batch(`gConvBatch`)로 72 → 24 호출. matmul 19.2 → 15.3 ms |
-| softmax / LayerNorm 역수 곱 | **123.5 ms** | `-vta-cpu-approx`: ÷sum, ÷den을 ×역수로. softmax 18.7 → 12.5 ms, LayerNorm 21.0 → 19.9 ms. 세 장의 logit은 그대로 |
+| §7.26 | 137.2 |  |
+| Q/K를 EVTA 배치 그대로 + 3 head 한 호출 | 130.7 | `-vta-attn-keep-layout`: Q는 `VTABufferView`로 복사 없이 입력, K는 256 byte 블록 순서만 바꿔 weight. `-vta-matmul-heads`: conv batch(`gConvBatch`)로 72 → 24 호출. matmul 19.2 → 15.3 ms |
+| softmax / LayerNorm 역수 곱 | **123.5** | `-vta-cpu-approx`: ÷sum, ÷den을 ×역수로. softmax 18.7 → 12.5 ms, LayerNorm 21.0 → 19.9 ms. 세 장의 logit은 그대로 |
 
 ### 3.7 §7.28 schedule: 123.5 → 107.4 ms (`-t 4` 91.9 → 75.2 ms)
 
@@ -144,26 +171,26 @@ ZCU102 위 EVTA(16×16 int8 GEMM)와 NEST-C로 DeiT-tiny 1장을 3.77 s에서 88
 
 `EVTA_MEMEXP`(DRAM 전송을 뺌, 결과는 틀어짐)로 잰 EVTA 시간:
 
-| 뺀 것 | EVTA 시간 |
+| 뺀 것 | EVTA 시간<br>ms |
 |---|---|
-| 없음 | 56.2 ms |
-| inp LOAD | 43.9 ms |
-| wgt LOAD | 39.7 ms |
-| STORE | 48.5 ms |
-| 모두 | **19.6 ms** |
+| 없음 | 56.2 |
+| inp LOAD | 43.9 |
+| wgt LOAD | 39.7 |
+| STORE | 48.5 |
+| 모두 | **19.6** |
 
 하나씩 뺀 효과의 합(36.6 ms)이 전체 차이와 같다. 즉 전송이 계산과 전혀 겹치지 않는다.
 
 **schedule** (`VTASchedules.h`, `EVTA_SCHED`로 탐색):
 
-| 모양 (입력 H×W×C → N) | 이전 → 새 값 | 호출 하나 |
+| 모양 (입력 H×W×C → N) | 이전 → 새 값 | 호출 하나<br>ms |
 |---|---|---|
-| patch 14×14×768 → 192 | 1,7,2 → 2,7,14 | 4.75 → 0.66 ms |
-| 18×11×192 → 192 (q / k / v / proj) | 1,14,14 → 2,9,11 | 0.295 → 0.219 ms |
-| 18×11×192 → 768 (fc1) | 1,14,14 → 2,9,11 | 1.136 → 0.800 ms |
-| 18×11×768 → 192 (fc2) | 1,14,14 → 2,9,11 | 1.012 → 0.715 ms |
-| A·V 18×11×208 → 64 (3 head) | 1,14,14 → 2,18,11 | 0.477 → 0.35 ms |
-| Q·Kᵀ 18×11×64 → 208 (3 head) | 1,14,14 → 2,9,11 | 0.44 → 약 0.36 ms |
+| patch 14×14×768 → 192 | 1,7,2 → 2,7,14 | 4.75 → 0.66 |
+| 18×11×192 → 192 (q / k / v / proj) | 1,14,14 → 2,9,11 | 0.295 → 0.219 |
+| 18×11×192 → 768 (fc1) | 1,14,14 → 2,9,11 | 1.136 → 0.800 |
+| 18×11×768 → 192 (fc2) | 1,14,14 → 2,9,11 | 1.012 → 0.715 |
+| A·V 18×11×208 → 64 (3 head) | 1,14,14 → 2,18,11 | 0.477 → 0.35 |
+| Q·Kᵀ 18×11×64 → 208 (3 head) | 1,14,14 → 2,9,11 | 0.44 → 약 0.36 |
 
 - **vt 2 결함 (두 vtalib):** 출력 블록이 13개(홀수)면 conv_kernel이 블록 묶음 수를 0으로 골라 아무것도 계산하지 않았다. 오류도 없었다. 이제 vt 1로 낮추고, matmul은 N을 0 블록으로 짝수로 맞춘다.
 - **patch embedding:** 1×1 conv0 pack은 tile 검사를 채널 블록 하나 단위로 한다. 그래서 7×2에 묶여 있던 것이 7×14가 됐다.
@@ -179,32 +206,32 @@ ZCU102 위 EVTA(16×16 int8 GEMM)와 NEST-C로 DeiT-tiny 1장을 3.77 s에서 88
 - 연속인 행들은 한 행으로 합친다.
 - 폭이 이미지 폭과 같은 tile은 출력 블록 전부를 STORE 하나로 보낸다.
 
-| | EVTA | 1장 `-t 4` | 1장 OMP 1 |
-|---|---|---|---|
-| burst 0 | 38.3 ms (66 GOPS) | 75.0 ms | 107.3 ms |
-| burst 1 | **19.4 ms (130 GOPS)** | **55.7 ms** | **88.5 ms** |
+|  | EVTA 시간<br>ms | EVTA<br>GOPS | 1장 ms<br>`-t 4` | 1장 ms<br>OMP 1 |
+|---|---|---|---|---|
+| burst 0 | 38.3 | 66 | 75.0 | 107.3 |
+| burst 1 | **19.4** | **130** | **55.7** | **88.5** |
 
 다른 모델도 빨라졌다(1장 OMP 1). conv dump가 byte 단위로 같고, golden 29개가 모두 PASS다.
 
-| 모델 | burst 0 | burst 1 |
+| 모델 | burst 0<br>ms | burst 1<br>ms |
 |---|---|---|
-| Resnet50 | 82.2 ms | 69.6 ms |
-| MobileNetV2 | 24.3 ms | 18.8 ms |
-| Resnet18 | 24.1 ms | 23.3 ms |
-| VGG16 | 7.27 ms | 7.01 ms |
+| Resnet50 | 82.2 | 69.6 |
+| MobileNetV2 | 24.3 | 18.8 |
+| Resnet18 | 24.1 | 23.3 |
+| VGG16 | 7.27 | 7.01 |
 
 ### 3.9 줄어든 시간을 성격별로
 
 1코어 기준(3,770 → 88.5 ms)으로, 각 단계에서 줄어든 시간을 바꾼 것의 성격으로 묶었다.
 
-| 성격 | 단계 (1장 OMP 1의 변화) | 줄어든 시간 |
+| 성격 | 단계 (1장 OMP 1의 변화) | 줄어든 시간<br>ms |
 |---|---|---|
-| 연산을 EVTA로 보냄 (컴파일러) | Linear 3,770 → 1,754, attention 475 → 359 | 약 2,130 ms |
-| CPU 연산을 NEON / 표로 | §7.23의 1,754 → 475(NEON matmul, erf / softmax 표, elementwise), §7.25 359 → 206(GELU 표, softmaxI8, LayerNorm 조각) | 약 1,430 ms |
-| CPU 함수 합치기 / 근사 | LayerNorm 한 함수 152.3 → 137.2, 역수 곱 130.7 → 123.5 | 약 22 ms |
-| 데이터 이동 없애기 | matmul 포장 206 → 198.9, bias 접기 184.4 → 167.7, int8 전치 167.7 → 152.3, Q/K 배치 유지 + head 묶음 137.2 → 130.7 | 약 46 ms |
-| 비트스트림 (HLS 380 → systolic 400 MHz) | 198.9 → 184.4 | 14.5 ms |
-| EVTA 효율 (schedule, DMA) | 123.5 → 107.4 → 88.5 (EVTA 55.8 → 19.4 ms) | 35 ms |
+| 연산을 EVTA로 보냄 (컴파일러) | Linear 3,770 → 1,754, attention 475 → 359 | 약 2,130 |
+| CPU 연산을 NEON / 표로 | §7.23의 1,754 → 475(NEON matmul, erf / softmax 표, elementwise), §7.25 359 → 206(GELU 표, softmaxI8, LayerNorm 조각) | 약 1,430 |
+| CPU 함수 합치기 / 근사 | LayerNorm 한 함수 152.3 → 137.2, 역수 곱 130.7 → 123.5 | 약 22 |
+| 데이터 이동 없애기 | matmul 포장 206 → 198.9, bias 접기 184.4 → 167.7, int8 전치 167.7 → 152.3, Q/K 배치 유지 + head 묶음 137.2 → 130.7 | 약 46 |
+| 비트스트림 (HLS 380 → systolic 400 MHz) | 198.9 → 184.4 | 14.5 |
+| EVTA 효율 (schedule, DMA) | 123.5 → 107.4 → 88.5 (EVTA 55.8 → 19.4 ms) | 35 |
 
 처음에는 float CPU 연산이 거의 전부라서, EVTA로 보내기와 NEON / 표가 대부분을 줄였다. 100 ms대에 들어선 뒤로는 데이터 이동과 EVTA 효율(DMA, schedule)이 남은 시간을 좌우했다.
 
@@ -222,36 +249,36 @@ ZCU102 위 EVTA(16×16 int8 GEMM)와 NEST-C로 DeiT-tiny 1장을 3.77 s에서 88
 
 ## 5. 시간이 어디에 쓰이나
 
-### 5.1 11-22 (`_alux3`, OMP 1, 1장 37.06 ms)
+### 5.1 ALU 확장 뒤 (`_alux3`, OMP 1, 1장 37.06 ms)
 
 문장별 시간을 호출 이름으로 묶었다(25번째 run, `evta_isa_ext.md` 표 D). 같은 실행 파일을 ALU 확장이 없는 `_rq`에서 돌린 값을 옆에 두었다.
 
-| 호출 | `_alux3` | `_rq` | `_rq`에서 하는 일 |
+| 호출 | `_alux3`<br>ms | `_rq`<br>ms | `_rq`에서 하는 일 |
 |---|---|---|---|
-| `convolution_wo_tr` (Linear, patch) | 16.67 ms | 19.37 ms | `_rq`에는 GELU 표 없이 conv만(표는 CPU) |
+| `convolution_wo_tr` (Linear, patch) | 16.67 | 19.37 | `_rq`에는 GELU 표 없이 conv만(표는 CPU) |
 | `softmax_evta` | 5.27 | 36.91 | CPU 정수 softmax |
 | `layernorm_evta2` | 4.20 | 9.93 | CPU `layerNormI8Rows` |
 | `matmul_evta_qk` / `_av` | 4.03 / 3.20 | 3.71 / 3.17 | 같다(EVTA). `_alux3`의 qk에는 `Div` 표가 붙는다 |
 | `elemadd_evta` | 1.43 | 2.79 | CPU `elemaddInt` |
 | GELU 표 | 0 | 4.91 | CPU `lut8` |
 
-- 11-10(§5.2)에 CPU가 하던 layer norm, softmax, GELU, residual add, 배치 변환이 거의 모두 EVTA로 갔다. 이제 시간의 대부분이 EVTA 호출이다.
-- EVTA conv 16.67 ms에는 GEMM 말고도 ALU 일(requantize, GELU 표)과 패딩, 호출마다의 고정비가 들어 있다. 11-22 뒤로 MAC 하한과 나눠 잰 기록은 없다.
+- 소프트웨어 단계 끝(§5.2)에 CPU가 하던 layer norm, softmax, GELU, residual add, 배치 변환이 거의 모두 EVTA로 갔다. 이제 시간의 대부분이 EVTA 호출이다.
+- EVTA conv 16.67 ms에는 GEMM 말고도 ALU 일(requantize, GELU 표)과 패딩, 호출마다의 고정비가 들어 있다. 이 뒤로 MAC 하한과 나눠 잰 기록은 없다.
 
-### 5.2 11-10 (`-t 4`, 1장 57.9 ms)
+### 5.2 소프트웨어 단계 끝 (`-t 4`, 1장 57.9 ms)
 
-| 항목 | 시간 | 어디서 | 비고 |
+| 항목 | 시간<br>ms | 어디서 | 비고 |
 |---|---|---|---|
-| EVTA conv (Linear 72, patch 1) | 17.1 ms | EVTA | 1.07 G MAC, 125 GOPS |
-| matmul_evta_qk (Q·Kᵀ) | 4.3 ms | 거의 EVTA | 0.36 ms × 12 |
-| matmul_evta_n (A·V) | 4.1 ms | 거의 EVTA | 0.35 ms × 12, V 배치 변환 포함 |
-| layerNormI8 | 5.6 ms | CPU (4코어) | 원소별 float 계산 |
-| lut8 (GELU) | 5.2 ms | CPU **1코어** | 151 KB × 12, 병렬화 안 됨 |
-| transpose_nhwc2vtaio / vtaio2nhwc | 3.0 / 2.4 ms | CPU | LayerNorm / softmax 앞뒤의 배치 변환 |
-| elemadd (residual) | 3.9 ms | CPU **1코어** | |
-| softmaxI8 | 3.9 ms | CPU (4코어) | |
-| quantize | 3.0 ms | CPU | |
-| 기타 (memmove, flush, alloc) | 약 2.5 ms | CPU | |
+| EVTA conv (Linear 72, patch 1) | 17.1 | EVTA | 1.07 G MAC, 125 GOPS |
+| matmul_evta_qk (Q·Kᵀ) | 4.3 | 거의 EVTA | 0.36 ms × 12 |
+| matmul_evta_n (A·V) | 4.1 | 거의 EVTA | 0.35 ms × 12, V 배치 변환 포함 |
+| layerNormI8 | 5.6 | CPU (4코어) | 원소별 float 계산 |
+| lut8 (GELU) | 5.2 | CPU **1코어** | 151 KB × 12, 병렬화 안 됨 |
+| transpose_nhwc2vtaio / vtaio2nhwc | 3.0 / 2.4 | CPU | LayerNorm / softmax 앞뒤의 배치 변환 |
+| elemadd (residual) | 3.9 | CPU **1코어** |  |
+| softmaxI8 | 3.9 | CPU (4코어) |  |
+| quantize | 3.0 | CPU |  |
+| 기타 (memmove, flush, alloc) | 약 2.5 | CPU |  |
 
 **합계는 EVTA 약 25.5 ms, CPU 약 32 ms다. 그리고 둘이 겹치지 않는다.** EVTA가 도는 동안 CPU는 기다리고, CPU가 도는 동안 EVTA는 논다.
 
@@ -259,15 +286,15 @@ ZCU102 위 EVTA(16×16 int8 GEMM)와 NEST-C로 DeiT-tiny 1장을 3.77 s에서 88
 
 ### 6.1 소프트웨어만으로 (지금 비트스트림)
 
-| 후보 | 내용 | 예상 효과 (`-t 4`) | 값 |
+| 후보 | 내용 | 예상 효과 (`-t 4`)<br>ms | 값 |
 |---|---|---|---|
-| lut8 / elemadd 병렬화 | OpenMP로 행을 나눔 | 약 −6 ms | 같음 |
-| LayerNorm / softmax / GELU 앞뒤 배치 변환 없애기 | EVTA 배치(N{C/16}HW16)에서 바로 계산하는 CPU 함수(행 = token, 16 채널 블록 단위) | transpose 5.4 + 일부 quantize, 약 −6 ms | 같음 |
-| residual add를 EVTA로 | conv + elementadd 합치기(§7.2의 `convolution_wo_tr_res`)를 Linear에도 | elemadd 약 −3.9 ms | 같음 (power-of-2 scale이면) |
-| EVTA와 CPU 겹치기 | 층 사이 의존이 있어 같은 장에서는 어려움. 2장을 엇갈려 처리(pipeline)하거나 head / 행 단위로 쪼개 겹침 | 처리량 최대 약 1.5–2배, 지연은 그대로 | 같음 |
-| 정수 LayerNorm / softmax | I-BERT식 i-exp, 정수 sqrt, power-of-2 scale 정수 연산 | LayerNorm + softmax 9.5 → 약 3–4 ms | 바뀜 (ImageNet 확인 필요) |
-| softmax 출력 quantize 합치기 | head별 quantize를 softmaxI8 안에서 | 1–2 ms | 같음 |
-| A·V의 V 배치 변환 | V conv 출력을 weight 배치로 바로 쓰기(K처럼). V는 [token][채널]이 [k][n]이라 블록 안 전치가 필요 | 1–2 ms | 같음 |
+| lut8 / elemadd 병렬화 | OpenMP로 행을 나눔 | 약 −6 | 같음 |
+| LayerNorm / softmax / GELU 앞뒤 배치 변환 없애기 | EVTA 배치(N{C/16}HW16)에서 바로 계산하는 CPU 함수<br>(행 = token, 16 채널 블록 단위) | transpose 5.4 + 일부 quantize, 약 −6 | 같음 |
+| residual add를 EVTA로 | conv + elementadd 합치기(§7.2의 `convolution_wo_tr_res`)를 Linear에도 | elemadd 약 −3.9 | 같음 (power-of-2 scale이면) |
+| EVTA와 CPU 겹치기 | 층 사이 의존이 있어 같은 장에서는 어려움.<br>2장을 엇갈려 처리(pipeline)하거나 head / 행 단위로 쪼개 겹침 | 처리량 최대 약 1.5–2배, 지연은 그대로 | 같음 |
+| 정수 LayerNorm / softmax | I-BERT식 i-exp, 정수 sqrt, power-of-2 scale 정수 연산 | LayerNorm + softmax 9.5 → 약 3–4 | 바뀜 (ImageNet 확인 필요) |
+| softmax 출력 quantize 합치기 | head별 quantize를 softmaxI8 안에서 | 1–2 | 같음 |
+| A·V의 V 배치 변환 | V conv 출력을 weight 배치로 바로 쓰기(K처럼).<br>V는 [token][채널]이 [k][n]이라 블록 안 전치가 필요 | 1–2 | 같음 |
 | ImageNet 검증 | 정확도 측정 | – | – |
 
 모두 하면 `-t 4`로 약 35 ms 안팎으로 추정한다. EVTA 약 25 ms가 남고, CPU는 약 10 ms다.
@@ -282,16 +309,16 @@ ZCU102 위 EVTA(16×16 int8 GEMM)와 NEST-C로 DeiT-tiny 1장을 3.77 s에서 88
 
 | 후보 | 내용 | DeiT 효과 | 다른 모델 효과 | 비용 |
 |---|---|---|---|---|
-| H1. ALU opcode 확장 (2 → 3–4 bit) | MUL(×상수, ×vector), MOVE 인코딩. ISA 개정 | LayerNorm의 ×weight, ×역수 일부를 EVTA로 | avgpool, BN 안 접힌 scale, BNN | 중간: RTL ALU, `hw_spec.h`, vtalib, simulator |
-| H2. 출력 경로 LUT (int8 → int8, 256칸) | requantize(`rq_*`, §7.18) 뒤에 표 하나. 표는 LOAD로 채움 | GELU 5.2 ms → 0 (Linear fc1 출력에 바로) | sigmoid / swish / hard-swish / tanh 등 모든 원소별 activation | 작음–중간: `sa_rmw.v` S6 뒤 BRAM 1개, GEMM / ALU 명령의 비트 하나 |
+| H1. ALU opcode 확장 (2 → 3–4 bit) | MUL(×상수, ×vector), MOVE 인코딩. ISA 개정 | LayerNorm의 ×weight, ×역수 일부를 EVTA로 | avgpool, BN 안 접힌 scale, BNN | 중간:<br>RTL ALU, `hw_spec.h`, vtalib, simulator |
+| H2. 출력 경로 LUT (int8 → int8, 256칸) | requantize(`rq_*`, §7.18) 뒤에 표 하나.<br>표는 LOAD로 채움 | GELU 5.2 ms → 0 (Linear fc1 출력에 바로) | sigmoid / swish / hard-swish / tanh 등 모든 원소별 activation | 작음–중간:<br>`sa_rmw.v` S6 뒤 BRAM 1개, GEMM / ALU 명령의 비트 하나 |
 | H3. STORE 배치 옵션 | STORE가 16×16 블록을 전치해 쓰거나 weight 배치로 씀 | V 배치 변환, LayerNorm 앞뒤 transpose를 EVTA가 | im2col / depthwise 재배치 | 중간: store 모듈 |
-| H4. 행 reduction이 있는 vector unit | 행 max / 합, 원소별 ×, 정수 exp(i-exp) / rsqrt 근사 | softmax 3.9, LayerNorm 5.6 ms → EVTA. CPU 거의 0 | 모든 Transformer, normalization | 큼: 새 블록, ISA 명령, 컴파일러 패턴 |
+| H4. 행 reduction이 있는 vector unit | 행 max / 합, 원소별 ×, 정수 exp(i-exp) / rsqrt 근사 | softmax 3.9, LayerNorm 5.6 ms → EVTA.<br>CPU 거의 0 | 모든 Transformer, normalization | 큼: 새 블록, ISA 명령, 컴파일러 패턴 |
 | H5. 명령 링 + interrupt + doorbell | CPU 폴링 없이 명령열 제출, 완료 알림 | EVTA와 CPU 겹치기의 기반 | 모든 모델, driver 공통화 | 중간: PS-PL IRQ, fetch 모듈 |
 | H6. 하드웨어 loop FSM | tile을 하드웨어가 펼침(Gemmini `LoopConv`) | 명령 생성과 replay 부담 감소 | 모든 모델 | 큼 |
 | H7. 배열 확대 / 여러 EVTA | 32×32(MAC 4배) 또는 multi4로 head / 행 분할 | EVTA 25 → 약 7–8 ms | 모든 모델 | 큼: SRAM, schedule, backend 블록 16 고정 |
 | H8. 배열만 2배 클럭 | DSP / FF만 약 600 MHz | GEMM 처리량 최대 2배 | 모든 모델 | 큼: 클럭 경계 |
 
-H1, H2와 H4의 reduction 일부를 한 번에 묶은 ALU 확장 설계(연산 12개, `alu_op_ext` 비트, 비용, 일정): [evta_isa_ext.md](evta_isa_ext.md) §8. 11-11에 3단계(HLS ALU, CSim)까지 끝났고, 비트스트림은 PC 냉각을 고친 뒤에 만든다(§8.8). EVTA 시간 추정은 확장 연산이 모두 II 2라 LayerNorm + softmax 약 11 ms다.
+H1, H2와 H4의 reduction 일부를 한 번에 묶은 ALU 확장 설계(연산 12개, `alu_op_ext` 비트, 비용, 일정): [evta_isa_ext.md](evta_isa_ext.md) §8. 이 계획을 쓸 때 3단계(HLS ALU, CSim)까지 끝났고, 비트스트림은 PC 냉각을 고친 뒤에 만든다(§8.8). EVTA 시간 추정은 확장 연산이 모두 II 2라 LayerNorm + softmax 약 11 ms다.
 
 ### 6.3 전체 계획에 비춘 순서
 
@@ -306,12 +333,12 @@ DeiT가 필요로 하는 것도 같은 순서로 놓으면 서로 도움이 된�
 
 | 순서 | 할 일 | 왜 이 순서인가 | DeiT `-t 4` 예상 |
 |---|---|---|---|
-| 0 | §6.1 소프트웨어(병렬화, 배치 변환 없애기, residual EVTA, 정수 LayerNorm / softmax, ImageNet 정확도) | 하드웨어 없이 CPU 몫을 먼저 줄인다. 정수 식이 정해져야 H4의 하드웨어 식도 정해진다 | 57.9 → 약 35 ms |
+| 0 | §6.1 소프트웨어(병렬화, 배치 변환 없애기, residual EVTA, 정수 LayerNorm / softmax, ImageNet 정확도) | 하드웨어 없이 CPU 몫을 먼저 줄인다.<br>정수 식이 정해져야 H4의 하드웨어 식도 정해진다 | 57.9 → 약 35 ms |
 | 1 | **ISA 개정 한 번에 H1 + H2 + H3** | 셋 다 명령 필드를 건드린다(opcode 폭, 출력 경로 LUT 비트, STORE 옵션). `evta_isa_ext.md`의 requantize와 같은 방식으로 한 번에 바꿔야 bitstream과 vtalib 짝이 한 번만 바뀐다 | 약 −10 ms (GELU, V 변환, transpose, LayerNorm 일부) |
-| 2 | H5 명령 링 + interrupt | HAL 계획의 하드웨어 규약. CPU가 폴링하지 않아야 EVTA와 CPU를 겹칠 수 있다. 여러 가속기 공통 driver의 기반이기도 하다 | 처리량 개선(2장 pipeline) |
-| 3 | H4 vector unit | 가장 크다. 0번의 정수 식과 1번의 ISA 개정 뒤에 정의가 명확해진다. 출력 경로(H2) 뒤나 ALU 옆에 둔다 | CPU 거의 0 → EVTA 약 25 ms가 전부 |
-| 4 | H7 배열 확대 / multi4 (그리고 KV260) | CPU 몫이 남아 있으면 배열을 키워도 전체가 거의 안 준다(Amdahl). 1–3 뒤에 해야 효과가 그대로 나온다. KV260(ZU5EV, DSP 1,248, URAM)에서는 32×32가 가능하다 | 약 7–10 ms |
-| 5 | H6 loop FSM, H8 2배 클럭 | 배열이 커지면 명령 생성과 고정비가 상대적으로 커진다. 그때 효과가 크다 | 5–8 ms 목표 |
+| 2 | H5 명령 링 + interrupt | HAL 계획의 하드웨어 규약. CPU가 폴링하지 않아야 EVTA와 CPU를 겹칠 수 있다.<br>여러 가속기 공통 driver의 기반이기도 하다 | 처리량 개선(2장 pipeline) |
+| 3 | H4 vector unit | 가장 크다.<br>0번의 정수 식과 1번의 ISA 개정 뒤에 정의가 명확해진다.<br>출력 경로(H2) 뒤나 ALU 옆에 둔다 | CPU 거의 0 → EVTA 약 25 ms가 전부 |
+| 4 | H7 배열 확대 / multi4 (그리고 KV260) | CPU 몫이 남아 있으면 배열을 키워도 전체가 거의 안 준다(Amdahl). 1–3 뒤에 해야 효과가 그대로 나온다.<br>KV260(ZU5EV, DSP 1,248, URAM)에서는 32×32가 가능하다 | 약 7–10 ms |
+| 5 | H6 loop FSM, H8 2배 클럭 | 배열이 커지면 명령 생성과 고정비가 상대적으로 커진다.<br>그때 효과가 크다 | 5–8 ms 목표 |
 
 - **H2(출력 경로 LUT)는 가장 싸고 효과가 확실하다.** requantize가 이미 출력 경로에 있어서 그 뒤에 표 하나만 붙이면 된다. GELU 말고도 sigmoid / swish / hard-swish 같은 activation 전부에 쓰인다. 그래서 1번 ISA 개정의 첫 후보로 둔다.
 - **H4(vector unit)는 크기가 크다.** 먼저 0번에서 CPU 정수 구현으로 식과 정확도를 확인한다. 그 다음 같은 식을 RTL로 옮기는 순서가 위험이 적다.
@@ -320,18 +347,18 @@ DeiT가 필요로 하는 것도 같은 순서로 놓으면 서로 도움이 된�
 
 ### 6.4 목표
 
-| 단계 | 내용 | `-t 4` 1장 | Hailo-8 (11.2 ms) 대비 |
+| 단계 | 내용 | 1장 ms<br>`-t 4` | Hailo-8 (11.2 ms) 대비 |
 |---|---|---|---|
-| 지금 | | 55.7–57.9 ms | 약 5배 느림 |
-| 0 | 소프트웨어 | 약 35 ms | 약 3배 |
-| 0 + 1 | + ISA 개정(LUT, MUL, STORE 배치) | 약 25–28 ms | 약 2.3배 |
-| 0–3 | + 링 / irq + vector unit | 약 20–25 ms (EVTA가 전부, 하한 12.2 ms) | 약 2배 |
-| 0–4 | + 32×32 또는 multi4 | 약 7–10 ms | 비슷하거나 빠름 |
-| 0–5 | + loop FSM / 2배 클럭 | 5–8 ms | 빠름 |
+| 지금 | | 55.7–57.9 | 약 5배 느림 |
+| 0 | 소프트웨어 | 약 35 | 약 3배 |
+| 0 + 1 | + ISA 개정(LUT, MUL, STORE 배치) | 약 25–28 | 약 2.3배 |
+| 0–3 | + 링 / irq + vector unit | 약 20–25<br>(EVTA가 전부, 하한 12.2) | 약 2배 |
+| 0–4 | + 32×32 또는 multi4 | 약 7–10 | 비슷하거나 빠름 |
+| 0–5 | + loop FSM / 2배 클럭 | 5–8 | 빠름 |
 
 추정값이다. 0번의 정수 LayerNorm / softmax와 H4는 정확도를 ImageNet으로 확인해야 한다.
 
-## 6.5 EVTA 4개에 copy 4개 (multi4 systolic, 11-10)
+## 6.5 EVTA 4개에 copy 4개 (multi4 systolic)
 
 같은 DeiT 번들을 copy 4개로 만들어(copy i = EVTA i) multi4 systolic 비트스트림(`..._4evta_sa_400mhz_rq.bin`)에서 동시에 돌렸다. 처리량을 늘리는 구성이고, 1장의 지연은 줄지 않는다. 한 장을 EVTA 4개로 나누는 일은 아직 하지 않았다.
 
@@ -340,22 +367,22 @@ DeiT가 필요로 하는 것도 같은 순서로 놓으면 서로 도움이 된�
 - **vtalib:** 같은 `vtalib-zcu102-systolic`을 multi4 설정(`build_multievtax4_sys*`)으로 빌드했다.
 - **검증:** copy 4개 모두 281(0.754596)이다. `EVTA_MATMUL_CHECK=1`로 288 head(4 × 72)가 0 differ였다.
 
-| (OMP 1, copy마다 25장 중앙값) | 1장 | EVTA conv | 처리량 |
+| 구성 (OMP 1, copy마다 25장 중앙값) | 1장<br>ms | EVTA conv<br>ms | 처리량<br>fps |
 |---|---|---|---|
-| single 비트스트림, 1코어 (§6.1) | 88.5 ms | 17.1 ms | 11.3장/s |
-| single 비트스트림, `-t 4` | 55.7–57.9 ms | | 약 17.6장/s |
-| multi4 비트스트림, copy 0 혼자 | 88.3 ms | 18.05 ms | 11.3장/s |
-| **multi4, copy 4개 동시** | **106.6 ms** (copy마다) | 19.2–19.4 ms | **37.5장/s** |
+| single 비트스트림, 1코어 (§6.1) | 88.5 | 17.1 | 11.3 |
+| single 비트스트림, `-t 4` | 55.7–57.9 | | 약 17.6 |
+| multi4 비트스트림, copy 0 혼자 | 88.3 | 18.05 | 11.3 |
+| **multi4, copy 4개 동시** | **106.6** | 19.2–19.4 | **37.5** |
 
 - 처리량은 copy 하나의 **3.32배**, single EVTA를 4코어로 돌릴 때의 약 2.1배다.
 
-**11-24 뒤 (multi4 `_amul` / `_amul_dw`, copy마다 25장).**
+**그 뒤 (multi4 `_amul` / `_amul_dw`, copy마다 25장).**
 
-| 날짜 | 바뀐 것 | copy당 1장 | 4개 동시 fps (GOPS) | 자세히 |
+| 바뀐 것 | copy당 1장<br>ms | 4개 동시<br>fps | 4개 동시<br>GOPS | 자세히 |
 |---|---|---|---|---|
-| 11-24 | multi4 bundle을 지금 컴파일러로 다시 만듦(행 pruning, attention layout 등 11-10 뒤의 DeiT 최적화가 처음 들어감) | 117.6 → **97.1 ms** | 41.2 (89.9) | `evta_isa_ext.md` §5 끝 |
-| 11-25 | 호출마다 CPU 시간 줄이기 | | 43.8 → 43.9 (95.8) | `mobilenetv2_optimize_sw_hw_allmodels.md` §8.1 |
-| 11-26 | `perf_record.sh`, `_dw` / `_amul` | 90.45 / 91.66 ms | **44.2 (96.4)** / 43.7 (95.4) | `evta_perf_latest.md` §2 |
+| multi4 bundle을 지금 컴파일러로 다시 만듦<br>(행 pruning, attention layout 등 소프트웨어 단계 뒤의 DeiT 최적화가 처음 들어감) | 117.6 →<br>**97.1** | 41.2 | 89.9 | `evta_isa_ext.md` §5 끝 |
+| 호출마다 CPU 시간 줄이기 |  | 43.8 →<br>43.9 | 95.8 | `mobilenetv2_optimize_sw_hw_allmodels.md`<br>§8.1 |
+| `perf_record.sh`, `_dw` / `_amul` | 90.45 /<br>91.66 | **44.2** /<br>43.7 | **96.4** /<br>95.4 | `evta_perf_latest.md` §2 |
 
 - multi4 bitstream에는 ALU 확장 2 / 3단계가 없다(EVTA 4개에 넣으면 287.9k LUT로 들어가지 않아 MUL immediate만 넣었다, `evta_multi4_alux3.md`). 그래서 layer norm, softmax가 CPU로 간다. copy 하나 혼자 80.8 ms로, single(34.4 ms)보다 훨씬 느리다.
 - 4 copy에서는 그 CPU 일이 L2 / DDR을 나눠 써 혼자보다 copy마다 약 10 ms 더 걸린다.
@@ -383,7 +410,7 @@ cd vtabundles_xcmpl
 sudo hw_multievtax4/script/run_prof.sh -s _systimed -r MultiEVTADeiTTest     # 4개 동시와 copy 0 혼자
 ```
 
-## 6.6 정확도 (ImageNetV2, 2026-11-10)
+## 6.6 정확도 (ImageNetV2)
 
 ImageNet val은 계정 동의가 필요해 받을 수 없었다. 그래서 공개된 **ImageNetV2 matched-frequency**(10,000장, 1000 클래스 × 10장)로 쟀다.
 - 전처리는 DeiT와 같다: 짧은 변을 256으로 bicubic resize한 뒤 가운데 224를 crop한다.
@@ -395,7 +422,7 @@ ImageNet val은 계정 동의가 필요해 받을 수 없었다. 그래서 공�
 |---|---|
 | `prep_imagenetv2.py` | JPEG → 224 PNG와 `list.txt`(클래스를 번갈아 늘어놓아, 앞부분만 써도 모든 클래스가 들어감). PC `~/data2/datasets/imagenetv2/png224`, 보드 `~/JO/imagenetv2_png224` |
 | `float_ref.py` | float ONNX(onnxruntime)의 top-1 |
-| `fakequant.py` | PC에서 ONNX에 int8 fake quantization(QDQ)을 넣어 근사. power-of-2 여부와 float로 둘 블록을 옵션으로 고른다. 1,000장에 약 40초 |
+| `fakequant.py` | PC에서 ONNX에 int8 fake quantization(QDQ)을 넣어 근사. power-of-2 여부와 float로 둘 블록을 옵션으로 고른다.<br>1,000장에 약 40초 |
 | `eval_board.sh` | 보드 실행 파일의 `EVAL_LIST` 모드(weight를 한 번 올리고 여러 장을 분류, `DeiTTest/multi_threads_main.cpp`). 9,000장에 약 10–18분 |
 
 예:
@@ -412,16 +439,16 @@ python fakequant.py deit_fold.onnx ~/data2/datasets/imagenetv2/png224 --n 9000 -
 
 ### 6.6.2 결과 (앞 9,000장)
 
-| 설정 | top-1 | float 대비 |
+| 설정 | top-1<br>% | float 대비<br>%p |
 |---|---|---|
-| float ONNX | **62.34 %** | |
-| PC 근사: int8, scale 자유, LayerNorm 내부 float | 60.66 % | −1.7 |
-| PC 근사: 위 + power-of-2 scale | 58.34 % | −4.0 |
-| 보드, calibration 3장 | 55.84 % | −6.5 |
-| 보드, calibration 100장 | 56.17 % | −6.2 |
-| 보드, calibration 100장 + LayerNorm float | 56.61 % | −5.7 |
-| 보드, calibration 100장 + 정수 LayerNorm / softmax (`evta_isa_ext.md` §8.6) | 56.49 % | −5.9 |
-| Glow int8 Interpreter (300장, 같은 profile) | 32 % (float 68 %) | 참고: Glow 기본 int8 lowering은 훨씬 나쁨. VTAInterpreter는 이 그래프에서 segfault |
+| float ONNX | **62.34** | |
+| PC 근사: int8, scale 자유, LayerNorm 내부 float | 60.66 | −1.7 |
+| PC 근사: 위 + power-of-2 scale | 58.34 | −4.0 |
+| 보드, calibration 3장 | 55.84 | −6.5 |
+| 보드, calibration 100장 | 56.17 | −6.2 |
+| 보드, calibration 100장 + LayerNorm float | 56.61 | −5.7 |
+| 보드, calibration 100장 + 정수 LayerNorm / softmax<br>(`evta_isa_ext.md` §8.6) | 56.49 | −5.9 |
+| Glow int8 Interpreter (300장, 같은 profile) | 32<br>(float 68) | 참고: Glow 기본 int8 lowering은 훨씬 나쁨.<br>VTAInterpreter는 이 그래프에서 segfault |
 
 **손실을 나누면** (±0.5 %p 잡음):
 - int8 자체: −1.7 %p
@@ -431,21 +458,21 @@ python fakequant.py deit_fold.onnx ~/data2/datasets/imagenetv2/png224 --n 9000 -
 - calibration 3장 → 100장: +0.3 %p (차이 거의 없음)
 - 정수 LayerNorm / softmax는 float 계산과 같은 정확도다. 하드웨어로 옮겨도 정확도 걱정은 없다.
 
-**다음** (11-11에 했다, §6.6.3):
+**다음** (§6.6.3에서 했다):
 1. power-of-2를 풀 requantize 곱셈. GEMM 출력 경로의 `rq_mul`, 소프트웨어로는 2^n이 아닌 scale을 CPU에서. PC 근사로 최대 +2.3 %p
 2. 번들 구현 −1.7 %p의 원인. PC 근사와 보드의 층별 출력 비교
 3. 채널별(per-channel) weight scale
 
-### 6.6.3 정확도 개선 (2026-11-11): 56.17 → 60.47 %, 그리고 더 빠름
+### 6.6.3 정확도 개선: 56.17 → 60.47 %, 그리고 더 빠름
 
-| 단계 | 바꾼 것 | top-1 (9,000장) | 1코어 / 4코어 |
+| 단계 | 바꾼 것 | top-1 (9,000장)<br>% | 1코어 / 4코어<br>ms |
 |---|---|---|---|
-| 시작 | power-of-2 scale, Glow int8 LayerNorm 체인 | 56.17 % | 88.8 / 55.7 ms |
-| ① | scale 자유(`-quantization-schema=symmetric`) + EVTA 연산은 비율만 2의 거듭제곱(`-vta-pow2-ratio`) | 59.71 % | 89.5 / 55.9 ms |
-| ② | 정수 LayerNorm (bias를 shift 전에 더함) | **60.29 %** | **76.5 / 52.9 ms** |
-| 기본값으로 다시 만든 번들 (`gen_deit_bundle.sh`, ① + ②) | 같음 | **60.47 %** | **75.7** / 52.9 ms |
-| 참고 | LayerNorm float (`NESTC_LN_FLOAT=1`) | 60.41 % | |
-| 참고 | float ONNX | 62.34 % | |
+| 시작 | power-of-2 scale, Glow int8 LayerNorm 체인 | 56.17 | 88.8 / 55.7 |
+| ① | scale 자유(`-quantization-schema=symmetric`) + EVTA 연산은 비율만 2의 거듭제곱(`-vta-pow2-ratio`) | 59.71 | 89.5 / 55.9 |
+| ② | 정수 LayerNorm (bias를 shift 전에 더함) | **60.29** | **76.5 / 52.9** |
+| 기본값으로 다시 만든 번들 (`gen_deit_bundle.sh`, ① + ②) | 같음 | **60.47** | **75.7** / 52.9 |
+| 참고 | LayerNorm float (`NESTC_LN_FLOAT=1`) | 60.41 |  |
+| 참고 | float ONNX | 62.34 |  |
 
 **① `rq_mul` 없이 power-of-2 손실 줄이기 (`VTA.cpp` `-vta-pow2-ratio`, 기본 on)**
 - EVTA의 requantize는 shift뿐이지만, 필요한 것은 **비율** 입력 × weight / 출력이 2의 거듭제곱인 것이다. 텐서 scale마다 2의 거듭제곱일 필요는 없다.
@@ -455,13 +482,13 @@ python fakequant.py deit_fold.onnx ~/data2/datasets/imagenetv2/png224 --n 9000 -
   - 입력이 바뀐 conv의 int32 bias는 다시 양자화한다.
 - PC 근사로 고른 방식이다(`fakequant.py --ratio`):
 
-| 맞추는 쪽 | top-1 (PC 근사, LayerNorm float) |
+| 맞추는 쪽 | top-1 (PC 근사, LayerNorm float)<br>% |
 |---|---|
-| 출력 scale을 올림 | 60.51 % |
-| weight scale을 올림 | 60.43 % |
-| 연산마다 둘 중 작은 쪽 | 60.31 % |
-| scale 완전 자유 (`rq_mul`가 있을 때) | 60.66 % |
-| 모두 power-of-2 (전) | 58.34 % |
+| 출력 scale을 올림 | 60.51 |
+| weight scale을 올림 | 60.43 |
+| 연산마다 둘 중 작은 쪽 | 60.31 |
+| scale 완전 자유 (`rq_mul`가 있을 때) | 60.66 |
+| 모두 power-of-2 (전) | 58.34 |
 
 - 같이 고친 것:
   - VTASave의 scale 비교를 float 오차를 허용하게 바꿨다(`sameScale`, `getExpofPowerofTwo(float)`). 정확 비교라서 Linear 28개가 CPU conv로 빠졌었다.
@@ -484,11 +511,11 @@ python fakequant.py deit_fold.onnx ~/data2/datasets/imagenetv2/png224 --n 9000 -
 
 **③ 채널별 weight scale: 효과 없음 (PC 근사, 9,000장, 4스레드)**
 
-| 설정 | top-1 |
+| 설정 | top-1<br>% |
 |---|---|
-| 텐서별 weight, 출력 scale로 비율 맞춤 (지금 방식) | 60.32 % |
-| 채널별 weight, 채널마다 비율을 2의 거듭제곱으로 (하드웨어에 채널별 shift 필요) | 60.48 % |
-| 채널별 weight, scale 자유 | 60.16 % |
+| 텐서별 weight, 출력 scale로 비율 맞춤 (지금 방식) | 60.32 |
+| 채널별 weight, 채널마다 비율을 2의 거듭제곱으로 (하드웨어에 채널별 shift 필요) | 60.48 |
+| 채널별 weight, scale 자유 | 60.16 |
 
 - DeiT의 Linear weight는 채널 사이 범위 차이가 작아, 채널별 scale이 이득이 없다. 하드웨어 / 소프트웨어 작업 대상에서 뺀다.
 
@@ -500,7 +527,7 @@ python fakequant.py deit_fold.onnx ~/data2/datasets/imagenetv2/png224 --n 9000 -
   - 민감한 층(첫 patch embedding, 마지막 classifier)을 16비트로 두기
   - percentile / KL calibration
 
-## 6.7 마지막 블록은 2행만 계산 (2026-11-16)
+## 6.7 마지막 블록은 2행만 계산
 
 DeiT의 출력(분류기 두 개)은 마지막 layer norm의 0행(class token)과 1행(distillation token)만 읽는다(`Gather` 두 개, axis 1).
 행마다 따로 계산되는 연산(linear, layer norm, add, GELU)은 다른 행이 필요 없고, 행끼리 섞는 것은 attention뿐이다. 그래서 마지막
@@ -524,16 +551,16 @@ DeiT의 출력(분류기 두 개)은 마지막 layer norm의 0행(class token)�
 - 확인(보드 `_alux3` 400 MHz): ImageNetV2 앞 2,000장에서 출력 바이트의 hash(`EVAL_HASH=1`, 이번에 추가)가 원래 번들과 2,000장 모두 같다.
   cat / dog / zebra 결과와 confidence, `EVTA_ALUX=0`도 같다. 중간 확인으로 층 11 q / k / v / out-proj / fc1 / fc2 conv dump의 0, 1행을 비교했다.
 
-| DeiT (`-vta-alu-softmax`) | 198행 | 2행 |
+| DeiT (`-vta-alu-softmax`) | 198행<br>ms | 2행<br>ms |
 |---|---|---|
-| OMP 1 | 44.28 ms | **41.07 ms** (−3.2) |
-| OMP 4 | 41.73 ms | **38.42 ms** (−3.3) |
+| OMP 1 | 44.28 | **41.07** (−3.2) |
+| OMP 4 | 41.73 | **38.42** (−3.3) |
 
 줄어든 곳(OMP 1): EVTA conv 17.47 → 16.64, softmax 5.66 → 5.24, Q K^T 4.37 → 4.01, A x V 3.60 → 3.30, layer norm 4.32 → 4.21 ms, 마지막
 layer norm의 float CPU chain(약 1 ms)이 거의 0. 남은 것: 층 10 출력 add가 CPU(198행, 출력 배치가 행이라서)이고 층 11 첫 layer norm은
 `layernorm_evta`(행 배치 입력)이다. 묶인 행 배치에서 앞 2행을 꺼내는 view를 지원하면 둘 다 EVTA 배치로 돌아간다.
 
-## 6.8 A x V에서 V와 출력을 EVTA 배치 그대로 (2026-11-16)
+## 6.8 A x V에서 V와 출력을 EVTA 배치 그대로
 
 Q K^T(`matmul_evta_qk`, §7.27)처럼 A x V도 V를 value conv의 EVTA 출력에서 바로 읽고, 결과를 out-proj conv의 입력 버퍼(EVTA 배치)에 바로 쓴다.
 층마다 있던 CPU 일 다섯 가지가 빠진다: V conv 출력의 NHWC 변환(`transpose_vtaio2nhwc`), head transpose, V 조각 복사 3번, softmax 출력 조각
@@ -553,15 +580,15 @@ Q K^T(`matmul_evta_qk`, §7.27)처럼 A x V도 V를 value conv의 EVTA 출력에
 - 확인(보드 `_alux3` 400 MHz): `EVTA_MATMUL_CHECK` A x V / Q K^T 3,300번씩 0 differ, ImageNetV2 앞 2,000장의 출력 hash가 원래(198행, §6.7 앞)
   번들과 모두 같다.
 
-| DeiT (`-vta-alu-softmax`, §6.7 포함) | 전 | 후 |
+| DeiT (`-vta-alu-softmax`, §6.7 포함) | 전<br>ms | 후<br>ms |
 |---|---|---|
-| OMP 1 | 41.00 ms | **37.82 ms** (−3.2) |
-| OMP 4 | 38.33 ms | **36.46 ms** (−1.9) |
+| OMP 1 | 41.00 | **37.82** (−3.2) |
+| OMP 4 | 38.33 | **36.46** (−1.9) |
 
 OMP 1에서 줄어든 것: 배치 변환 / transpose 3.27 → 0.82, 복사 0.41 → 0.02, matmul 3.48 → 3.14 ms. 남은 transpose는 patch embedding(conv 뒤
 위치 임베딩 add 앞)과 마지막 블록의 것이다.
 
-## 6.9 patch embedding의 위치 임베딩 add를 patch conv의 epilogue로 (2026-11-16)
+## 6.9 patch embedding의 위치 임베딩 add를 patch conv의 epilogue로
 
 patch conv(conv0 pack, 14 x 14 x 768 → 192)의 출력은 transpose 두 번(NHWC → NCHW → [196][192])을 거쳐 class / distillation token 2행 뒤에
 붙고, 위치 임베딩(상수)과 CPU float add를 한 뒤 EVTA 배치로 바뀌었다. transpose 두 번을 합치면 [196][192]의 항등이므로, conv의 EVTA 출력
@@ -583,22 +610,22 @@ norm의 x LOAD와 identity GEMM을 아끼지만, add 결과는 rq로 out에만 �
 있으면 달라진다(§8.20에서 하지 않기로 한 것). layer norm은 한 행의 192채널(두 thread의 acc에 나뉨)을 다 합해야 해서 conv epilogue로도
 넣을 수 없다.
 
-## 6.10 `-vta-alu-softmax` 기본 켜짐, 정확도 기록, 압축된 텐서의 앞 행 꺼내기 (2026-11-17)
+## 6.10 `-vta-alu-softmax` 기본 켜짐, 정확도 기록, 압축된 텐서의 앞 행 꺼내기
 
 **`-vta-alu-softmax` 기본 켜짐.** attention softmax를 EVTA ALU의 정수 softmax(`softmax_evta`)로 한다. 정확도가 문제가 되면
 `gen_deit_bundle.sh -vta-alu-softmax=0`(float softmax, CPU)으로 다시 만들어 비교한다.
 
 **DeiT ImageNetV2 정확도 기록 (앞 9,000장 top-1, 보드 `EVAL_LIST`, 표준오차 약 ±0.5 %p).** 바이트가 바뀌는 변경마다 잰다.
 
-| 날짜 | 번들 / 변경 | top-1 | 비고 |
-|---|---|---|---|
-| 11-11 | 정수 LayerNorm, float softmax (기본이었음) | 60.29 % | §6.6.3 |
-| 11-11 | + `-vta-alu-softmax` (정수 softmax) | 59.94 % | −0.35 %p, `evta_isa_ext.md` §8.10 |
-| 11-15 | + `-vta-evta-elemadd` (residual add 정수 15비트) | 60.20 % | §8.17 (22비트 60.10 %) |
-| 11-16 | + 마지막 블록 2행, A x V EVTA 배치 (§6.7, §6.8) | 60.20 % | 출력 바이트 같음(2,000장 hash) |
-| 11-16 | + 위치 임베딩 add를 patch conv epilogue로 (§6.9) | 60.13 % | −0.07 %p, 출력이 다른 그림 225 / 2,652장 |
-| 11-17 | + 앞 행 꺼내기 (아래) | 60.13 % | 출력 바이트 같음(2,000장 hash) |
-| 참고 | float 모델 (PC) | 62.34 % | §6.6 |
+| 번들 / 변경 | top-1<br>% | 비고 |
+|---|---|---|
+| 정수 LayerNorm, float softmax (기본이었음) | 60.29 | §6.6.3 |
+| + `-vta-alu-softmax` (정수 softmax) | 59.94 | −0.35 %p, `evta_isa_ext.md` §8.10 |
+| + `-vta-evta-elemadd` (residual add 정수 15비트) | 60.20 | §8.17 (22비트 60.10 %) |
+| + 마지막 블록 2행, A x V EVTA 배치 (§6.7, §6.8) | 60.20 | 출력 바이트 같음(2,000장 hash) |
+| + 위치 임베딩 add를 patch conv epilogue로 (§6.9) | 60.13 | −0.07 %p, 출력이 다른 그림 225 / 2,652장 |
+| + 앞 행 꺼내기 (아래) | 60.13 | 출력 바이트 같음(2,000장 hash) |
+| 참고: float 모델 (PC) | 62.34 | §6.6 |
 
 **압축된 텐서의 앞 행 꺼내기 (VTASave `findPackedRows`의 row slice).** §6.7의 Slice(앞 2행)는 offset 0의 view다. 전에는 view가 원본과
 크기가 다르면 원본까지 행 배치로 돌려, 층 10 출력 add가 CPU(`elemaddRowsInt`, 198행)로, 층 11 첫 layer norm이 `layernorm_evta`로 내려갔다.
@@ -608,7 +635,7 @@ norm의 x LOAD와 identity GEMM을 아끼지만, add 결과는 rq로 out에만 �
 
 ## 6.11 연구 과제: softmax를 Q K^T의 epilogue로
 
-2026-11-22: 지금은 하지 않기로 했다(연구 과제로 둠). 2장을 엇갈려 처리하는 것(§6.1 "EVTA와 CPU 겹치기")도 같다. H5(완료 interrupt + 명령 링)의 1장 시간 상한: [unified_runtime_plan.md](unified_runtime_plan.md) §4.5.
+결정: 지금은 하지 않기로 했다(연구 과제로 둠). 2장을 엇갈려 처리하는 것(§6.1 "EVTA와 CPU 겹치기")도 같다. H5(완료 interrupt + 명령 링)의 1장 시간 상한: [unified_runtime_plan.md](unified_runtime_plan.md) §4.5.
 
 softmax(`softmax_evta`, 층마다 0.44 ms, 합 5.2 ms)는 Q K^T 결과를 DRAM에서 다시 읽고 쓴다. Q K^T conv(198행을 18 x 11 그림으로, 출력 채널 =
 key 198 → 224)의 tile 안에서 softmax까지 끝내면 그 왕복과 run 하나가 빠진다. 어려운 점:
@@ -647,4 +674,4 @@ EVTA_REPLAY_LOG=2 / EVTA_REPLAY_DUMP=<dir>   # run별 GEMM / DRAM byte, 명령�
 
 VTASave 옵션은 모두 기본 켜짐이고, 끄면 그 단계 이전과 같은 코드가 나온다: `-vta-matmul-conv`, `-vta-fold-matmul-bias`, `-vta-evta-matmul`, `-vta-lut-elementwise`, `-vta-fuse-layernorm`, `-vta-matmul-heads`, `-vta-attn-keep-layout`, `-vta-cpu-approx`.
 
-- 2026-11-12: GELU / LayerNorm / softmax를 EVTA ALU로 내는 컴파일러·vtalib 경로(비트스트림 `_alux`에서만 켜짐, 없으면 지금 CPU 경로): `evta_isa_ext.md` §8.10.
+- GELU / LayerNorm / softmax를 EVTA ALU로 내는 컴파일러·vtalib 경로(비트스트림 `_alux`에서만 켜짐, 없으면 지금 CPU 경로): `evta_isa_ext.md` §8.10.

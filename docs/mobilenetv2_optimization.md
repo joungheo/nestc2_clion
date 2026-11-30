@@ -1,29 +1,67 @@
-# MobileNetV2 실행 시간을 줄여 온 과정 (2026-11-07 ~ 11-10)
+# MobileNetV2 throughput 최적화
 
-ZCU102 위 EVTA와 NEST-C로 MobileNetV2 1장을 줄인 과정이다. 처음에는 1,048 ms에 분류도 틀렸다(293). 지금은 **18.7 ms**(1코어) / **18.3 ms**(4코어)이고 정답(282)이다. 단계마다 왜 바꿨는지, 어떻게 바꿨는지, 얼마나 줄었는지, 어떻게 검증했는지를 적었다.
+<style>table { border-collapse: collapse; } th, td { border: 1px solid #888; padding: 3px 6px; }</style>
+
+ZCU102 위 EVTA와 NEST-C로 MobileNetV2 1장을 줄인 과정이다. 처음에는 1,048 ms에 분류도 틀렸다(293). 소프트웨어로 **18.7 ms**(1코어)가 됐고, 그 뒤 하드웨어 확장으로 **12.1 ms**(EVTA 1개, 82.6 fps), EVTA 4개 **282.6 fps**가 됐다([evta_perf_latest.md](evta_perf_latest.md) §2). 단계마다 왜 바꿨는지, 어떻게 바꿨는지, 얼마나 줄었는지, 어떻게 검증했는지를 적었다. **정확도는 단계마다 유지했다**(아래 표의 top-1 열).
 
 - **자세한 기록:** `docs/evta_runtime_compare.md` §7.20, §7.21, §7.29
+- **그 뒤의 하드웨어 확장과 기능별 기여도(같은 날 번갈아 잼):** [mobilenetv2_evta_paper.md](mobilenetv2_evta_paper.md). DPU와 같은 float 모델(TF-slim `MobileNetV2TfTest`)로 잰다.
 - **Resnet18 과정:** `docs/resnet18_optimization.md`. MobileNetV2는 Resnet18에서 만든 기능에 더해, depthwise conv와 per-channel 양자화를 처음 다뤘다.
+
+## 목표와 지금 결과
+
+**우리 목표는 세 가지다:**
+1. **모델 1개 개발:** MobileNetV2(이 문서)와 Resnet18([resnet18_optimization.md](resnet18_optimization.md)) 2개를 최적화해 개발했다. Resnet50, VGG16, DeiT-tiny 등 다른 모델도 어느 정도 최적화했다([evta_perf_latest.md](evta_perf_latest.md), [resnet50_optimization.md](resnet50_optimization.md), [vgg16_optimization.md](vgg16_optimization.md), [deit_optimization.md](deit_optimization.md)).
+2. **600 GOPS 달성:** Resnet18 EVTA 4개 642 GOPS, busy union으로 610.4 GOPS([resnet18_optimization.md](resnet18_optimization.md)).
+3. **같은 ZCU102의 AMD DPU보다 5 % 더 좋게:** MobileNetV2 EVTA 4개 291.4 fps, DPU S의 108 %(아래 표). MobileNetV2는 이 목표의 모델이다.
+
+**정확도는 float와 DPU에 비해 조금만 떨어지고(int8 top-1은 DPU보다 높다), 처리량(fps / GOPS)은 DPU S보다 높다.**
+
+| 구성 | 클럭당 op<br>(MAC) | 클럭<br>MHz | peak<br>GOPS | 가동률<br>% | 1장 시간<br>ms | fps | GOPS | top-1 %<br>float → int8 | DPU S<br>대비 % |
+|---|---|---|---|---|---|---|---|---|---|
+| AMD DPU S<br>B4096 1개, 1 thread | 4,096<br>(2,048) | 281 | 1,151 | 15 | 3.70 | 270.0 | 178 | 70.13 →<br>67.67 | 100 |
+| **EVTA ×4**<br>`MultiEVTAMobileNetV2TfTest`<br>`_amul_dw`, int8 입력 | **2,048**<br>**(1,024)** | 400 | 819.2 | **23** | 13.73 | **291.4** | **192** | 71.80 →<br>**68.43** | **108** |
+| EVTA ×4<br>같은 bundle, float 입력을<br>매번 quantize | 2,048<br>(1,024) | 400 | 819.2 | 23 | 14.26 | 280.6 | 185 | 같음 | 104 |
+| EVTA ×1<br>`MobileNetV2TfTest`<br>`_alux3_dw` | 512<br>(256) | 387.5 | 198.4 | **28.5** | 11.62 | 86.0 | 56.6 | 같음 | 32 |
+
+- **구성:** DPU S 값은 Vitis AI 3.0 Model Zoo `tf_mobilenetv2_1.0_imagenet_224_224_602M`(ZCU102)이다. EVTA는 모두 같은 때 번갈아 잰 값이다([mobilenetv2_evta_paper.md](mobilenetv2_evta_paper.md) §5.4).
+- **열:** 클럭당 op = 클럭마다 하는 연산 수(MAC 하나 = 2 op). 1장 시간 = 한 장을 넣고 결과가 나올 때까지의 시간. GOPS = 0.658 GOP × fps. top-1 = ImageNet val 50,000장.
+- **float 대비 손실:** DPU −2.46 %p, 우리 −3.37 %p. 이 문서의 모델(TFLite QAT)을 ImageNet val로 잰 `MobileNetV2ValTest`는 70.91 → 69.24 %(−1.67 %p)다.
+- **클럭당 연산:** B4096의 4096은 클럭당 op 수로 2,048 MAC이다. EVTA 하나는 16 × 16 = 256 MAC(512 op)이고, 4개는 1,024 MAC(2,048 op)다. **우리 EVTA 4개는 클럭당 곱셈기 수가 DPU S의 절반**이다. 클럭(400 / 281 MHz)까지 넣은 peak는 0.71배다.
+- **정확도:** DPU와 같은 TF-slim float 모델에서 int8 top-1은 68.43 %로 DPU int8(67.67 %)보다 0.76 %p 높다. float 대비 손실은 DPU보다 0.9 %p 크다(float 값 자체가 우리 71.80 %, DPU 표 70.13 %로 다르다). QAT 모델은 손실이 −1.67 %p로 DPU보다 작다.
+- **처리량:** 곱셈기는 DPU S의 절반(peak 0.71배)인데 fps는 1.04–1.08배다. 곱셈기 가동률이 23 % 대 15 %로 높기 때문이다.
+- **③ 5 %는 int8 입력 조건(108 %)에서 넘었다.** 4개 동시 값은 3번 사이에 ±3 % 흔들리고, float 입력 조건은 104 %라 여유는 작다([evta_perf_latest.md](evta_perf_latest.md) §2의 다른 측정은 281.5 fps, 104 %).
+- **DPU T(B4096 3개, 764 fps)에는 아직 멀다**(38 %). [evta_gemm_scaling.md](evta_gemm_scaling.md) §5.3: GEMM을 키우고 3×3 depthwise 장치와 block 묶기가 함께 있어야 한다.
+- 자세한 비교와 조건: [evta_dpu_compare.md](evta_dpu_compare.md) §1, [mobilenetv2_evta_paper.md](mobilenetv2_evta_paper.md) §5.4.
 
 ## 0. 한눈에
 
-| 날짜 | 단계 | 1장 OMP 1 | `-t 4` | 분류 (확률) | 바꾼 곳 | § |
-|---|---|---|---|---|---|---|
-| 11-07 | 처음 | 1,048.0 ms | | **293** (0.25) 오답 | – | §7.20 |
-| 11-07 | ① depthwise per-channel 양자화 + NEON `cw_convolution` | 488.4 ms | | 282 (0.906) | 양자화 + VTASave + vtalib | §7.20 ① |
-| 11-07 | ② 24채널 → 32채널 (`-vta-pad-channels`) | 234.2 ms | | 282 (0.840) | 컴파일러(VTA.cpp) | §7.20 ② |
-| 11-07 | ③ EVTA shift 반올림 (`-vta-round-shift`) | 234.0 ms | | 282 (0.939) | 컴파일러 | §7.20 ③ |
-| 11-07 | ④ conv0 비대칭 pad를 pack으로 | 84.2 ms | 44.4 ms | 282 (0.944) | 컴파일러 + 두 vtalib | §7.20 ④ |
-| 11-08 | ⑤ depthwise가 EVTA layout을 직접 읽고 씀 + kernel 개선 | 55.5 ms | | 282 (0.944) | 컴파일러 + vtalib | §7.20 ⑤ |
-| 11-08 | ⑥ logits(1×1 conv)를 EVTA fc로 | 49.8 ms | | 같음 | 컴파일러 | §7.20 ⑥ |
-| 11-08 | ⑦ MobileNetV2 모양의 schedule | 43.2 ms | 22.5 ms | 같음 | schedule | §7.20 ⑦ |
-| 11-08 | ⑧ depthwise를 EVTA로 (대각 weight GEMM) | 28.6 ms | 24.7 ms | 282 (0.944157) | 컴파일러 + vtalib-systolic | §7.21 |
-| 11-09 | (DeiT 작업의 vtalib NEON elemadd 등이 함께 적용) | 약 24.3 ms | | 같음 | vtalib CPU | §7.23 |
-| 11-10 | ⑨ conv DMA 묶기 (`EVTA_CONV_BURST`) | 24.30 → **18.74 ms** | **18.27 ms** | 같음 | vtalib | §7.29 |
+| 단계 | 1장 ms<br>1코어 | 1장 ms<br>4코어 | fps<br>1코어 | GOPS<br>1코어 | top-1 %<br>ImageNetV2 | 분류<br>(확률) | 바꾼 곳 | § |
+|---|---|---|---|---|---|---|---|---|
+| 처음 | 1,048.0 |  | 1.0 | 0.6 | – | **293**<br>(0.25) 오답 | – | §7.20 |
+| ① depthwise per-channel 양자화<br>+ NEON `cw_convolution` | 488.4 |  | 2.0 | 1.3 | – | 282<br>(0.906) | 양자화<br>VTASave, vtalib | §7.20 ① |
+| ② 24채널 → 32채널<br>(`-vta-pad-channels`) | 234.2 |  | 4.3 | 2.8 | – | 282<br>(0.840) | 컴파일러<br>(VTA.cpp) | §7.20 ② |
+| ③ EVTA shift 반올림<br>(`-vta-round-shift`) | 234.0 |  | 4.3 | 2.8 | – | 282<br>(0.939) | 컴파일러 | §7.20 ③ |
+| ④ conv0 비대칭 pad를<br>pack으로 | 84.2 | 44.4 | 11.9 | 7.8 | 56.19 | 282<br>(0.944) | 컴파일러<br>두 vtalib | §7.20 ④ |
+| ⑤ depthwise가 EVTA layout을<br>직접 읽고 씀 + kernel 개선 | 55.5 |  | 18.0 | 12 | 56.19 | 282<br>(0.944) | 컴파일러<br>vtalib | §7.20 ⑤ |
+| ⑥ logits(1×1 conv)를<br>EVTA fc로 | 49.8 |  | 20.1 | 13 | 56.19 | 같음 | 컴파일러 | §7.20 ⑥ |
+| ⑦ MobileNetV2 모양의<br>schedule | 43.2 | 22.5 | 23.1 | 15 | 56.19 | 같음 | schedule | §7.20 ⑦ |
+| ⑧ depthwise를 EVTA로<br>(대각 weight GEMM) | 28.6 | 24.7 | 35.0 | 23 | 56.19 | 282<br>(0.944157) | 컴파일러<br>vtalib-systolic | §7.21 |
+| (DeiT 작업의 vtalib NEON<br>elemadd 등이 함께 적용) | 24.3 |  | 41.2 | 27 | 56.19 | 같음 | vtalib CPU | §7.23 |
+| ⑨ conv DMA 묶기<br>(`EVTA_CONV_BURST`) | 24.30 →<br>**18.74** | **18.27** | 53.4 | 35 | 56.19 | 같음 | vtalib | §7.29 |
+| conv0 bias 반올림 버그 고침<br>+ calibration 그림 200장 | 14.45 →<br>14.44 |  | 69.2 | 46 | **56.27** | 282 | 컴파일러<br>profile | `evta_accuracy.md`<br>§6 |
+| 하드웨어 확장: ALU 확장 3단계,<br>depthwise 창 장치 등 | **12.10** |  | **82.6** | **54** | 56.27 | 282 | 하드웨어<br>컴파일러, vtalib | `evta_perf_latest.md`<br>§2 |
 
-- 1코어 기준 1,048 → 18.7 ms로 **56배** 빨라졌다.
-- 정확도: quantized Interpreter(같은 profile, depthwise per-channel)는 282(0.935)다. 지금 보드는 0.944157이다.
-- 11-09 줄의 근거: 11-08(28.6 ms)과 11-10 burst 끔(24.3 ms) 사이에 번들은 같다. 바뀐 것은 vtalib뿐이고, CPU elemadd가 5.3 → 1.0 ms로 준 것(11-10 측정)이 차이의 대부분이다. 11-09 DeiT 작업에서 vtalib elemadd / quantize에 넣은 offset 0 NEON 경로의 효과다. 그 시점에 따로 재지는 않았다.
+- **열:** 1코어 = OMP 1, 4코어 = `-t 4`. fps = 1000 / 1장 ms(1코어), GOPS = 0.658 GOP × fps(`run_prof.sh`가 찍는 연산량, `evta_perf_latest.md`와 같은 기준). top-1 = ImageNetV2 10,000장(float 58.71 %). § = `evta_runtime_compare.md`의 절.
+- **bitstream:** ⑨까지 `..._sa_400mhz_rq.bin`, 정확도 고침 줄은 `_alux3`, 하드웨어 확장 줄은 `_alux3_dw`(387.5 MHz). 그 사이의 단계는 [mobilenetv2_evta_paper.md](mobilenetv2_evta_paper.md)에 기능별로 있다.
+
+- **열:** ms = 1장 시간(1코어 = OMP 1, 4코어 = `-t 4`). fps = 1000 / ms(1코어), GOPS = 0.658 GOP × fps(`run_prof.sh`가 찍는 연산량, `evta_perf_latest.md`와 같은 기준). top-1 = ImageNetV2 10,000장(float 58.71 %). 바꾼 곳: Q 양자화, C 컴파일러, V vtalib, S schedule, P calibration profile, H 하드웨어. § = `evta_runtime_compare.md`의 절; a = `evta_accuracy.md` §6, b = `evta_perf_latest.md` §2와 [mobilenetv2_evta_paper.md](mobilenetv2_evta_paper.md).
+- **단계의 내용:** ① `-enable-channelwise-depthwise` + NEON `cw_convolution`, ② `-vta-pad-channels`, ③ `-vta-round-shift`, ⑤ kernel 개선 포함, ⑥ 1×1 conv를 EVTA fc로, ⑧ 대각 weight GEMM(vtalib-systolic), ⑨ `EVTA_CONV_BURST`(24.30 → 18.74 ms). 정확도 고침: conv0 bias 반올림 버그 고침 + calibration 그림 200장(14.45 → 14.44 ms, `_alux3` bitstream). 하드웨어 확장: ALU 확장 3단계, depthwise 창 장치(`_alux3_dw` 387.5 MHz) 등.
+
+- 1코어 기준 1,048 → 18.7 ms(⑨)로 **56배**, 12.1 ms(하드웨어 확장)로 **87배** 빨라졌다. fps = 1000 / ms, GOPS = 0.658 GOP × fps(`run_prof.sh`가 찍는 연산량, `evta_perf_latest.md`와 같은 기준).
+- **정확도(top-1 열):** ImageNetV2 10,000장, 보드에서 잼(`evta_accuracy.md` §3, §6). ①–③은 정확도를 위한 단계라 출력이 바뀌었고 그때는 그림 한 장의 확률만 봤다(–). ④부터 ⑨까지는 출력 byte가 같다(확률 0.944157 그대로, EVTA conv dump 같음, `EVTA_RES_CHECK` 0 differ). 그래서 정확도 고침 전에 그 bundle로 잰 56.19 %가 그 모든 줄의 값이다. 고친 뒤 56.27 %(float 대비 −2.44 %p)이고, 그 뒤 단계도 출력 byte가 같다.
+- quantized Interpreter(같은 profile, depthwise per-channel)는 282(0.935)다. 지금 보드는 0.944157이다.
+- "DeiT 작업의 NEON elemadd" 줄의 근거: ⑧(28.6 ms)과 ⑨의 burst 끔(24.3 ms) 사이에 번들은 같다. 바뀐 것은 vtalib뿐이고, CPU elemadd가 5.3 → 1.0 ms로 준 것이 차이의 대부분이다. DeiT 작업에서 vtalib elemadd / quantize에 넣은 offset 0 NEON 경로의 효과다. 그 시점에 따로 재지는 않았다.
 
 ## 1. 측정 조건
 
@@ -31,22 +69,23 @@ ZCU102 위 EVTA와 NEST-C로 MobileNetV2 1장을 줄인 과정이다. 처음에�
 |---|---|
 | 모델 | TFLite QAT `mobilenet_v2_1.0_224_quant`를 float ONNX로 바꾼 것(`tfl2onnx.py`, 1001 class, cat_285.png 정답 282) |
 | 양자화 | int8 power-of-2, depthwise만 per-channel(`-enable-channelwise-depthwise`) |
-| 번들 | `vtabundles_xcmpl/gen_mobilenetv2_bundle.sh` → `vta/bundles/MobileNetV2Test` → `hw/MobileNetV2Test`. 옵션 `-enable-channelwise-depthwise -vta-round-shift -vta-evta-depthwise` |
+| 번들 | `gen_mobilenetv2_bundle.sh` → `vta/bundles/MobileNetV2Test` → `hw/MobileNetV2Test` (모두 `vtabundles_xcmpl/` 아래) |
+| 번들 옵션 | `-enable-channelwise-depthwise` `-vta-round-shift` `-vta-evta-depthwise` |
 | 하드웨어 | ZCU102, single EVTA, systolic 400 MHz `..._sa_400mhz_rq.bin` |
 | 측정 | `run_prof.sh -s _systimed -r`, OMP 1 또는 `-t 4`, 25장 중앙값 |
 
 ONNX zoo의 MXNet `mobilenetv2-7`도 시험했다. power-of-two per-tensor로는 617이 나왔고, channelwise로 해야 281이 맞았다.
 
-## 2. 출발점 (11-07, 1,048 ms, 분류 293)
+## 2. 출발점 (1,048 ms, 분류 293)
 
-| 항목 | 시간 |
+| 항목 | ms |
 |---|---|
-| CPU conv 합 | 1,018.9 ms |
-| ↳ depthwise 17개 (CPU float / int8) | 603.6 ms |
-| ↳ 24채널 1×1 conv 4개 (EVTA 조건 밖) | 260.5 ms |
-| ↳ conv0 (TF SAME 비대칭 pad) | 149.2 ms |
-| ↳ logits | 5.5 ms |
-| EVTA conv 30개 | 13.4 ms |
+| CPU conv 합 | 1,018.9 |
+| ↳ depthwise 17개 (CPU float / int8) | 603.6 |
+| ↳ 24채널 1×1 conv 4개 (EVTA 조건 밖) | 260.5 |
+| ↳ conv0 (TF SAME 비대칭 pad) | 149.2 |
+| ↳ logits | 5.5 |
+| EVTA conv 30개 | 13.4 |
 
 - **EVTA가 거의 일하지 않았다.** depthwise conv(group = C)와 16의 배수가 아닌 채널(24), 비대칭 pad conv0이 모두 EVTA 조건 밖이었다.
 - **분류도 틀렸다.**
@@ -100,7 +139,7 @@ ONNX zoo의 MXNet `mobilenetv2-7`도 시험했다. power-of-two per-tensor로는
 - **어떻게:** conv0 pack은 pad된 행을 직접 만든다. 그래서 위·왼쪽 pad만큼 offset을 두고, 아래·오른쪽 pad를 `padEnd`로 따로 받게 했다. 그 결과 113×112×32 → 32의 2×1 packed conv로 EVTA에서 돈다.
 - **결과:** conv0 149.9 ms → EVTA 약 2.8 ms, 1장 234.0 → **84.2 ms**(`-t 4`는 44.4 ms, depthwise 43.0 → 11.7 ms)
 
-### 3.5 ⑤ depthwise 앞뒤 transpose 없애기 + kernel 개선 (11-08)
+### 3.5 ⑤ depthwise 앞뒤 transpose 없애기 + kernel 개선
 
 - **왜:** depthwise는 CPU에서 NHWC로 돌았다. 그래서 EVTA conv 사이에 transpose 34개(8.6 ms)가 생겼다.
 - **어떻게:**
@@ -124,7 +163,7 @@ ONNX zoo의 MXNet `mobilenetv2-7`도 시험했다. power-of-two per-tensor로는
 
 - **어떻게:** 모양 20개(packed conv0 포함)의 schedule을 Resnet50과 같은 방법으로 찾았다(`EVTA_SCHED` 후보, conv별 `_systimed`).
 - **발견:** 출력 채널 block 수가 홀수인 모양(16, 144채널)은 virtual thread 2가 **실행되지 않았다**(시간 0.01 ms). 그 둘은 vt 1의 큰 tile을 쓴다.
-  - 이것은 11-10 DeiT 작업에서 원인을 찾았다. 블록 묶음 수가 0이 되어 계산 없이 끝나던 결함이다. 이제 두 vtalib이 vt 1로 낮춘다(`deit_optimization.md` §3.7).
+  - 이것은 뒤의 DeiT 작업에서 원인을 찾았다. 블록 묶음 수가 0이 되어 계산 없이 끝나던 결함이다. 이제 두 vtalib이 vt 1로 낮춘다(`deit_optimization.md` §3.7).
 - **검증:** 기본 schedule과 비교한 dump 35개가 같다.
 - **가장 크게 준 것:** conv0 2.76 → 1.55 ms, 56×56 1×1 project 0.75–1.06 → 0.29–0.42 ms
 - **결과:** EVTA conv 20.0 → 13.4 ms(45.8 GOPS), 1장 49.8 → **43.2 ms**, `-t 4` **22.5 ms**
@@ -146,15 +185,15 @@ ONNX zoo의 MXNet `mobilenetv2-7`도 시험했다. power-of-two per-tensor로는
 
 **확인:** `EVTA_RES_CHECK=1`이 같은 산술의 CPU 루프와 비교한다. depthwise 17개 모두 0개 다름이고, 분류는 282(0.944157)로 그대로다. schedule을 바꾼 뒤에도 dump가 기본 schedule과 같다.
 
-| | OMP 1 | OMP 4 |
-|---|---|---|
-| CPU depthwise (⑦) | 43.2 ms (depthwise 22.8) | 22.5 ms |
-| EVTA depthwise, 기본 schedule 1 / 8×8 | 39.8 ms (depthwise 19.6) | |
-| EVTA depthwise, schedule 탐색 후 | **28.6 ms** (depthwise 8.4) | 24.7 ms |
+| | 1장 ms 1코어 | 그중 depthwise ms | 1장 ms 4코어 |
+|---|---|---|---|
+| CPU depthwise (⑦) | 43.2 | 22.8 | 22.5 |
+| EVTA depthwise, 기본 schedule 1 / 8×8 | 39.8 | 19.6 | |
+| EVTA depthwise, schedule 탐색 후 | **28.6** | 8.4 | 24.7 |
 
 - OMP 1에서 34 % 줄었다.
 - **OMP 4에서는 손해였다.** 4코어 NEON depthwise(약 6 ms)보다 느렸다.
-- **기본값을 켬으로 둔 이유(11-08 결정):** 채널별 scale depthwise에만 걸리고(Resnet18 / 50, VGG16 번들은 byte 단위로 같음), OMP 4의 손해(22.5 → 24.7 ms)가 OMP 1의 이득(43.2 → 28.6 ms)보다 작다.
+- **기본값을 켬으로 둔 이유:** 채널별 scale depthwise에만 걸리고(Resnet18 / 50, VGG16 번들은 byte 단위로 같음), OMP 4의 손해(22.5 → 24.7 ms)가 OMP 1의 이득(43.2 → 28.6 ms)보다 작다.
 - **EVTA 효율은 약 2.4 GOPS였다.** GEMM만 보면(1/16 활용) 14.4만 pixel-block × 9 cycle ≈ 3.2 ms인데, block마다 행 하나가 112–896 B인 작은 DMA(입력 행, 출력 행, bias, shift)가 많았다. → ⑨
 
 ### 3.9 ⑨ conv DMA 묶기 (§7.29, vtalib-systolic `EVTA_CONV_BURST`)
@@ -167,38 +206,41 @@ ONNX zoo의 MXNet `mobilenetv2-7`도 시험했다. power-of-two per-tensor로는
   - 자세한 내용은 `resnet50_optimization.md` §3.6에 있다.
 - **검증:** `EVTA_DUMP_CONV` 5,200개(depthwise 포함, 여러 run)가 burst 0 / 1에서 byte 단위로 같다. 분류는 282(0.944157)다.
 
-| (11-10, OMP 1) | burst 0 | burst 1 |
+| 1코어 (ms) | burst 0 | burst 1 |
 |---|---|---|
-| `convolution_wo_tr` (EVTA conv) | 13.29 ms | **8.83 ms** |
-| `dw_convolution_evta` + 기타 | 8.71 ms | 7.62 ms |
-| 추론 | 24.30 ms | **18.74 ms** |
-| 추론 `-t 4` | | **18.27 ms** |
+| `convolution_wo_tr` (EVTA conv) | 13.29 | **8.83** |
+| `dw_convolution_evta` + 기타 | 8.71 | 7.62 |
+| 추론 | 24.30 | **18.74** |
+| 추론 4코어 | | **18.27** |
 
 **4코어의 손해가 사라졌다.** depthwise가 EVTA에서 7.3 ms라, 4코어 NEON(약 6 ms)과 거의 같아졌다.
 
-## 4. 지금 시간 분해 (11-10, single)
+## 4. 소프트웨어 단계 끝(⑨)의 시간 분해 (single)
 
-| 항목 | OMP 1 (18.74 ms) | `-t 4` (18.27 ms) | 어디서 |
+| 항목 | ms 1코어 | ms 4코어 | 어디서 |
 |---|---|---|---|
-| `convolution_wo_tr` (1×1 / 3×3 / conv0) | 8.82 ms | 8.37 ms | EVTA |
-| `dw_convolution_evta` (depthwise 17개) | 7.34 ms | 7.33 ms | EVTA |
-| elemadd (residual 10개) | 1.03 ms | 1.04 ms | CPU |
-| avgpool | 0.59 ms | 0.58 ms | CPU |
-| VTABufferInvalidate | 0.48 ms | 0.48 ms | CPU |
-| logits fc | 0.29 ms | 0.29 ms | EVTA |
+| `convolution_wo_tr` (1×1 / 3×3 / conv0) | 8.82 | 8.37 | EVTA |
+| `dw_convolution_evta` (depthwise 17개) | 7.34 | 7.33 | EVTA |
+| elemadd (residual 10개) | 1.03 | 1.04 | CPU |
+| avgpool | 0.59 | 0.58 | CPU |
+| VTABufferInvalidate | 0.48 | 0.48 | CPU |
+| logits fc | 0.29 | 0.29 | EVTA |
+| 추론 | 18.74 | 18.27 | |
 
-연산량은 약 0.6 GOP이고, 1장 18.7 ms는 약 32 GOPS(피크의 16 %)다. 같은 ZCU102의 DPU는 스레드 1개에 약 3.6 ms다(피크 대비 약 14 %, `kv260_product_compare.md` §3.2).
+연산량은 0.658 GOP(`run_prof.sh`)이고, 1장 18.7 ms는 35 GOPS(피크 204.8 GOPS의 17 %)다. 같은 ZCU102의 DPU S는 3.70 ms(270 fps, 178 GOPS, 피크 대비 15 %)다. 하드웨어 확장 뒤 지금은 EVTA 1개 12.1 ms(54 GOPS), EVTA 4개 282.6 fps(186 GOPS)로 DPU S를 넘는다(위 "목표와 지금 결과").
 
 ## 5. 다음 후보
 
-| 후보 | 내용 | 예상 | 비고 |
+| 후보 | 내용 | 예상 (ms) | 고칠 곳 |
 |---|---|---|---|
-| depthwise 여러 block을 한 LOAD로 | 평면이 연속이라 pad만 해결하면 됨. 출력 STORE도 같이. 7×7 층은 tile = 이미지 | depthwise 7.3 ms 중 일부 | vtalib |
-| depthwise 하드웨어 | 대각 GEMM은 GEMM 효율 1/16. 채널별 MAC(depthwise 모드)이나 ALU MAC | depthwise 수 ms → 1 ms 안팎 | ISA 개정(`deit_optimization.md` §6.2 H1, `unified_runtime_plan.md` §4.3 2단계) |
-| residual add를 EVTA로 | MobileNetV2의 residual은 project conv(relu 없음) + add라 지금 fusion 조건(relu 붙은 add) 밖. 반올림 차이를 확인하고 relu 없는 경우도 합치기 | elemadd −1 ms | 컴파일러 + vtalib |
-| avgpool을 EVTA로 | 7×7 평균은 ÷49라 MUL이나 표 필요 | −0.6 ms | ISA 개정 |
-| burst 뒤 schedule 다시 찾기 | DMA 모양이 바뀜 | 미측정 | `EVTA_SCHED` |
-| `-vta-round-shift` 기본값 | 다른 모델의 정확도와 시간을 재고 정하기로 함(11-07) | – | 결정 필요 |
+| depthwise 여러 block을<br>한 LOAD로 | 평면이 연속이라 pad만 해결하면 된다.<br>출력 STORE도 같이. 7×7 층은 tile = 이미지 | depthwise 7.3 중<br>일부 | vtalib |
+| depthwise 하드웨어 | 대각 GEMM은 GEMM 효율 1/16.<br>채널별 MAC(depthwise 모드)이나 ALU MAC | depthwise 수 ms →<br>1 안팎 | ISA 개정<br>(`deit_optimization.md` §6.2 H1,<br>`unified_runtime_plan.md` §4.3 2단계) |
+| residual add를 EVTA로 | MobileNetV2의 residual은 project conv(relu 없음) + add라<br>지금 fusion 조건(relu 붙은 add) 밖이다.<br>반올림 차이를 확인하고 relu 없는 경우도 합친다 | elemadd −1 | 컴파일러<br>vtalib |
+| avgpool을 EVTA로 | 7×7 평균은 ÷49라 MUL이나 표가 필요하다 | −0.6 | ISA 개정 |
+| burst 뒤 schedule<br>다시 찾기 | DMA 모양이 바뀌었다 | 미측정 | `EVTA_SCHED` |
+| `-vta-round-shift`<br>기본값 | 다른 모델의 정확도와 시간을 재고 정하기로 했다 | – | 결정 필요 |
+
+- ⑨ 뒤에 쓴 후보다. 그 뒤 depthwise 창 장치(`evta_dw_unit.md`), relu 없는 residual fusion(`-vta-fuse-residual-norelu`), EVTA avgpool(`-vta-evta-avgpool`)이 들어갔다([mobilenetv2_evta_paper.md](mobilenetv2_evta_paper.md)).
 
 ## 6. 재현
 
@@ -219,4 +261,4 @@ sudo hw/script/run_prof.sh -s _systimed -r -t 4 MobileNetV2Test
 | 반올림 | `-vta-round-shift` 빼기 |
 | depthwise EVTA | `-vta-evta-depthwise=0` |
 | logits EVTA fc | `-vta-evta-fc=false` |
-| DMA 묶기 | `EVTA_CONV_BURST=0` (실행 시) |
+| DMA 묶기 | 실행할 때 `EVTA_CONV_BURST=0` |

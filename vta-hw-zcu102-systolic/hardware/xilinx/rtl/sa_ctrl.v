@@ -19,7 +19,9 @@ module sa_ctrl #(
   parameter L_RD = 2,                   // inp/wgt BRAM read latency (address cycle -> data cycle)
   parameter FD = 5,                     // log2 uop FIFO depth (32)
   parameter RD = 3,                     // log2 run queue depth (8)
-  parameter DWU = 0                     // #### JO added (2026-11-24): depthwise window mode
+  parameter DWU = 0,                    // #### JO added (2026-11-24): depthwise window mode
+  parameter FX = 0                      // #### JO added (2026-11-29, gemm_sa_mx): extra fill cycles (FX more arrays filled
+                                        // one cycle apart from the same wgt banks: the first latch FX cycles later)
 ) (
   input  wire                 clk,
   input  wire                 rst,
@@ -102,7 +104,7 @@ module sa_ctrl #(
   // ---------------- fill engine ----------------
   reg           pend;                         // the oldest unlatched run is being filled or is filled
   reg  [4:0]    cnt;                          // cycles since its fill was decided, saturating
-  wire          ready = pend && cnt >= 5'd16; // issue decided in c >= fill decided + 17
+  wire          ready = pend && cnt >= 5'd16 + FX; // issue decided in c >= fill decided + 17 (+ FX)
   wire          issue = !f_empty && (!h_newrun || ready);
   wire          latch = issue && h_newrun;
   wire          start = !q_empty && (!pend || latch);

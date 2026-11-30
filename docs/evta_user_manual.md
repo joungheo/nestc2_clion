@@ -328,6 +328,8 @@ sudo cp /home/xilinx/JO/npuprg/bit/<목적>_<YYMMDD>/vtahw_<dir>.bin /lib/firmwa
 | `rtl/tb/run_sa_array.sh [seeds]` | DSP 묶기 실험(2026-11-28): 배열만 xsim, `sa_array` / `sa_array_pk`(출력 채널 2개) / `sa_array_px`(픽셀 2개, x는 −127..127)을 참조값과 비교. `MODES=0 1 2` | |
 | `rtl/tb/run_gemm_sa_px.sh [seeds]` | `gemm_sa_px`(픽셀 2개, inp / acc / out 짝·홀 bank, RMW 2개, uop pair bit 67)를 같은 무작위 프로그램의 `gemm_sa`와 비교. `GAP=` | |
 | `vivado -mode batch -source rtl/syn/ooc_array.tcl -tclargs <0\|1\|2> 2.5 <out>` / `ooc_gemm.tcl -tclargs <ports\|mem> <0\|1> 2.5 <out>` | 배열만 / GEMM unit의 OOC 배치·배선(Y219 아래). `mem`은 BRAM과 HLS port mux 포함(`ooc_gemm_mem.v`) | |
+| `CA=<1\|2\|4> rtl/tb/run_gemm_sa_mx.sh [seeds]` | `gemm_sa_mx`(배열 CA벌 × 픽셀 2개, acc / out 2 CA bank)를 같은 무작위 프로그램의 `gemm_sa`와 비교(2026-11-29, [evta_gemm_scaling.md](evta_gemm_scaling.md)). `GAP=` | |
+| `vivado -mode batch -source rtl/syn/ooc_gemm_mx.tcl -tclargs <PX> <CA> 2.5 <out> [fence 1\|0]` | `gemm_sa_mx` + BRAM의 OOC. `fence 0`은 Y219 영역 제한 없음(CA 4 = DSP 1024는 Y219 아래에 안 들어감) | 30-60분 |
 
 `run_cosim.sh`의 변형은 이렇다. 자세한 것은 스크립트 머리말에 있다.
 - `VTA_ALUX_WINDOW=16`: 16 step 안에서는 같은 자리를 다시 읽지 않는 프로그램만 쓴다.
@@ -965,6 +967,7 @@ diff -r /tmp/dumpA /tmp/dumpB && echo same; sudo rm -rf /tmp/dumpA /tmp/dumpB   
 | `EVTA_LOAD_AHEAD` | 2 | systolic: 다음 filter group / tile의 LOAD를 앞당김. `0` 끔, `2`는 1x1 conv 상주 weight 재LOAD도 생략([evta_load_ahead_guide.md](evta_load_ahead_guide.md)) |
 | `EVTA_CONV_BURST=0` | 1 | systolic: conv DMA를 길게 묶는 것을 끔 |
 | `EVTA_1X1_XINNER=0` | 1 | systolic: 1x1 conv GEMM uop를 옛 순서(줄 y가 안쪽)로. 기본은 x가 안쪽(이웃 step이 dst+1): 픽셀 2개 GEMM 실험용, 결과·시간 같음(2026-11-29) |
+| `EVTA_ACC_KMOD=M`, `EVTA_ACC_KRES=R` | 0, M/2 | systolic: conv의 acc / out에서 filter block 사이 간격 KS를 tile 크기 T 이상이면서 KS % M == R인 값으로(채널 묶기 GEMM의 bank 배치: 채널 2개 `2`, 픽셀 2 × 채널 2 `4`). 결과·시간 같음(2026-11-29, [evta_gemm_scaling.md](evta_gemm_scaling.md)) |
 | `EVTA_INPUT_STREAM=0` | 1 | systolic: conv0 입력을 conv 전에 한 번에 채움. 기본은 tile 행마다 run을 나눠 겹침 |
 | `EVTA_MIN_TILE=<n>` | bitstream 이름 | systolic: 가장 작은 conv 출력 tile. 이름에 `_sa_`면 1, 아니면 7 |
 | `EVTA_SCHED=<H>,<W>,<C>,<KN>,<K>,<stride>:<vt>,<tileH>,<tileW>[;...]`, `EVTA_SCHED_LOG=1` | 없음 | systolic: conv 모양의 schedule을 실행 중에 바꾸기, conv마다 모양과 schedule 출력(compare §7.19) |
@@ -1051,6 +1054,7 @@ WS=7,17 python3 hazard_dump.py /tmp/rd
 | `sudo -n /bin/sh -c "run_alux_board_tests.sh [build\|run\|all]"` | 보드 (`_alux` bitstream 올린 뒤) | 위 시험들을 보드 EVTA에서. `EVTA_ALUX=0`이면 CPU 대체 경로. `CROSS=1`이면 PC에서 빌드 |
 | `WS=7,17 hazard_dump.py <EVTA_REPLAY_DUMP dir>` | 아무 데 | ALU hazard 검사: vector ALU 명령이 최근 W step 안에 쓴 acc 자리를 읽는지 |
 | `gemm_pair_est.py <EVTA_REPLAY_DUMP dir>` (+ `<dir>.runs` = `EVTA_RUN` 줄, `NINF=2` stock main) | 아무 데 | GEMM을 픽셀 2개 / 출력 채널 2개로 묶을 때의 GEMM cycle과 EVTA 시간 상한(2026-11-29, rtl `gemm_sa_px.v`) |
+| `gemm_scale_est.py <EVTA_REPLAY_DUMP dir>` (`NINF`, `CFG="2x1 2x2 ..."`, `F=17`, `BW=4800`) | 아무 데 | 픽셀 P개 × 채널 block C개 GEMM(MAC P·C배)의 GEMM cycle과 EVTA 시간 상한. DMA / ALU 하한 반영 열 포함(2026-11-29, [evta_gemm_scaling.md](evta_gemm_scaling.md)) |
 
 ## 9. 하드웨어 시험 (보드, `vtabundles_xcmpl/hwtest/`)
 
@@ -1098,6 +1102,8 @@ sudo ./gemmprobe ident                         # 새 bitstream의 GEMM 기본 �
 |---|---|---|
 | 날짜별 일지 생성 | PC | `docs/dailyreport/tools/daily_report.sh [YYMMDD ...]` (cron 매일 07:00, 07:00 경계, 로그 `~/.cache/daily_report.log`) |
 | 문서 그림 다시 만들기 | PC | `python3 docs/figs/gen_evta_<이름>_figs.py docs/figs` |
+| EVTA run 비용 모델: dump 받기 / 측정과 비교 / 파라미터 맞추기 | 보드 / PC | `sudo ../vtalib-zcu102-systolic/tests/runsim_capture.sh <dir>` (vtabundles_xcmpl에서), `python3 vtalib-zcu102-systolic/tests/runsim.py report\|runs\|fit <dir>/<Dir> ...` ([evta_runsim.md](evta_runsim.md)) |
+| 문서를 보고서용 Word로 (표가 본문 폭에 맞음) | PC (pandoc, LibreOffice) | `utils/md2docx/md2docx.py docs/<문서>.md [out.docx] [-pdf]` (기본 출력 `docs/docx/<문서>.docx`) ([doc_writing_rules.md](doc_writing_rules.md) §1.2) |
 | bundle 문장마다 시간 재는 사본 | (CMake가 부름) | `vtabundles_xcmpl/timed_bundle.py <in.cpp> <out.cpp> [csv]` |
 | `_timed` 로그 요약 | (run_prof.sh가 부름) | `vtabundles_xcmpl/run_times.py <Dir> <log>` |
 | PC 온도 기록 | 첫 PC | `nohup /home/ubuntu/npuprg/templog/templog.sh &` → `templog/temp_<날짜_시각>.log` |

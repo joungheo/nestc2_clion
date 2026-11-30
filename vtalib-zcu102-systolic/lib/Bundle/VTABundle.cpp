@@ -180,8 +180,13 @@ struct gemmop_mxn {
   uint32_t wgt_kernel_factor_ = 1;
   //#### JO added (2026-11-24, docs/evta_dw_unit.md): 1 = the depthwise window program (gemmop_dw), another uop kernel
   uint32_t dw_win_ = 0;
+  //#### JO added (2026-11-29, EVTA_ACC_KMOD): acc / out entries between the output tiles of consecutive kernels (0: tile_h x
+  //#### tile_w, the tiles back to back)
+  uint32_t out_kernel_factor_ = 0;
+  uint32_t outKF() const { return out_kernel_factor_ ? out_kernel_factor_ : tile_size_h_ * tile_size_w_; }
   bool operator==(gemmop_mxn &op){
     if(tile_size_h_==op.tile_size_h_ &&
+       out_kernel_factor_ == op.out_kernel_factor_ &&
        dw_win_ == op.dw_win_ &&
        in_kernel_factor_ == op.in_kernel_factor_ &&
        wgt_kernel_factor_ == op.wgt_kernel_factor_ &&
@@ -236,8 +241,7 @@ static int gemmop_mxn_old(struct gemmop_mxn *ctx, VTACommandHandle cmdh) {
   for (int dx = 0; dx < ctx->kernel_h_; dx++) {
     for (int kernelIdx = 0; kernelIdx < ctx->n_kernel_; kernelIdx++) {
       for (int inTileHIdx = 0; inTileHIdx < ctx->tile_size_h_; inTileHIdx++) {
-        auto outTileHIdx = inTileHIdx + (kernelIdx * ctx->tile_size_h_);
-        VTAUopPush(cmdh, 0, 0, ctx->output_base_addr_ + outTileHIdx * ctx->tile_size_w_,
+        VTAUopPush(cmdh, 0, 0, ctx->output_base_addr_ + kernelIdx * ctx->outKF() + inTileHIdx * ctx->tile_size_w_,
                    ctx->input_base_addr_ + kernelIdx * ctx->in_kernel_factor_ +
                        (inTileHIdx * ctx->stride_h_ + dx) * (ctx->in_tile_size_w_),
                    ctx->weight_base_addr_ + dx * ctx->kernel_w_ + kernelIdx * (ctx->kernel_w_ * ctx->kernel_h_), 0, 0,
@@ -257,8 +261,7 @@ int gemmop_mxn(void *param,VTACommandHandle cmdh ) {
   struct gemmop_mxn *ctx = (struct gemmop_mxn *) (param);
   if (ctx->kernel_h_ * ctx->tile_size_h_ * ctx->tile_size_w_ > GEMM_UOP_BUFF_DEPTH / 4)
     return gemmop_mxn_old(ctx, cmdh);
-  VTAUopLoopBegin(cmdh, ctx->n_kernel_, ctx->tile_size_h_ * ctx->tile_size_w_, ctx->in_kernel_factor_,
-                  ctx->kernel_w_ * ctx->kernel_h_);
+  VTAUopLoopBegin(cmdh, ctx->n_kernel_, ctx->outKF(), ctx->in_kernel_factor_, ctx->kernel_w_ * ctx->kernel_h_);
   VTAUopLoopBegin(cmdh, ctx->kernel_w_, 0, 1, 1);
 
   for (int dx = 0; dx < ctx->kernel_h_; dx++) {
@@ -286,7 +289,7 @@ int gemmop_mxn(void *param,VTACommandHandle cmdh ) {
 int gemmop_dw(void *param, VTACommandHandle cmdh) {
   struct gemmop_mxn *ctx = (struct gemmop_mxn *)(param);
   const uint32_t s = ctx->stride_w_, wi = (ctx->tile_size_w_ - 1) * s + ctx->kernel_w_;
-  VTAUopLoopBegin(cmdh, ctx->n_kernel_, ctx->tile_size_h_ * ctx->tile_size_w_, ctx->in_kernel_factor_, ctx->kernel_h_);
+  VTAUopLoopBegin(cmdh, ctx->n_kernel_, ctx->outKF(), ctx->in_kernel_factor_, ctx->kernel_h_);
   VTAUopLoopBegin(cmdh, ctx->kernel_h_, 0, ctx->in_tile_size_w_, 1);
   for (uint32_t oy = 0; oy < ctx->tile_size_h_; oy++)
     for (uint32_t x = 0; x < wi; x++) {
@@ -312,7 +315,7 @@ static bool Gemm1x1XInner() {
   return on;
 }
 static int gemmop_1x1_xinner(struct gemmop_mxn *ctx, VTACommandHandle cmdh) {
-  VTAUopLoopBegin(cmdh, ctx->n_kernel_, ctx->tile_size_w_ * ctx->tile_size_h_, 0, ctx->wgt_kernel_factor_);
+  VTAUopLoopBegin(cmdh, ctx->n_kernel_, ctx->outKF(), 0, ctx->wgt_kernel_factor_);
   VTAUopLoopBegin(cmdh, ctx->tile_size_h_, ctx->tile_size_w_, ctx->stride_h_ * ctx->in_tile_size_w_, 0);
   for (int dx = 0; dx < ctx->kernel_h_; dx++)
     for (int x = 0; x < ctx->tile_size_w_; x++)
@@ -330,7 +333,7 @@ int gemmop_1x1(void *param,VTACommandHandle cmdh) {
   // VTAUopLoopBegin(cmdh, ctx->tile_size_w_, 1, ctx->stride_w_, 0);
   // VTAUopLoopBegin(cmdh, ctx->n_kernel_, ctx->tile_size_w_ * ctx->tile_size_h_, 0, 1);
   // VTAUopLoopBegin(cmdh, ctx->n_kernel_, ctx->tile_size_w_ * ctx->tile_size_h_, 0, 1);
-  VTAUopLoopBegin(cmdh, ctx->n_kernel_, ctx->tile_size_w_ * ctx->tile_size_h_, 0, ctx->wgt_kernel_factor_);
+  VTAUopLoopBegin(cmdh, ctx->n_kernel_, ctx->outKF(), 0, ctx->wgt_kernel_factor_);
   VTAUopLoopBegin(cmdh, ctx->tile_size_w_, 1, ctx->stride_w_, 0);
 
   for (int dx = 0; dx < ctx->kernel_h_; dx++) {
@@ -1334,6 +1337,19 @@ static bool lowerEpilogue(const VTAEpilogue &E, bool relu, uint32_t idEVTA, Conv
   return c->ok;
 }
 
+//#### JO added (2026-11-29, MAC scaling study, docs/evta_gemm_scaling.md): EVTA_ACC_KMOD=M (default 0 = off), EVTA_ACC_KRES=R
+//#### (default M / 2): in conv_kernel the output tiles of consecutive kernels lie KS entries apart in acc / out, KS the least
+//#### KS >= T (tile_h x tile_w) with KS % M == R (was KS = T). A GEMM that writes C output channel blocks x P pixels per step
+//#### (dst + j KS + i, banks dst mod P C) needs M = P C, R = P: M = 2 (C 2, P 1): KS odd; M = 4, R = 2 (C 2, P 2). The entries
+//#### between the tiles are not stored (one STORE per kernel instead of the burst), the ALU passes run over them.
+static uint32_t evtaAccKStride(uint32_t T) {
+  static const uint32_t M = getenv("EVTA_ACC_KMOD") ? (uint32_t)atoi(getenv("EVTA_ACC_KMOD")) : 0;
+  static const uint32_t R = getenv("EVTA_ACC_KRES") ? (uint32_t)atoi(getenv("EVTA_ACC_KRES")) : M / 2;
+  if (M < 2) return T;
+  uint32_t k = T;
+  while (k % M != R % M) k++;
+  return k;
+}
 void conv_kernel(uint32_t sizeOutTileH,
                  uint32_t sizeOutTileW,
                  uint32_t pad_size,
@@ -1382,7 +1398,8 @@ void conv_kernel(uint32_t sizeOutTileH,
   //#### and the nFilterinLoop bias entries after them (not with the bias reset: the reset of thread 1 rewrites those rows) (was: the tile before the padding, no
   //#### bias entries; the bias LOAD of thread 0 overwrote the first rows of thread 1 when T x nFilterinLoop filled the half,
   //#### VGG16 conv0 nVirtualThread 2 / 16 x 32 on the HLS GEMM)
-  const uint32_t padT = max(resizedOutTileH, evtaMinTile(MIN_H_SIZE)) * max(resizedOutTileW, evtaMinTile(MIN_W_SIZE));
+  //#### JO changed (2026-11-29): padT = the kernel stride of the padded tile (evtaAccKStride; the padded tile when off)
+  const uint32_t padT = evtaAccKStride(max(resizedOutTileH, evtaMinTile(MIN_H_SIZE)) * max(resizedOutTileW, evtaMinTile(MIN_W_SIZE)));
   //#### JO changed (2026-11-06): with the bias reset too when the last thread's bias entries (its base + T x nFilterinLoop)
   //#### would lie past the physical acc: the multi-EVTA buffers have 2048 acc entries (the single ones 4096), VGG16 conv0
   //#### (nVirtualThread 2, 16 x 32, nFilterinLoop 2) on the multi4 systolic bitstream was wrong
@@ -1490,6 +1507,8 @@ void conv_kernel(uint32_t sizeOutTileH,
       resizedInTileW = (resizedOutTileW - 1) * stride_size + KW;
       inDummyW = resizedInTileW - sizeInTileW;
     }
+    //#### JO added (2026-11-29, EVTA_ACC_KMOD): acc / out entries from one kernel's output tile to the next (T when off)
+    const uint32_t KS = evtaAccKStride(resizedOutTileH * resizedOutTileW);
 #ifdef NESTC_EVTA_PROFILE_AUTOTUNE
     if(b0==0){
       f9 = outDummyH;
@@ -1519,7 +1538,7 @@ void conv_kernel(uint32_t sizeOutTileH,
       // acc buffer reset
       uint32_t outputSramBaseAddr = threadIdx * ACC_MEM_ENTRY / nVirtualThread;
       if (biasReset) {
-        uint32_t T = resizedOutTileH * resizedOutTileW;
+        uint32_t T = KS;   //#### JO: KS (2026-11-29)
         uint32_t sram_offset = outputSramBaseAddr + T * nFilterinLoop;
         VTALoadBuffer2D(vtaCmdH, (int32_t *)vta_bias_buf,
                         filterIdx * nVirtualThread * nFilterinLoop + threadIdx * nFilterinLoop,
@@ -1530,7 +1549,7 @@ void conv_kernel(uint32_t sizeOutTileH,
       }
       ResetAcc reset;
       reset.base_ = outputSramBaseAddr;
-      reset.size_ = resizedOutTileH * resizedOutTileW * nFilterinLoop;
+      reset.size_ = KS * nFilterinLoop;
 
       void **uopHandle_reset;
 
@@ -1586,6 +1605,21 @@ void conv_kernel(uint32_t sizeOutTileH,
     //#### 960 -> 160 on multi4: 512 + 5 x 60 <= 1023; the residual goes into inp after the tile's GEMMs as before)
     const bool resLowOk = !(res && res->add) || resUp || (wgtFitEnv && lastWgt + nFilterinLoop * cBlocks <= RES_WGT_ENTRY);
     const bool wgtAll = evtaConvBurst() && wgtAllFits && !dw && resLowOk && !pool;
+    //#### JO added (2026-11-30, EVTA_WGT_CHUNK, docs/evta_runsim.md): a 1x1 conv that cannot take all its weights at once
+    //#### (wgtAll) LOADs them wgtQ input blocks at a time: rows of wgtQ x 256 bytes at every wgtQ-th input block (was one
+    //#### 256-byte row per kernel and input block). wgtQ: the largest divisor of cBlocks whose nFilterinLoop x wgtQ entries fit
+    //#### the thread's wgt part and, with a residual add, keep the last thread clear of the identity entry RES_WGT_ENTRY.
+    //#### Resnet50 conv5 with the add: nFilterinLoop x cBlocks = 8 x 64 = 512 entries filled thread 1 up to 1023, the
+    //#### identity entry. EVTA_WGT_CHUNK=0: as before.
+    static const bool wgtChunkEnv = !getenv("EVTA_WGT_CHUNK") || atoi(getenv("EVTA_WGT_CHUNK")) != 0;
+    uint32_t wgtQ = 1;
+    if (wgtChunkEnv && evtaConvBurst() && !wgtAll && KH == 1 && KW == 1 && cBlocks > 1 && !dw && !pool)
+      for (uint32_t q = cBlocks; q > 1; q--)
+        if (cBlocks % q == 0 && nFilterinLoop * q <= wgtThread &&
+            (!(res && res->add) || resUp || lastWgt + nFilterinLoop * q <= RES_WGT_ENTRY)) {
+          wgtQ = q;
+          break;
+        }
     //#### JO added (2026-11-16, EVTA_LOAD_AHEAD 2): the weights LOADed by the group before stay (one filter group)
     const uint32_t wgtKey = nFilterinLoop | cBlocks << 10 | nVirtualThread << 22;
     const bool wgtKeep = ahead && evtaLoadAhead() >= 2 && wgtAll && nGroups == 1 && gAhead.open &&
@@ -1598,7 +1632,7 @@ void conv_kernel(uint32_t sizeOutTileH,
                           (filterIdx * nVirtualThread + threadIdx) * nFilterinLoop * out_w * out_h +
                               outputHOffset * out_w + outputWOffset + fIdx * out_w * out_h,
                           sizeOutTileW, sizeOutTileH, out_w, 0, 0, 0, 0,
-                          base + fIdx * resizedOutTileH * resizedOutTileW, 2);
+                          base + fIdx * KS, 2);
       } else {
         for (uint32_t fIdx = 0; fIdx < nFilterinLoop; fIdx++)
           for (uint32_t hIdx = 0; hIdx < sizeOutTileH; hIdx++)
@@ -1606,7 +1640,8 @@ void conv_kernel(uint32_t sizeOutTileH,
                             ((filterIdx * nVirtualThread + threadIdx) * nFilterinLoop + fIdx) * out_w * out_h +
                                 (outputHOffset + hIdx) * out_w + outputWOffset,
                             sizeOutTileW, 1, out_w, 0, 0, 0, 0,
-                            base + (hIdx + fIdx * sizeOutTileH) * resizedOutTileW + fIdx * outDummyH * resizedOutTileW, 2);
+                            base + (hIdx + fIdx * sizeOutTileH) * resizedOutTileW + fIdx * outDummyH * resizedOutTileW +
+                                fIdx * (KS - resizedOutTileH * resizedOutTileW), 2);   //#### JO: + the KS gap (2026-11-29)
       }
     };
     //#### JO changed (2026-11-16): resAhead: once per run (its first group; nothing reads wgt before it)
@@ -1677,6 +1712,10 @@ void conv_kernel(uint32_t sizeOutTileH,
           if (channelIdx == 0 && !wgtKeep)   //#### JO: + !wgtKeep (2026-11-16)
             loadBuffer2D(vtaCmdH, vta_filter_buf, filter_offset, cBlocks, nFilterinLoop, cBlocks, 0, 0, 0, 0,
                          weightSramBaseAddr, 1);
+        } else if (wgtQ > 1) {   //#### JO added (2026-11-30, EVTA_WGT_CHUNK): wgtQ input blocks of the thread's kernels
+          if (channelIdx % wgtQ == 0)
+            loadBuffer2D(vtaCmdH, vta_filter_buf, filter_offset, wgtQ, nFilterinLoop, cBlocks, 0, 0, 0, 0,
+                         weightSramBaseAddr, 1);
         } else if (dw && dw->winW)   //#### JO added (2026-11-24): window-mode weights, KH entries per block
           loadBuffer2D(vtaCmdH, dw->winW, filter_offset / KW, KH, nFilterinLoop, KH, 0, 0, 0, 0, weightSramBaseAddr, 1);
         else
@@ -1713,9 +1752,13 @@ void conv_kernel(uint32_t sizeOutTileH,
         gemm_ctx.input_base_addr_ = inputSramBaseAddr;
         gemm_ctx.output_base_addr_ = outputSramBaseAddr;
         gemm_ctx.weight_base_addr_ = weightSramBaseAddr;
+        gemm_ctx.out_kernel_factor_ = KS == resizedOutTileH * resizedOutTileW ? 0 : KS;   //#### JO (2026-11-29)
         if (wgtAll) {   //#### JO added (2026-11-10): [kernel][channel] in the thread's wgt part
           gemm_ctx.weight_base_addr_ = weightSramBaseAddr + channelIdx;
           gemm_ctx.wgt_kernel_factor_ = cBlocks;
+        } else if (wgtQ > 1) {   //#### JO added (2026-11-30, EVTA_WGT_CHUNK): [kernel][wgtQ channels]
+          gemm_ctx.weight_base_addr_ = weightSramBaseAddr + channelIdx % wgtQ;
+          gemm_ctx.wgt_kernel_factor_ = wgtQ;
         }
         if (dw) {   //#### JO added (2026-11-08)
           gemm_ctx.input_base_addr_ = threadIdx * (INP_MEM_ENTRY / nVirtualThread);
@@ -1776,7 +1819,7 @@ void conv_kernel(uint32_t sizeOutTileH,
                             (filterIdx * nVirtualThread + threadIdx) * nFilterinLoop * out_w * out_h +
                                 outputHOffset * out_w + outputWOffset + fIdx * out_w * out_h,
                             sizeOutTileW, sizeOutTileH, out_w, 0, 0, 0, 0,
-                            resSramBaseAddr + fIdx * resizedOutTileH * resizedOutTileW, 2);
+                            resSramBaseAddr + fIdx * KS, 2);
         } else {
           for (uint32_t fIdx = 0; fIdx < nFilterinLoop; fIdx++)
             for (uint32_t hIdx = 0; hIdx < sizeOutTileH; hIdx++)
@@ -1785,8 +1828,8 @@ void conv_kernel(uint32_t sizeOutTileH,
                                   (outputHOffset + hIdx) * out_w + outputWOffset,
                               sizeOutTileW, 1, out_w, 0, 0, 0, 0,
                               resSramBaseAddr + (hIdx + fIdx * sizeOutTileH) * resizedOutTileW +
-                                  fIdx * outDummyH * resizedOutTileW,
-                              2);
+                                  fIdx * outDummyH * resizedOutTileW + fIdx * (KS - resizedOutTileH * resizedOutTileW),
+                              2);   //#### JO: + the KS gap (2026-11-29)
         }
         VTADepPush(vtaCmdH, 1, 2);
       }
@@ -1802,9 +1845,7 @@ void conv_kernel(uint32_t sizeOutTileH,
       //#### JO changed (2026-11-04): not with the bias reset (the bias is already in acc)
       //if(bias) {
       if(bias && !biasReset) {
-        uint32_t sram_offset = outputSramBaseAddr + resizedOutTileH *
-                                                    resizedOutTileW *
-                                                    nFilterinLoop;
+        uint32_t sram_offset = outputSramBaseAddr + KS * nFilterinLoop;
         VTALoadBuffer2D(vtaCmdH, (int32_t *)vta_bias_buf,
                         filterIdx * nVirtualThread * nFilterinLoop + threadIdx * nFilterinLoop,
                         nFilterinLoop, 1, 16 * nFilterinLoop, 0, 0, 0, 0,
@@ -1813,7 +1854,7 @@ void conv_kernel(uint32_t sizeOutTileH,
 
         AddContext add_ctx;
         add_ctx.dst_ = outputSramBaseAddr;
-        add_ctx.size_ = resizedOutTileH * resizedOutTileW;
+        add_ctx.size_ = KS;
         add_ctx.src_ = sram_offset;
         add_ctx.iter_ = nFilterinLoop;
 
@@ -1840,12 +1881,12 @@ void conv_kernel(uint32_t sizeOutTileH,
 
       ShiftContext shift_ctx;
       shift_ctx.base_ = outputSramBaseAddr;
-      shift_ctx.size_ = resizedOutTileH * resizedOutTileW * nFilterinLoop;
+      shift_ctx.size_ = KS * nFilterinLoop;
       shift_ctx.shift_ = shift;
 
       //#### JO added (2026-11-08, depthwise): the per-channel shift (ALU SHR by the shift entries), clip to [lo, hi]
       if (dw) {
-        const uint32_t T = resizedOutTileH * resizedOutTileW;
+        const uint32_t T = KS;   //#### JO: KS (2026-11-29)
         const uint32_t shiftSram = outputSramBaseAddr + T * nFilterinLoop + nFilterinLoop;
         VTALoadBuffer2D(vtaCmdH, dw->shift, filterIdx * nVirtualThread * nFilterinLoop + threadIdx * nFilterinLoop,
                         nFilterinLoop, 1, 16 * nFilterinLoop, 0, 0, 0, 0, shiftSram, 3);
@@ -1891,7 +1932,7 @@ void conv_kernel(uint32_t sizeOutTileH,
         if (lo0 != 0) {
           ResetAcc alu_ctx;
           alu_ctx.base_ = outputSramBaseAddr;
-          alu_ctx.size_ = resizedOutTileH * resizedOutTileW * nFilterinLoop;
+          alu_ctx.size_ = KS * nFilterinLoop;
           void **uopHandle_reset;
 
           bool isFound = false;
@@ -1912,7 +1953,7 @@ void conv_kernel(uint32_t sizeOutTileH,
         } else {
           ResetAcc alu_ctx;
           alu_ctx.base_ = outputSramBaseAddr;
-          alu_ctx.size_ = resizedOutTileH * resizedOutTileW * nFilterinLoop;
+          alu_ctx.size_ = KS * nFilterinLoop;
           void **uopHandle_reset;
 
           bool isFound = false;
@@ -1935,7 +1976,7 @@ void conv_kernel(uint32_t sizeOutTileH,
       {
         ResetAcc alu_ctx;
         alu_ctx.base_ = outputSramBaseAddr;
-        alu_ctx.size_ = resizedOutTileH * resizedOutTileW * nFilterinLoop;
+        alu_ctx.size_ = KS * nFilterinLoop;
         void **uopHandle_reset;
 
         bool isFound = false;
@@ -1959,16 +2000,16 @@ void conv_kernel(uint32_t sizeOutTileH,
       // if (relu && gEvtaClipHi < 127)
       if (lo0 != 0 && lo0 != -128)
         pushAlu(vtaCmdH, idEVTA, outputSramBaseAddr, outputSramBaseAddr,
-                resizedOutTileH * resizedOutTileW * nFilterinLoop, RES_ALU_MAX, 1, lo0);
+                KS * nFilterinLoop, RES_ALU_MAX, 1, lo0);
       if (hi0 < 127)
         pushAlu(vtaCmdH, idEVTA, outputSramBaseAddr, outputSramBaseAddr,
-                resizedOutTileH * resizedOutTileW * nFilterinLoop, RES_ALU_MIN, 1, hi0);
+                KS * nFilterinLoop, RES_ALU_MIN, 1, hi0);
       }   //#### JO: EVTA_TIME_NO_CONV_CLIP
       }   //#### JO: !rqConv && !rqPool
       //#### JO changed (2026-11-14): the epilogue (ConvEpi) on the conv's tile (was: the fused elementadd (+ relu) of
       //#### ConvResidual: convShl ALU ADD passes, the residual GEMM and its requantize)
       if (res) {
-        const uint32_t size = resizedOutTileH * resizedOutTileW * nFilterinLoop, base = outputSramBaseAddr;
+        const uint32_t size = KS * nFilterinLoop, base = outputSramBaseAddr;
         //#### JO changed (2026-11-15): resPre: the residual above INP_MEM_ENTRY, already there (no token)
         const uint32_t resSramBaseAddr = (resUp ? INP_MEM_ENTRY : 0) + threadIdx * (INP_MEM_ENTRY / nVirtualThread);
         auto alu = [&](int op, int imm) { pushAlu(vtaCmdH, idEVTA, base, base, size, op, 1, imm); };
@@ -2069,7 +2110,7 @@ void conv_kernel(uint32_t sizeOutTileH,
       }
       //#### JO added (2026-11-02): fused max pool (ConvPool): pooled area after the bias entries
       if (pool) {
-        const uint32_t T = resizedOutTileH * resizedOutTileW, P = pool->pth * pool->ptw;
+        const uint32_t T = KS, P = pool->pth * pool->ptw;   //#### JO: KS (2026-11-29)
         const uint32_t pooled = outputSramBaseAddr + T * nFilterinLoop + nFilterinLoop;
         const uint32_t TW = resizedOutTileW, nF = nFilterinLoop;
         pushReset(vtaCmdH, idEVTA, pooled, P * nF);
@@ -2114,14 +2155,14 @@ void conv_kernel(uint32_t sizeOutTileH,
 
       //#### JO added (2026-11-02): fused max pool: the pooled area, not the conv tile
       if (pool) {
-        const uint32_t T = resizedOutTileH * resizedOutTileW, P = pool->pth * pool->ptw;
+        const uint32_t T = KS, P = pool->pth * pool->ptw;   //#### JO: KS (2026-11-29)
         const uint32_t pooled = outputSramBaseAddr + T * nFilterinLoop + nFilterinLoop;
         for (uint32_t fIdx = 0; fIdx < nFilterinLoop; fIdx++)
           VTAStoreBuffer2D(vtaCmdH, pooled + fIdx * P, 4, pool->out,
                            ((filterIdx * nVirtualThread + threadIdx) * nFilterinLoop + fIdx) * pool->PH * pool->PW +
                                pool->py0 * pool->PW + pool->px0,
                            pool->ptw, pool->pth, pool->PW);
-      } else if (evtaConvBurst() && outDummyW == 0 && outDummyH == 0 && sizeOutTileW == out_w &&
+      } else if (evtaConvBurst() && KS == resizedOutTileH * resizedOutTileW && outDummyW == 0 && outDummyH == 0 && sizeOutTileW == out_w &&
                  sizeOutTileW == resizedOutTileW && sizeOutTileH == resizedOutTileH) {
         //#### JO added (2026-11-10, EVTA_CONV_BURST): full-width tile, no dummy rows: each kernel's tile is one contiguous
         //#### run in DRAM and in acc, so all nFilterinLoop kernels are one STORE (a row per kernel, DRAM stride out_h x out_w)
@@ -2137,7 +2178,7 @@ void conv_kernel(uint32_t sizeOutTileH,
           //#### JO changed (2026-11-10): storeBuffer2D (one row when contiguous, EVTA_CONV_BURST)
           storeBuffer2D(
               vtaCmdH,
-              outputSramBaseAddr + fIdx * resizedOutTileH * resizedOutTileW, 4,
+              outputSramBaseAddr + fIdx * KS, 4,
               vta_output_buf,
               (filterIdx * nVirtualThread + threadIdx) * nFilterinLoop * out_w *
               out_h +
@@ -2150,7 +2191,9 @@ void conv_kernel(uint32_t sizeOutTileH,
 #ifdef NESTC_EVTA_PROFILE_AUTOTUNE
           f17 ++;
 #endif
-            VTAStoreBuffer2D(vtaCmdH, outputSramBaseAddr + (hIdx+fIdx*sizeOutTileH) * resizedOutTileW + fIdx * outDummyH * resizedOutTileW,
+            //#### JO changed (2026-11-29): + the KS gap
+            VTAStoreBuffer2D(vtaCmdH, outputSramBaseAddr + (hIdx+fIdx*sizeOutTileH) * resizedOutTileW + fIdx * outDummyH * resizedOutTileW +
+                                 fIdx * (KS - resizedOutTileH * resizedOutTileW),
                              4, vta_output_buf,
                              ((filterIdx * nVirtualThread + threadIdx) * nFilterinLoop + fIdx) *
                                  out_w * out_h +

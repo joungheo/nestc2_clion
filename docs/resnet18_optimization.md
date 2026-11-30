@@ -1,11 +1,34 @@
-# Resnet18 실행 시간을 줄여 온 과정 (2026-10-23 ~ 11-27)
+# Resnet18 throughput 최적화: EVTA 4개 600 GOPS 넘음
 
-ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet18 1장을 줄인 과정을 정리했다. 시작은 134.8 ms(HLS GEMM 333 MHz, conv0은 CPU float)였다. 11-10에 **23.3 ms**(systolic 400 MHz, 1코어), 11-26에 **22.15 ms**(`_alux3` 400 MHz, 45.1 fps)가 됐다. 단계마다 왜 바꿨는지, 어떻게 바꿨는지, 얼마나 줄었는지, 어떻게 검증했는지를 적었다.
+<style>table { border-collapse: collapse; } th, td { border: 1px solid #888; padding: 3px 6px; }</style>
 
-**EVTA 4개(multi4):**
-- 11-04에 EVTA 4개가 동시에 도는 시간 기준으로 **610.4 GOPS**(busy union, 이론 최대 819.2 GOPS의 75 %)가 나왔다.
-- 11-26에 4개 동시 처리량이 **173.5 fps**(그림 기준 642 GOPS)가 됐다.
-- 두 GOPS는 재는 법이 다르다(§6.1).
+ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet18 1장을 줄인 과정을 정리했다. 시작은 134.8 ms(HLS GEMM 333 MHz, conv0은 CPU float)였다. 소프트웨어와 systolic 400 MHz로 **23.3 ms**(1코어), 그 뒤 **22.15 ms**(`_alux3` 400 MHz, 45.1 fps)가 됐다. 단계마다 왜 바꿨는지, 어떻게 바꿨는지, 얼마나 줄었는지, 어떻게 검증했는지를 적었다.
+
+## 목표와 지금 결과: EVTA 4개로 600 GOPS를 넘었다
+
+**우리 목표는 세 가지다:**
+1. **모델 1개 개발:** Resnet18(이 문서)과 MobileNetV2([mobilenetv2_optimization.md](mobilenetv2_optimization.md)) 2개를 최적화해 개발했다. Resnet50, VGG16, DeiT-tiny 등 다른 모델도 어느 정도 최적화했다([evta_perf_latest.md](evta_perf_latest.md), [resnet50_optimization.md](resnet50_optimization.md), [vgg16_optimization.md](vgg16_optimization.md), [deit_optimization.md](deit_optimization.md)).
+2. **600 GOPS 달성:** 이 문서. 아래 표.
+3. **같은 ZCU102의 AMD DPU보다 5 % 더 좋게:** MobileNetV2 EVTA 4개 291.4 fps, DPU S의 108 %([mobilenetv2_optimization.md](mobilenetv2_optimization.md)).
+
+**처음 NEST-C에서는 1장이 약 150 ms라 EVTA 4개를 다 써도 100 GOPS가 안 됐다.** 일의 대부분이 CPU에서 돌았기 때문이다(층 사이 layout 변환, residual add, maxpool, fc, 입력 전처리, 호출마다 명령 만들기; §2.3). 그것을 거의 다 EVTA로 보내고, 하드웨어를 고쳐 **600 GOPS를 넘었다.** 정확도는 그동안 그대로 유지했다.
+
+| 시점 | EVTA ×1<br>1장 ms | EVTA ×1<br>fps | EVTA ×4<br>fps | **EVTA ×4<br>GOPS** | EVTA ×4<br>가동률 % | top-1 %<br>ImageNetV2 |
+|---|---|---|---|---|---|---|
+| 시작<br>conv0까지 EVTA, 나머지 CPU | 148.7 | 6.7 | 25.0 | **92** | 11 | 52.61 |
+| CPU 일을 EVTA로<br>layout 유지, residual / maxpool / fc / 전처리를<br>EVTA 호출에, replay, conv0 pack | 28.83 | 34.7 | 136.2 | 504 | 62 | 52.61 |
+| 하드웨어 세 단계<br>ALU II 1, bias reset, requantize | 25.49 | 39.2 | | **610.4**<br>(busy union) | 75 | 52.61 |
+| conv0 입력 복사를<br>conv와 겹침 | 24.08 | 41.5 | 162.1 | **600** | 73 | 52.61 |
+| 정확도 고침<br>conv0 bias 반올림 버그,<br>calibration 그림 200장 | 22.55 →<br>22.72 | 44.0 | | | | **55.67** |
+| **지금** | **22.15** | **45.1** | **173.5** | **642** | **78** | **55.67** |
+
+- **열:** EVTA ×1 = EVTA 1개, OMP 1. EVTA ×4 = EVTA 4개에 bundle copy 4개를 동시에 돌린다. fps = 4 × 1000 / copy 하나의 1장 ms(§6). GOPS = 3.700 GOP × fps. 가동률 = GOPS / 이론 최대 819.2 GOPS(EVTA 4개 × 16 × 16 × 2 op × 400 MHz). top-1 = ImageNetV2 10,000장, float 58.16 %.
+- **하드웨어 세 단계 줄:** EVTA가 일한 시간만 센 busy union GOPS다(§6.1). 다른 줄은 그림 기준(CPU 일까지 든 시간)이다.
+
+- **GOPS가 7배 늘었다(92 → 642).** EVTA 4개 이론 최대의 78 %다. busy union(610.4)과 그림 기준(642)은 재는 법이 다르지만(§6.1) 어느 쪽으로 재도 600을 넘는다.
+- **정확도는 속도 단계에서 한 번도 떨어지지 않았다.** 시작부터 지금까지 속도를 위한 단계는 모두 EVTA 출력이 이전과 byte 단위로 같다(conv dump, `EVTA_RES_CHECK=1` 0 불일치). 그래서 top-1이 그대로다. 정확도를 바꾼 것은 정확도 고침 하나이고 52.61 → 55.67 %로 **올렸다**(시간 +0.17 ms). float 대비 −2.49 %p다.
+- AMD Model Zoo에는 ImageNet 분류 Resnet18이 없어(SemanticFPN-resnet18 분할 모델만 있다) DPU와는 직접 견주지 못한다. Resnet50은 [evta_dpu_compare.md](evta_dpu_compare.md)에 있다.
+- 정확도 측정: [evta_accuracy.md](evta_accuracy.md) §3, §6. 시작 줄의 52.61 %는 고치기 전 bundle로 잰 값이고, 그 bundle과 출력이 같다는 근거로 적었다(conv0을 CPU float로 돌리던 더 앞의 판은 재지 않았다).
 
 - **발표 자료(PowerPoint, 34장, 그림 32장 + 차트):** [slides/resnet18_optimization.pptx](slides/resnet18_optimization.pptx). 단계마다 그림, 전후 시간, 자세한 설명은 발표자 노트에 있다. 다시 만들기: `docs/slides/make_resnet18_deck.py`(python-pptx, cairosvg 필요). 10장으로 줄인 판: [slides/resnet18_optimization_short.pptx](slides/resnet18_optimization_short.pptx) (`make_resnet18_short.py`)
 - **바꾼 코드의 전 / 후와 리뷰:** [resnet18_code_review.md](resnet18_code_review.md)
@@ -17,38 +40,40 @@ ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet18 1장을 줄인 과정
 
 ## 0. 한눈에
 
-| 날짜 | 단계 | 1장 OMP 1 | 1장 OMP 4 | OMP 1 fps (GOPS) | OMP 4 fps (GOPS) | 바꾼 곳 | § (`evta_runtime_compare.md`) |
+| 단계 | 1장 ms<br>1코어 | 1장 ms<br>4코어 | fps<br>1코어 | GOPS<br>1코어 | top-1 %<br>ImageNetV2 | 바꾼 곳 | § |
 |---|---|---|---|---|---|---|---|
-| 10-23 ~ 26 | 시작: HLS GEMM 333 MHz, conv0 CPU float | | 134.8 ms |  | 7.4 (27) | – | `evta_runtime_aot.md` §3 |
-| 10-28 | conv0 CPU (10-28 측정; 클럭 380 MHz / systolic 400 MHz 작업과 같은 시기) | | 131.8 ms |  | 7.6 (28) | 비트스트림 | overview §3 |
-| 10-28 | conv0을 16채널로 0 채워 EVTA로 | | 78.6 ms |  | 12.7 (47) | 컴파일러 | overview §3 |
-| 10-29 | conv0 schedule (vt 2, 8×16) | 148.7 ms | 73.6 ms | 6.7 (25) | 13.6 (50) | schedule | §3 |
-| 10-31 | ① 층 사이 EVTA layout 유지 | 91.1 ms | 56.4 ms | 11.0 (41) | 17.7 (66) | 컴파일러 | §7.1 |
-| 10-31 | ② conv + elemadd + relu 한 호출 | 67.1 ms | 50.2 ms | 14.9 (55) | 19.9 (74) | 컴파일러 + vtalib | §7.2 |
-| 10-31 | maxpool EVTA | 52.5 ms | 48.7 ms | 19.0 (70) | 20.5 (76) | 컴파일러 + vtalib | §7.3 |
-| 11-01 | transpose 16 byte 복사 | 46.9 ms | 41.8 ms | 21.3 (79) | 23.9 (89) | vtalib CPU | §7.4 |
-| 11-01 | VTA buffer pool | 44.3 ms | 39.1 ms | 22.6 (84) | 25.6 (95) | vtalib runtime | §7.5 |
-| 11-01 | CPU fc NEON | 40.6 ms | 38.7 ms | 24.6 (91) | 25.8 (96) | vtalib CPU | §7.6 |
-| 11-02 | fc EVTA | 39.9 ms | 38.0 ms | 25.1 (93) | 26.3 (97) | 컴파일러 + vtalib | §7.8 |
-| 11-02 | 입력 전처리 합치기 | 37.1 ms | 36.0 ms | 27.0 (100) | 27.8 (103) | 컴파일러 + vtalib | §7.9 |
-| 11-02 | 명령 record / replay | 34.5 ms | 33.5 ms | 29.0 (107) | 29.9 (110) | vtalib runtime | §7.10 |
-| 11-02 | conv0 packed 입력 (4×1 conv) | 29.2 ms | 28.0 ms | 34.2 (127) | 35.7 (132) | 컴파일러 + vtalib | §7.12 |
-| 11-02 | conv0 + maxpool 한 호출 | 28.83 ms | 27.71 ms | 34.7 (128) | 36.1 (134) | 컴파일러 + vtalib | §7.13 |
-| 11-03 | ALU imm II = 1 | 28.98 → 27.32 ms | | 36.6 (135) |  | **하드웨어** | §7.15 |
-| 11-04 | RMW reset에 bias | 27.30 → 26.59 ms | | 37.6 (139) |  | **하드웨어** + vtalib | §7.16 |
-| 11-04 | requantize를 out 쓰기에 | 26.61 → 25.49 ms | | 39.2 (145) |  | **하드웨어(ISA)** + vtalib | §7.18 |
-| 11-05 | systolic 최소 tile 1 | 25.53 → 25.42 ms | | 39.3 (146) |  | vtalib | §7.19 ③ |
-| 11-06 | conv0 입력 복사를 conv와 겹침 | 25.43 → 24.08 ms | | 41.5 (154) |  | vtalib runtime + 컴파일러 | §7.19 ⑥ |
-| 11-10 | conv DMA 묶기 (`EVTA_CONV_BURST`) | 24.08 → **23.27 ms** | | 43.0 (159) |  | vtalib | §7.29 |
-| 11-14 | ALU 확장 + 레지스터 추가, 400 MHz `_alux` | 24.10 → 23.05 ms (380 → 400 MHz) | | 43.4 (161) |  | **하드웨어** | `evta_isa_ext.md` §8.13 |
-| 11-16 | 다음 tile LOAD 앞당기기 (`EVTA_LOAD_AHEAD=2`) | 23.05 → **22.55 ms** | | 44.3 (164) |  | vtalib | `evta_isa_ext.md` §8.21 |
-| 11-25 | 호출마다 CPU 시간 (replay 명령 사본, thread별 pool) | 22.72 → 22.48 ms | | 44.5 (165) |  | vtalib runtime | `mobilenetv2_optimize_sw_hw_allmodels.md` §8.1 |
-| 11-26 | bundle 다시 만듦(invalidate 빼기), int8 입력 | 22.72 → **22.16 ms** (`perf_record.sh` 22.15) | | 45.1 (167) |  | 컴파일러 + main | `evta_perf_latest.md` §3 |
+| 시작: HLS GEMM 333 MHz,<br>conv0 CPU float |  | 134.8 |  |  | – | – | `evta_runtime_aot.md`<br>§3 |
+| conv0 CPU<br>(클럭 380 MHz /<br>systolic 400 MHz 작업과 같은 시기에 잼) |  | 131.8 |  |  | – | 비트스트림 | overview §3 |
+| conv0을 16채널로 0 채워 EVTA로 |  | 78.6 |  |  | – | 컴파일러 | overview §3 |
+| conv0 schedule (vt 2, 8×16) | 148.7 | 73.6 | 6.7 | 25 | 52.61 | schedule | §3 |
+| ① 층 사이 EVTA layout 유지 | 91.1 | 56.4 | 11.0 | 41 | 52.61 | 컴파일러 | §7.1 |
+| ② conv + elemadd + relu 한 호출 | 67.1 | 50.2 | 14.9 | 55 | 52.61 | 컴파일러<br>+ vtalib | §7.2 |
+| maxpool EVTA | 52.5 | 48.7 | 19.0 | 70 | 52.61 | 컴파일러<br>+ vtalib | §7.3 |
+| transpose 16 byte 복사 | 46.9 | 41.8 | 21.3 | 79 | 52.61 | vtalib CPU | §7.4 |
+| VTA buffer pool | 44.3 | 39.1 | 22.6 | 84 | 52.61 | vtalib runtime | §7.5 |
+| CPU fc NEON | 40.6 | 38.7 | 24.6 | 91 | 52.61 | vtalib CPU | §7.6 |
+| fc EVTA | 39.9 | 38.0 | 25.1 | 93 | 52.61 | 컴파일러<br>+ vtalib | §7.8 |
+| 입력 전처리 합치기 | 37.1 | 36.0 | 27.0 | 100 | 52.61 | 컴파일러<br>+ vtalib | §7.9 |
+| 명령 record / replay | 34.5 | 33.5 | 29.0 | 107 | 52.61 | vtalib runtime | §7.10 |
+| conv0 packed 입력 (4×1 conv) | 29.2 | 28.0 | 34.2 | 127 | 52.61 | 컴파일러<br>+ vtalib | §7.12 |
+| conv0 + maxpool 한 호출 | 28.83 | 27.71 | 34.7 | 128 | 52.61 | 컴파일러<br>+ vtalib | §7.13 |
+| ALU imm II = 1 | 28.98 →<br>27.32 |  | 36.6 | 135 | 52.61 | **하드웨어** | §7.15 |
+| RMW reset에 bias | 27.30 →<br>26.59 |  | 37.6 | 139 | 52.61 | **하드웨어**<br>+ vtalib | §7.16 |
+| requantize를 out 쓰기에 | 26.61 →<br>25.49 |  | 39.2 | 145 | 52.61 | **하드웨어(ISA)**<br>+ vtalib | §7.18 |
+| systolic 최소 tile 1 | 25.53 →<br>25.42 |  | 39.3 | 146 | 52.61 | vtalib | §7.19 ③ |
+| conv0 입력 복사를 conv와 겹침 | 25.43 →<br>24.08 |  | 41.5 | 154 | 52.61 | vtalib runtime<br>+ 컴파일러 | §7.19 ⑥ |
+| conv DMA 묶기<br>(`EVTA_CONV_BURST`) | 24.08 →<br>**23.27** |  | 43.0 | 159 | 52.61 | vtalib | §7.29 |
+| ALU 확장 + 레지스터 추가,<br>400 MHz `_alux` | 24.10 →<br>23.05<br>(380 → 400 MHz) |  | 43.4 | 161 | 52.61 | **하드웨어** | `evta_isa_ext.md`<br>§8.13 |
+| 다음 tile LOAD 앞당기기<br>(`EVTA_LOAD_AHEAD=2`) | 23.05 →<br>**22.55** |  | 44.3 | 164 | 52.61 | vtalib | `evta_isa_ext.md`<br>§8.21 |
+| 호출마다 CPU 시간<br>(replay 명령 사본, thread별 pool) | 22.72 →<br>22.48 |  | 44.5 | 165 | **55.67** | vtalib runtime | `mobilenetv2_optimize_sw_hw_allmodels.md`<br>§8.1 |
+| bundle 다시 만듦<br>(invalidate 빼기), int8 입력 | 22.72 →<br>**22.16**<br>(`perf_record.sh` 22.15) |  | 45.1 | 167 | **55.67** | 컴파일러<br>+ main | `evta_perf_latest.md`<br>§3 |
 
-- **줄어든 폭:** 1코어 기준 148.7 → 23.3 ms(11-10)로 **6.4배**, 22.15 ms(11-26)로 **6.7배**다(conv0 EVTA 이후 기준). 시작점(134.8 ms, OMP 4)과 비교하면 약 6.1배다.
+- **줄어든 폭:** 1코어 기준 148.7 → 23.3 ms(DMA 묶기)로 **6.4배**, 22.15 ms(지금)로 **6.7배**다(conv0 EVTA 이후 기준). 시작점(134.8 ms, OMP 4)과 비교하면 약 6.1배다.
+- **열:** 1코어 = OMP 1, 4코어 = OMP 4(`-t 4`). § = `evta_runtime_compare.md`의 절. 앞의 세 줄(시작, conv0 CPU, conv0 0 채움)은 4코어로만 쟀다(4코어 fps 7.4, 7.6, 12.7; GOPS 27, 28, 47).
 - **fps, GOPS:** fps = 1000 / 1장 ms(1장씩 돌기 때문, "a → b"면 b)다. GOPS = 1장 3.700 GOP × fps다. 3.700은 `run_prof.sh`가 찍는 값이고 `evta_perf_latest.md`와 같은 기준이다. 아래 하한 계산의 3,628 Mops와는 2 % 다르다.
-- **11-14 뒤 줄:** 다른 모델 일(DeiT, MobileNetV2)에서 넣은 기능이 Resnet18에도 준 효과다. 줄마다 그 문서의 측정이라 기준 시간이 서로 조금 다르다(예: 11-14의 24.10은 380 MHz 판).
-- **모든 단계의 검증:** 결과가 이전과 같다. EVTA 출력 dump(`EVTA_DUMP_CONV`)가 byte 단위로 같거나, 실행 중 CPU 경로와 비교(`EVTA_RES_CHECK=1`)해 0 불일치이고, golden(single 30, multi2 3, multi4 3)을 통과했다. 분류는 처음부터 281이고, 확률 0.655530도 그대로다.
+- **ALU 확장 줄부터:** 다른 모델 일(DeiT, MobileNetV2)에서 넣은 기능이 Resnet18에도 준 효과다. 줄마다 그 문서의 측정이라 기준 시간이 서로 조금 다르다(예: ALU 확장 줄의 24.10은 380 MHz 판).
+- **모든 단계의 검증:** 결과가 이전과 같다. EVTA 출력 dump(`EVTA_DUMP_CONV`)가 byte 단위로 같거나, 실행 중 CPU 경로와 비교(`EVTA_RES_CHECK=1`)해 0 불일치이고, golden(single 30, multi2 3, multi4 3)을 통과했다. 분류는 처음부터 281이고, 확률 0.655530도 정확도 고침 전까지 그대로다.
+- **top-1 열:** ImageNetV2 10,000장, 보드([evta_accuracy.md](evta_accuracy.md) §3, §6). conv0 schedule 줄부터 출력 byte가 같아, 정확도 고침 전에 잰 52.61 %가 그 줄들의 값이다. 고친 뒤(conv0 bias 반올림, 그림 200장) 55.67 %이고, 마지막 두 줄은 그 bundle이다. 앞의 세 줄(CPU float conv0)은 재지 않았다(–).
 - **"a → b" 표기:** 같은 날 이전 비트스트림이나 이전 vtalib과 번갈아 잰 값이다. 날짜가 다르면 ±0.2 ms 정도 흔들린다.
 
 **하한:** Resnet18 연산량은 3,628 Mops다. 16×16 @ 400 MHz(204.8 GOPS)에서 100 % 가동이면 17.7 ms다. 지금 EVTA 호출 합이 22.65 ms이니 약 160 GOPS, 하한의 78 %다.
@@ -59,72 +84,74 @@ ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet18 1장을 줄인 과정
 |---|---|
 | 모델 | `mxnet_exported_resnet18.onnx`, 224×224, int8, power-of-2 scale |
 | 번들 | `Debug2_remote`의 model-compiler → `vtabundles_xcmpl/hw/Resnet18Test` |
-| 하드웨어 | ZCU102(XCZU9EG), EVTA 1개(single) 또는 4개(multi4). 10-29부터 systolic 400 MHz 비트스트림으로 잼 |
+| 하드웨어 | ZCU102(XCZU9EG), EVTA 1개(single) 또는 4개(multi4). conv0 schedule 단계부터 systolic 400 MHz 비트스트림으로 잼 |
 | 측정 | `run_prof.sh -s _systimed`(문장별 wall time), `-s _sysprof`(EVTA 바쁜 시간), `-r`(`chrt -f 10`), 25장 중 runs 2–25 중앙값 |
-| OMP | 10-31부터 기본 1코어(multi4의 copy 하나와 같은 조건). OMP 4는 `-t 4` |
+| OMP | layout 유지 단계부터 기본 1코어(multi4의 copy 하나와 같은 조건). OMP 4는 `-t 4` |
 
 ## 2. 출발점: 시간이 어디에 쓰였나
 
-### 2.1 10-26 / 27 (HLS GEMM 333 MHz, conv0 CPU float, OMP 4)
+### 2.1 처음 (HLS GEMM 333 MHz, conv0 CPU float, OMP 4)
 
-| 항목 | 시간 | 비율 | 비고 |
+| 항목 | 시간<br>ms | 비율<br>% | 비고 |
 |---|---:|---:|---|
-| conv0 (`convolutionFloat`, CPU) | 76.65 ms | 56.9 % | 첫 conv(입력 3채널)는 EVTA로 안 감 |
-| CPU 연산 (elemadd 4.63, maxpool 3.29, quantize 2.94, relu 2.51, fc 1.21, 기타 1.30) | 15.88 ms | 11.8 % | |
-| transpose (`nhwc2vtaio` 4.70 + `vtaio2nhwc` 7.60) | 12.31 ms | 9.1 % | conv마다 두 번 |
-| `VTABufferAlloc` / `Free` (각 38회) | 3.61 ms | 2.7 % | conv마다 CMA 할당 |
-| **EVTA 하드웨어 시간 (19회)** | 24.16 ms | 17.9 % | |
-| 명령 생성 + 실행 시작 | 1.62 ms | 1.2 % | JIT 비용 |
-| 합계 / 측정한 추론 | 134.2 / 134.8 ms | | |
+| conv0 (`convolutionFloat`, CPU) | 76.65 | 56.9 | 첫 conv(입력 3채널)는 EVTA로 안 감 |
+| CPU 연산 (elemadd 4.63, maxpool 3.29, quantize 2.94, relu 2.51, fc 1.21, 기타 1.30) | 15.88 | 11.8 |  |
+| transpose (`nhwc2vtaio` 4.70 + `vtaio2nhwc` 7.60) | 12.31 | 9.1 | conv마다 두 번 |
+| `VTABufferAlloc` / `Free` (각 38회) | 3.61 | 2.7 | conv마다 CMA 할당 |
+| **EVTA 하드웨어 시간 (19회)** | 24.16 | 17.9 |  |
+| 명령 생성 + 실행 시작 | 1.62 | 1.2 | JIT 비용 |
+| 합계 / 측정한 추론 | 134.2 / 134.8 |  |  |
 
-### 2.2 10-28 ~ 29 하드웨어 클럭과 conv0
+### 2.2 하드웨어 클럭과 conv0
 
-| 날짜 | 바꾼 것 | 왜 | 결과 |
-|---|---|---|---|
-| 10-27 ~ 28 | HP 포트를 333 MHz로 분리하고 EVTA를 380 MHz로(HLS GEMM). GEMM을 RTL systolic 어레이(`gemm_sa`, weight-stationary 16×16 DSP48E2)로 바꿔 400 MHz | 333 MHz의 critical path가 GEMM의 inp broadcast(fanout 346)와 덧셈 트리였다. systolic의 skew shift register가 그 경로를 끊는다 | single 약 +18 % (`evta_systolic.md`) |
-| 10-28 | conv0(7×7/2, 3채널)을 16채널로 0 채워 EVTA로(`ConvPath::FirstBNN`, `transpose_nhwc2vtaio_zerofill`) | CPU float conv0이 76.65 ms로 전체의 57 % | 131.8 → **78.6 ms** (OMP 4) |
-| 10-29 | conv0 schedule을 vt 2, tile 8×16으로(`VTASchedules.h`) | 기본 1 / 8×8에서 tile 수가 많음 | conv0 −26 %, **73.6 ms** |
+| 바꾼 것 | 왜 | 결과 |
+|---|---|---|
+| HP 포트를 333 MHz로 분리하고 EVTA를 380 MHz로(HLS GEMM).<br>GEMM을 RTL systolic 어레이(`gemm_sa`, weight-stationary 16×16 DSP48E2)로 바꿔 400 MHz | 333 MHz의 critical path가 GEMM의 inp broadcast(fanout 346)와 덧셈 트리였다.<br>systolic의 skew shift register가 그 경로를 끊는다 | single 약 +18 %<br>(`evta_systolic.md`) |
+| conv0(7×7/2, 3채널)을 16채널로 0 채워 EVTA로<br>(`ConvPath::FirstBNN`, `transpose_nhwc2vtaio_zerofill`) | CPU float conv0이 76.65 ms로 전체의 57 % | 131.8 → **78.6 ms**<br>(OMP 4) |
+| conv0 schedule을 vt 2, tile 8×16으로<br>(`VTASchedules.h`) | 기본 1 / 8×8에서 tile 수가 많음 | conv0 −26 %,<br>**73.6 ms** |
 
-### 2.3 10-29 분석 (systolic 400, `-r`, OMP 4 73.6 ms / OMP 1 148.9 ms)
+### 2.3 conv0을 EVTA로 보낸 뒤의 분석 (systolic 400, `-r`, OMP 4 73.6 ms / OMP 1 148.9 ms)
 
-| 호출 | OMP 4 | OMP 1 | 어디서 | 비고 |
+| 호출 | OMP 4<br>ms | OMP 1<br>ms | 어디서 | 비고 |
 |---|---|---|---|---|
-| `convolution_wo_tr` | **32.1 ms** | 32.2 ms | EVTA + CPU | EVTA 29.7 ms + 명령 생성 2.5 ms |
+| `convolution_wo_tr` | **32.1** | 32.2 | EVTA + CPU | EVTA 29.7 ms + 명령 생성 2.5 ms |
 | `transpose_vtaio2nhwc` | 11.0 | 41.8 | CPU | conv 출력을 NHWC로 |
 | `transpose_nhwc2vtaio` | 4.8 | 17.8 | CPU | 다음 conv 입력을 EVTA layout으로 |
 | `transpose_nhwc2vtaio_zerofill` | 6.4 | 6.5 | CPU | conv0 입력 3 → 16채널, OpenMP 없음 |
 | `elemadd` | 4.7 | 16.1 | CPU | residual add 8개 |
 | `maxpool` | 3.3 | 12.8 | CPU | 112×112×64 |
-| `relu` | 2.5 | 8.6 | CPU | |
+| `relu` | 2.5 | 8.6 | CPU |  |
 | `VTABufferAlloc` / `Free` / `Flush` | 5.0 | 4.5 | CPU | conv마다 CMA 할당·해제 |
-| `fullyconnected` | 1.2 | 4.4 | CPU | |
-| quantize, elemsub, elemdiv (전처리) | 2.2 | 3.7 | CPU | |
+| `fullyconnected` | 1.2 | 4.4 | CPU |  |
+| quantize, elemsub, elemdiv (전처리) | 2.2 | 3.7 | CPU |  |
 
 EVTA 쪽만 본 conv별 시간(`_sysprof`):
 
-| conv | EVTA 시간 | GOPS (최대 204.8) | 무엇에 묶였나 |
+| conv | EVTA 시간<br>ms | GOPS<br>(가동률 %) | 무엇에 묶였나 |
 |---|---|---|---|
-| stage4 3×3 512→512 (7×7) | 1.22 ms | 190 (93 %) | GEMM. DAE가 LOAD를 다 숨김 |
-| stage1 3×3 64→64 (56×56) | 1.50 ms | 155 (76 %) | GEMM + tile 경계 |
-| stage2–4 1×1 downsample | 0.26–0.33 ms | 39–49 | conv마다의 고정 비용 |
-| conv0 7×7 (3→16 0 채움) | 9.13 ms | 실효 26 | 0 채움으로 연산 13/16이 버려짐 |
+| stage4 3×3 512→512 (7×7) | 1.22 | 190 (93) | GEMM. DAE가 LOAD를 다 숨김 |
+| stage1 3×3 64→64 (56×56) | 1.50 | 155 (76) | GEMM + tile 경계 |
+| stage2–4 1×1 downsample | 0.26–0.33 | 39–49 | conv마다의 고정 비용 |
+| conv0 7×7 (3→16 0 채움) | 9.13 | 실효 26 | 0 채움으로 연산 13/16이 버려짐 |
 
-**결론(10-29):**
+- GOPS의 최대는 204.8(16 × 16 × 2 op × 400 MHz)이다.
+
+**결론:**
 - EVTA가 실제로 계산하는 시간은 OMP 4에서 40 %, OMP 1에서 20 %뿐이다.
 - 나머지는 runtime과 backend가 만든 CPU 일이다: 층마다 transpose, CPU elemadd / relu / maxpool, 층마다 버퍼 할당, 층마다 명령 생성.
 - DAE 구조(fetch / load / compute / store가 token으로 맞물림) 자체는 손해가 없다. 큰 3×3 conv에서 93 %가 나온다.
 - 손해는 "conv 하나 = 함수 하나 = 동기화 한 번 = layout 왕복 한 번"이라는 runtime의 단위에서 난다.
 - 그래서 GEMM을 32×32로 키우는 일보다 CPU 일을 먼저 없애기로 했다. 32×32를 먼저 하면 73.6 → 약 56 ms(−24 %)에 그치고, CPU 일을 없앤 뒤에 하면 36 → 약 19 ms(−47 %)가 된다(`evta_runtime_compare.md` §7 예상표).
 
-| 순서 | 할 일 | 줄어드는 것 | 예상 추론 (OMP 4) |
+| 순서 | 할 일 | 줄어드는 것<br>ms | 예상 추론 (OMP 4)<br>ms |
 |---|---|---|---|
-| ① | 층 사이 EVTA layout 유지 | transpose 15.8 + 버퍼 약 4.5 | 약 53 ms |
-| ② | elemadd, relu, maxpool을 EVTA ALU로 | CPU 10.4 ms | 약 44 ms |
-| ③ | 명령 AOT + 구간 제출 | 명령 생성 2.5 ms 등 | 약 41 ms |
-| ④ | conv0 zerofill / 변환 개선 | 약 5 ms | 약 36 ms |
-| ⑤ | GEMM 32×32 | EVTA 29.7 → 약 12 ms | 약 19 ms |
+| ① | 층 사이 EVTA layout 유지 | transpose 15.8<br>+ 버퍼 약 4.5 | 약 53 |
+| ② | elemadd, relu, maxpool을 EVTA ALU로 | CPU 10.4 | 약 44 |
+| ③ | 명령 AOT + 구간 제출 | 명령 생성 2.5 등 | 약 41 |
+| ④ | conv0 zerofill / 변환 개선 | 약 5 | 약 36 |
+| ⑤ | GEMM 32×32 | EVTA 29.7 → 약 12 | 약 19 |
 
-## 3. CPU 일을 없애고 EVTA로 옮기기 (10-31 ~ 11-02, 하드웨어 변경 없음)
+## 3. CPU 일을 없애고 EVTA로 옮기기 (하드웨어 변경 없음)
 
 ### 3.1 ① 층 사이 EVTA layout 유지 (§7.1, `-vta-keep-layout`)
 
@@ -135,12 +162,12 @@ EVTA 쪽만 본 conv별 시간(`_sysprof`):
   - CPU 연산은 layout을 몰라도 된다. elemadd / relu는 원소별이라 그대로 쓰고, pool은 N{C/16}HW16을 "배치 N·C/16, 채널 16인 NHWC"로 보고 호출한다.
   - conv 뒤에는 invalidate, CPU 연산 뒤에는 flush를 한다. 그래프 입출력과 다른 연산이 닿는 activation은 NHWC 그대로라 다른 모델에서도 안전하다.
 
-| 경우 | 이전 | ① 후 | 변화 |
+| 경우 | 이전<br>ms | ① 후<br>ms | 변화<br>% |
 |---|---|---|---|
-| single, OMP 4 | 73.6 ms | **56.4 ms** | −23 % |
-| single, OMP 1 | 148.7 ms | **91.1 ms** | −39 % |
-| multi4 copy 하나, OMP 1 | 153–160 ms | **94.9 ms** | −39 % |
-| multi4 4 copy 100회 | 3,909 ms | **2,793 ms** | −29 % |
+| single, OMP 4 | 73.6 | **56.4** | −23 |
+| single, OMP 1 | 148.7 | **91.1** | −39 |
+| multi4 copy 하나, OMP 1 | 153–160 | **94.9** | −39 |
+| multi4 4 copy 100회 | 3,909 | **2,793** | −29 |
 
 ### 3.2 ② conv + elemadd + relu를 EVTA 호출 하나로 (§7.2, `-vta-fuse-residual`, vtalib `convolution_wo_tr_res`)
 
@@ -160,12 +187,12 @@ EVTA 쪽만 본 conv별 시간(`_sysprof`):
   - conv와 relu 사이에는 alloc / dealloc만 있다.
 - **검증:** `EVTA_RES_CHECK=1`로 fused 출력을 일반 conv + CPU elemadd / relu와 원소 단위로 비교했다. single과 multi4 모두 0 불일치였다.
 
-| 경우 | ①만 | ② 후 | 변화 |
+| 경우 | ①만<br>ms | ② 후<br>ms | 변화<br>% |
 |---|---|---|---|
-| single, OMP 1 | 90.93 ms | **67.13 ms** | −26.2 % |
-| single, OMP 4 | 56.64 ms | **50.23 ms** | −11.3 % |
-| EVTA 하드웨어 시간 | 29.68 ms | 30.80 ms | +1.1 ms (residual LOAD, 단위 GEMM, ALU) |
-| multi4 4 copy 100회 | 2,470 ms | **1,851 ms** | −25 % |
+| single, OMP 1 | 90.93 | **67.13** | −26.2 |
+| single, OMP 4 | 56.64 | **50.23** | −11.3 |
+| EVTA 하드웨어 시간 | 29.68 | 30.80 | +3.8<br>(residual LOAD,<br>단위 GEMM, ALU) |
+| multi4 4 copy 100회 | 2,470 | **1,851** | −25 |
 
 ### 3.3 maxpool을 EVTA로 (§7.3, `-vta-evta-maxpool`, vtalib `maxpool_evta`)
 
@@ -177,25 +204,25 @@ EVTA 쪽만 본 conv별 시간(`_sysprof`):
   - **이미지 가장자리:** LOAD의 padding 0으로 채운다. 그래서 입력이 0 이상일 때만 CPU와 같다. 입력을 마지막으로 쓴 명령이 relu가 붙은 EVTA conv나 relu일 때만 EVTA로 보낸다.
 - **검증:** `EVTA_RES_CHECK=1`로 CPU maxpool과 비교해 0 불일치였다.
 
-| 경우 | ② 후 | + EVTA maxpool |
+| 경우 | ② 후<br>ms | + EVTA maxpool<br>ms |
 |---|---|---|
-| single, OMP 1 | 67.13 ms | **52.48 ms** |
-| single, OMP 4 | 50.23 ms | **48.71 ms** |
-| multi4 4 copy 100회 | 1,851 ms | **1,471 ms** |
+| single, OMP 1 | 67.13 | **52.48** |
+| single, OMP 4 | 50.23 | **48.71** |
+| multi4 4 copy 100회 | 1,851 | **1,471** |
 
 ### 3.4 CPU transpose를 16 byte 복사로 (§7.4, vtalib `CPUBundle_generic.cpp`)
 
 - **왜:** NHWC ↔ N{C/16}HW16 변환은 픽셀마다 연속 16 byte를 옮기는 것뿐이다. 그런데 vtalib은 byte 단위로 옮겼다. `_zerofill`은 malloc한 NCHW 버퍼를 거치는 2단계였다. CMA 버퍼도 cache가 켜져 있어 malloc 메모리와 속도가 같았으니, 느린 원인은 코드였다.
 - **어떻게:** 16 byte 단위 복사로 바꿨다. 결과는 같다.
 
-| transpose (run당) | 예전 | 16 byte 복사 |
+| transpose (run당) | 예전<br>ms | 16 byte 복사<br>ms |
 |---|---|---|
-| `nhwc2vtaio` 56×56×64, OMP 1 | 1.75 ms | 0.20 ms |
-| `vtaio2nhwc` 56×56×64, OMP 1 | 3.31 ms | 0.26 ms |
-| conv0 `zerofill` 224×224×3 → 16, OMP 4 | 6.8 ms | 0.2 ms |
-| **Resnet18 single, OMP 1** | 52.48 ms | **46.90 ms** |
-| Resnet18 single, OMP 4 | 48.71 ms | 41.81 ms |
-| multi4 4 copy 100회 | 1,471 ms | 1,314 ms |
+| `nhwc2vtaio` 56×56×64, OMP 1 | 1.75 | 0.20 |
+| `vtaio2nhwc` 56×56×64, OMP 1 | 3.31 | 0.26 |
+| conv0 `zerofill` 224×224×3 → 16, OMP 4 | 6.8 | 0.2 |
+| **Resnet18 single, OMP 1** | 52.48 | **46.90** |
+| Resnet18 single, OMP 4 | 48.71 | 41.81 |
+| multi4 4 copy 100회 | 1,471 | 1,314 |
 
 ### 3.5 VTA buffer pool (§7.5, vtalib `api.cc`)
 
@@ -205,12 +232,12 @@ EVTA 쪽만 본 conv별 시간(`_sysprof`):
   - list에 남기는 양은 `EVTA_BUF_POOL_MB`(기본 32)까지다. `0`이면 예전처럼 바로 해제한다.
   - 재사용 버퍼에는 이전 내용이 남는다. `cma_alloc`도 지우지 않으므로 동작은 같다.
 
-| 경우 | pool 끔 | pool 켬 |
+| 경우 | pool 끔<br>ms | pool 켬<br>ms |
 |---|---|---|
-| run당 Alloc + Free | 2.7 ms | 0.05 ms |
-| **single, OMP 1** | 46.97 ms | **44.27 ms** |
-| single, OMP 4 | 41.89 ms | 39.07 ms |
-| multi4 4 copy 100회 | 1,286 ms | 1,189 ms |
+| run당 Alloc + Free | 2.7 | 0.05 |
+| **single, OMP 1** | 46.97 | **44.27** |
+| single, OMP 4 | 41.89 | 39.07 |
+| multi4 4 copy 100회 | 1,286 | 1,189 |
 
 ### 3.6 CPU fc NEON (§7.6, vtalib `cpuFullyConnected`)
 
@@ -220,10 +247,10 @@ EVTA 쪽만 본 conv별 시간(`_sysprof`):
   - weight 행을 순서대로 8행씩 읽고, 출력 64개의 합을 NEON register 16개에 둔다(int8 × int8 → int16 → int32).
   - 다음 8행은 prefetch한다. 정수 합이라 결과는 bit 단위로 같다.
 
-| 경우 | 이전 | NEON |
+| 경우 | 이전<br>ms | NEON<br>ms |
 |---|---|---|
-| fc, OMP 1 | 4.43 ms | 0.74 ms |
-| **single, OMP 1** | 44.27 ms | **40.56 ms** |
+| fc, OMP 1 | 4.43 | 0.74 |
+| **single, OMP 1** | 44.27 | **40.56** |
 
 ### 3.7 multi4 멈춤 원인: `dsb sy` (§7.7, vtalib `pynq_driver.cc`)
 
@@ -251,10 +278,10 @@ EVTA 쪽만 본 conv별 시간(`_sysprof`):
   - **반올림:** CPU `std::round`와 같게 ALU만으로 한다. `s = max(min(acc, 0), −1)`, `acc = (acc + s + 2^(shift−1)) >> shift`, 그 다음 clip이다.
   - **CPU 경로로 되돌리는 경우:** 조건(batch 1, offset 0, IN % 16, 2^−shift scale, 덩어리당 출력 블록 ≥ 8)이 맞지 않으면 compile time에 CPU fc로 간다.
 
-| 경우 | CPU NEON fc | EVTA fc |
+| 경우 | CPU NEON fc<br>ms | EVTA fc<br>ms |
 |---|---|---|
-| fc 한 번 | 0.74 ms | **0.152 ms** |
-| **single, OMP 1** | 40.56 ms | **39.92 ms** |
+| fc 한 번 | 0.74 | **0.152** |
+| **single, OMP 1** | 40.56 | **39.92** |
 
 ### 3.9 입력 전처리를 conv0 입력 복사 하나로 (§7.9, `-vta-fuse-preprocess`)
 
@@ -264,10 +291,10 @@ EVTA 쪽만 본 conv별 시간(`_sysprof`):
   - **NEON 한 번:** vtalib `preprocess_nhwc2vtaio_zerofill`이 16 pixel씩 처리한다. `vcvtaq`로 quantize하고, `vqtbl4q` 4번으로 표를 찾고, `vst4q_u32`로 EVTA layout에 쓴다.
   - **검증:** 0.5 경계, 포화, 2의 거듭제곱이 아닌 scale을 넣은 단위 시험에서 0 불일치였다.
 
-| 경우 | 이전 | 합침 |
+| 경우 | 이전<br>ms | 합침<br>ms |
 |---|---|---|
-| 입력 전처리 | 2.2 + 0.2 ms | **0.37 ms** |
-| **single, OMP 1** | 39.92 ms | **37.08 ms** |
+| 입력 전처리 | 2.2 + 0.2 | **0.37** |
+| **single, OMP 1** | 39.92 | **37.08** |
 
 ### 3.10 명령 record / replay (§7.10, AOT 0단계, vtalib `cmd_queue.h` `ReplayBegin`)
 
@@ -279,11 +306,11 @@ EVTA 쪽만 본 conv별 시간(`_sysprof`):
   - `EVTA_REPLAY=0`이면 끈다.
 - **검증:** bit-exact였고, multi4 copy당 4000회 동안 멈춤이 없었다.
 
-| 경우 | 이전 | replay |
+| 경우 | 이전<br>ms | replay<br>ms |
 |---|---|---|
-| **single, OMP 1** | 37.08 ms | **34.50 ms** |
-| single, OMP 4 | 36.04 ms | 33.48 ms |
-| multi4 100회 | 1,060.5 ms | 977.9 ms |
+| **single, OMP 1** | 37.08 | **34.50** |
+| single, OMP 4 | 36.04 | 33.48 |
+| multi4 100회 | 1,060.5 | 977.9 |
 
 ### 3.11 측정: 층 사이 DRAM 왕복은 얼마나 드나 (§7.11)
 
@@ -291,16 +318,16 @@ EVTA 쪽만 본 conv별 시간(`_sysprof`):
 - `EVTA_REPLAY_LOG=2`: run마다 GEMM / ALU 반복 수, DRAM byte, 시간을 출력한다.
 - `EVTA_MEMEXP`: replay 사본의 LOAD / STORE를 원소 하나로 줄인다. 결과는 틀어지지만, 그 전송이 없을 때의 시간이 나온다.
 
-| | EVTA 시간 | 기준 대비 |
+|  | EVTA 시간<br>ms | 기준 대비 |
 |---|---|---|
-| 그대로 | 32.18 ms | |
-| GEMM 반복 / 400 MHz | 23.60 ms | conv0 6.27(0 채움으로 13/16 버려짐) |
-| ALU 반복 / 400 MHz | 2.32 ms | |
-| inp LOAD 없음 | 30.80 ms | −1.38 |
-| STORE 없음 | 31.20 ms | −0.98 |
-| **activation 전부 없음** | **29.82 ms** | **−2.36** |
-| weight LOAD 없음 | 31.39 ms | −0.79 |
-| DRAM 전송 전부 없음 | 29.13 ms | −3.05 |
+| 그대로 | 32.18 |  |
+| GEMM 반복 / 400 MHz | 23.60 | conv0 6.27(0 채움으로 13/16 버려짐) |
+| ALU 반복 / 400 MHz | 2.32 |  |
+| inp LOAD 없음 | 30.80 | −1.38 |
+| STORE 없음 | 31.20 | −0.98 |
+| **activation 전부 없음** | **29.82** | **−2.36** |
+| weight LOAD 없음 | 31.39 | −0.79 |
+| DRAM 전송 전부 없음 | 29.13 | −3.05 |
 
 - conv → conv를 SRAM 안에서 이어도 줄어드는 것은 최대 약 1.05 ms(3 %)다. DAE가 load와 store를 이미 거의 다 GEMM 뒤에 숨기고 있었다. **그래서 그 하드웨어 경로는 만들지 않았다.**
 - 가장 큰 덩어리는 conv0의 0 채움(GEMM 약 5 ms 낭비)이었다. 그래서 다음 작업을 conv0으로 정했다.
@@ -317,13 +344,13 @@ EVTA 쪽만 본 conv별 시간(`_sysprof`):
   - **입력 복사(`preprocess_conv0pack`):** packed 행 q는 pad된 입력 행 2q, 2q+1만 읽는다. 그래서 thread마다 그 두 행만 작은 버퍼(약 1.4 KB)에 quantize + 표로 쓰고 곧바로 pack한다. pack 루프의 aliasing(byte store 때문에 표 index를 매번 다시 읽음)을 지역 변수로 고쳐 pack이 0.88 → 0.35 ms가 됐다.
 - **검증:** `EVTA_DUMP_CONV`로 모든 EVTA conv 출력 40개가 0 채움 경로와 byte 단위로 같다(Resnet50 106개, VGG16 26개도).
 
-| 경우 | 이전 | conv0 pack |
+| 경우 | 이전<br>ms | conv0 pack<br>ms |
 |---|---|---|
-| conv0 EVTA 시간 | 9.13 ms (GEMM 하한 6.27) | **3.64 ms** (GEMM 하한 1.63) |
-| EVTA 시간 합 | 32.18 ms | 26.82 ms |
-| **single, OMP 1** | 34.48 ms | **29.19 ms** |
-| single, OMP 4 | 33.48 ms | 28.02 ms |
-| multi4 100회 | 977.9 ms | 827.3 ms |
+| conv0 EVTA 시간 | 9.13<br>(GEMM 하한 6.27) | **3.64**<br>(GEMM 하한 1.63) |
+| EVTA 시간 합 | 32.18 | 26.82 |
+| **single, OMP 1** | 34.48 | **29.19** |
+| single, OMP 4 | 33.48 | 28.02 |
+| multi4 100회 | 977.9 | 827.3 |
 
 ### 3.13 conv0 + maxpool을 EVTA 호출 하나로 (§7.13, `-vta-fuse-pool`, vtalib `convolution_wo_tr_pool`)
 
@@ -335,22 +362,22 @@ EVTA 쪽만 본 conv별 시간(`_sysprof`):
   - **1판과 2판:** 1판은 창 위치마다 명령을 냈고(tile당 19개), 줄어든 DRAM 왕복을 명령 고정비가 다 잡아먹었다. 2판은 두 단계에 블록당 uop로 해서 tile당 6개가 됐다.
 - **검증:** maxpool 출력과 그 뒤 모든 EVTA 출력이 byte 단위로 같다. `EVTA_RES_CHECK=1`에서 200,704개 중 0 불일치였다.
 
-| 경우 | 따로 | 1판 | 2판 |
+| 경우 | 따로<br>ms | 1판<br>ms | 2판<br>ms |
 |---|---|---|---|
-| conv0 + maxpool EVTA | 3.64 + 1.19 = 4.83 ms | 4.80 ms | **4.48 ms** |
-| **single, OMP 1** | 29.19 ms | 29.25 ms | **28.83 ms** |
-| single, OMP 4 | 28.02 ms | 28.02 ms | 27.71 ms |
-| multi4 100회 | 827.3 ms | 823.1 ms | 820.3 ms |
+| conv0 + maxpool EVTA | 3.64 + 1.19 = 4.83 | 4.80 | **4.48** |
+| **single, OMP 1** | 29.19 | 29.25 | **28.83** |
+| single, OMP 4 | 28.02 | 28.02 | 27.71 |
+| multi4 100회 | 827.3 | 823.1 | 820.3 |
 
-## 4. 남은 EVTA 시간과 하드웨어 개선 (11-02 ~ 11-04)
+## 4. 남은 EVTA 시간과 하드웨어 개선
 
 ### 4.1 EVTA 26.47 ms는 어디에 쓰이나 (§7.14, `EVTA_REPLAY_DUMP`)
 
-| 덩어리 | ms | 몫 | 근거 |
+| 덩어리 | ms | 몫<br>% | 근거 |
 |---|---|---|---|
-| GEMM 반복 / 400 MHz | 18.85 | 71 % | systolic, 1 cycle / 반복 |
-| ALU 반복 × **2** / 400 MHz | 4.63 | 17.5 % | HLS `alu` 루프가 `PIPELINE II = 2` |
-| 나머지 | 2.99 | 11 % | conv0 tile 1.08, 그 밖의 run 20개가 run당 60–130 µs |
+| GEMM 반복 / 400 MHz | 18.85 | 71 | systolic, 1 cycle / 반복 |
+| ALU 반복 × **2** / 400 MHz | 4.63 | 17.5 | HLS `alu` 루프가 `PIPELINE II = 2` |
+| 나머지 | 2.99 | 11 | conv0 tile 1.08, 그 밖의 run 20개가 run당 60–130 µs |
 
 ALU 4.63 ms의 내역:
 
@@ -361,18 +388,18 @@ ALU 4.63 ms의 내역:
 | MIN 127 | 0.98 | 위쪽 clip |
 | MAX 0 / MAX −128 | 0.69 / 0.29 | relu / 아래쪽 clip |
 | MAX (pool, conv0) | 0.45 | §3.13 |
-| ADD imm (반올림 상수) | 0.16 | |
+| ADD imm (반올림 상수) | 0.16 |  |
 
 run과 명령 하나의 비용 (`hwtest/runbench.cpp`):
 
-| 측정 | 값 |
-|---|---|
-| 가장 작은 run (reset, STORE 1) | **4.7 µs** (flush, MMIO 시작, done poll 포함) |
-| GEMM 반복 | 1.0 cycle |
-| GEMM 명령 하나 | 약 25 cycle |
-| ALU 반복 (imm도 reg도) | **2.0 cycle** |
-| ALU 명령 하나 | 약 35 cycle |
-| inp LOAD / STORE 큰 것 | 5.0 / 5.2 GB/s |
+| 측정 | 단위 | 값 |
+|---|---|---|
+| 가장 작은 run (reset, STORE 1)<br>flush, MMIO 시작, done poll 포함 | µs | **4.7** |
+| GEMM 반복 | cycle | 1.0 |
+| GEMM 명령 하나 | cycle | 약 25 |
+| ALU 반복 (imm도 reg도) | cycle | **2.0** |
+| ALU 명령 하나 | cycle | 약 35 |
+| inp LOAD / STORE 큰 것 | GB/s | 5.0 / 5.2 |
 
 - **run 고정비:** 4.7 µs × 21 run = 0.1 ms라 run을 합쳐도 얻을 것이 없다.
 - **ALU가 2 cycle인 이유:** HLS 보고서상 acc를 두 번 읽고(src, dst) 한 번 쓰는데, acc_mem의 포트가 둘뿐이라 II = 2가 된다.
@@ -388,13 +415,13 @@ run과 명령 하나의 비용 (`hwtest/runbench.cpp`):
   - **400 MHz timing:** 첫 빌드는 WNS −0.819 ns였다. uop 읽기 뒤와 주소 계산 뒤에 register(`alu_reg`)를 넣어 −0.126 ns가 됐고, `Performance_ExplorePostRoutePhysOpt` 전략으로 **WNS +0.001 ns**가 됐다.
 - **검증:** golden 30 PASS, `EVTA_DUMP_CONV` Resnet18 40개 / Resnet50 106개가 byte 단위로 같다.
 
-| 측정 (같은 실행 파일) | `..._sa_400mhz` | `..._alu1_epr` |
-|---|---|---|
-| runbench ALU imm 반복 | 2.0 clk | **1.0 clk** |
-| Resnet18 EVTA | 26.42 ms | **24.89 ms** |
-| **Resnet18 single, OMP 1** | 28.98 ms | **27.32 ms** |
+| 측정 (같은 실행 파일) | 단위 | `..._sa_400mhz` | `..._alu1_epr` |
+|---|---|---|---|
+| runbench ALU imm 반복 | clk | 2.0 | **1.0** |
+| Resnet18 EVTA | ms | 26.42 | **24.89** |
+| **Resnet18 single, OMP 1** | ms | 28.98 | **27.32** |
 
-multi4(11-04)는 `reset_mem` 파이프라인과 acc / out 쓰기 앞 register를 더 넣고 Y219 flow를 거쳐 통과했다. EVTA마다 26.73–26.85 → 25.24–25.37 ms였다.
+multi4는 `reset_mem` 파이프라인과 acc / out 쓰기 앞 register를 더 넣고 Y219 flow를 거쳐 통과했다. EVTA마다 26.73–26.85 → 25.24–25.37 ms였다.
 
 ### 4.3 RMW reset에 bias (§7.16, 비트스트림 `..._sa_400mhz_bias`)
 
@@ -407,16 +434,16 @@ multi4(11-04)는 `reset_mem` 파이프라인과 acc / out 쓰기 앞 register를
   - **검증 순서:** C 모델 → RTL testbench 96/96 → HLS CSim → 보드
 - **검증:** golden 30 PASS, dump byte 동일
 
-| 측정 | `alu1_epr` | `bias` |
+| 측정 | `alu1_epr`<br>ms | `bias`<br>ms |
 |---|---|---|
-| Resnet18 EVTA | 24.889 ms | **24.154 ms** |
-| **Resnet18 single, OMP 1** | 27.303 ms | **26.592 ms** |
+| Resnet18 EVTA | 24.889 | **24.154** |
+| **Resnet18 single, OMP 1** | 27.303 | **26.592** |
 
 - **예상보다 덜 준 이유:** 예상(0.91 ms)보다 0.15 ms 적게 줄었다. `EVTA_BIAS_RESET=0|1`과 `EVTA_MEMEXP`로 conv별로 재 보니 이유가 나왔다. stage3 / 4에서는 tile 끝의 ADD가 다음 tile의 inp LOAD나 앞 tile의 STORE와 이미 겹쳐 있었다.
 
-| conv | 그대로 | traffic 모두 뺌 | ADD 반복 × 2 cycle |
+| conv | 그대로<br>ms | traffic 모두 뺌<br>ms | ADD 반복 × 2 cycle<br>ms |
 |---|---|---|---|
-| conv0 (+ pool) | −0.316 ms | −0.292 | 0.28 |
+| conv0 (+ pool) | −0.316 | −0.292 | 0.28 |
 | stage1 3×3 (개당) | −0.064 ~ −0.068 | −0.062 ~ −0.064 | 0.063 |
 | stage2 (개당) | −0.019 ~ −0.035 | −0.031 ~ −0.036 | 0.031 |
 | stage3 (개당) | +0.001 ~ −0.010 | −0.016 | 0.016 |
@@ -438,35 +465,36 @@ multi4: EVTA마다 25.23–25.37 → 24.49–24.62 ms
   - 400 MHz timing: WNS +0.039 ns, LUT 34.3K → 42.1K
 - **검증:** golden PASS, dump byte 동일, `EVTA_RES_CHECK=1` 20건 불일치 0. `EVTA_REQUANT=0`이면 `bias`와 같다.
 
-| 측정 | `bias` | `rq` |
+| 측정 | `bias`<br>ms | `rq`<br>ms |
 |---|---|---|
-| Resnet18 EVTA | 24.153 ms | **23.053 ms** (−1.10) |
-| **Resnet18 single, OMP 1** | 26.611 ms | **25.493 ms** |
+| Resnet18 EVTA | 24.153 | **23.053** (−1.10) |
+| **Resnet18 single, OMP 1** | 26.611 | **25.493** |
 
 multi4: 395.8 MHz 판(MMCM 배수 조정)으로 먼저 통과했다. 그 다음 placer directive를 바꾸고 Y219 net 하나를 RapidWright로 다시 배선해 400 MHz로 통과했다. EVTA마다 24.49–24.62 → **23.44–23.56 ms**, busy union 583.8 → **610.4 GOPS**다. busy union으로 잰 Resnet18 EVTA 4개 동시의 최고값이다(§6.1).
 
-### 4.5 하드웨어 세 단계를 함께 (11-05, 같은 실행 파일에서 비트스트림만 바꿈)
+### 4.5 하드웨어 세 단계를 함께 (같은 실행 파일에서 비트스트림만 바꿈)
 
-| | 기본 400 MHz | ALU II = 1 | bias reset | requantize | 줄어든 비율 |
+|  | 기본 400 MHz | ALU II = 1 | bias reset | requantize | 줄어든 비율<br>% |
 |---|---|---|---|---|---|
-| Resnet18 EVTA | 26.43 ms (137 GOPS) | 24.89 | 24.15 | **23.05 ms (157 GOPS)** | −12.8 % |
+| Resnet18 EVTA<br>ms | 26.43 | 24.89 | 24.15 | **23.05** | −12.8 |
+| GOPS | 137 | 146 | 150 | **157** | |
 
-## 5. 그 뒤 (11-05 ~ 11-27)
+## 5. 그 뒤
 
-| 날짜 | 바꾼 것 | 왜 / 어떻게 | Resnet18 single OMP 1 | fps (GOPS) |
+| 바꾼 것 | 왜 / 어떻게 | 1장 ms<br>EVTA ×1, 1코어 | fps | GOPS |
 |---|---|---|---|---|
-| 11-05 | systolic 최소 tile 1 (§7.19 ③) | HLS GEMM은 acc hazard 검사가 없어 tile이 7×7 이상이어야 했다. systolic `sa_rmw.v`는 forwarding이 있어 최소가 필요 없다. 이 결함을 고치다 vt 2 더미 tile의 채널 블록 식 결함도 찾았다(두 vtalib) | 25.53 → **25.42 ms** (EVTA 23.05 → 22.99) | 39.3 (146) |
-| 11-05 | bias entry가 thread 1의 acc를 덮던 결함 (§7.19 ⑤) | `conv_kernel`이 bias 자리를 빼지 않아 VGG16에서 틀림. Resnet18은 영향 없음(dump 같음) | 그대로 | |
-| 11-06 | conv0 입력 복사를 conv와 겹침 (§7.19 ⑥) | conv0 입력 복사(quantize + packing) 1.65 ms는 NEON 명령 수가 한계라 더 줄지 않았다. 그래서 숨겼다. 내용은 아래와 같다 | 25.43 → **24.08 ms** | 41.5 (154) |
-| 11-10 | conv DMA 묶기 (§7.29, `EVTA_CONV_BURST`) | 연속인 LOAD / STORE 행을 한 행으로, 1×1 conv의 weight를 한 번에, 폭 전체 tile의 출력 블록을 STORE 하나로 보낸다. Resnet18은 3×3이 대부분이라 효과가 작다 | 24.08 → **23.27 ms** | 43.0 (159) |
-| 11-14 | ALU 확장 bitstream `_alux` 400 MHz (`evta_isa_ext.md` §8.13) | DeiT용 ALU 확장을 넣으며 vector loop / requantize에 register를 더해 400 MHz를 맞췄다. Resnet18은 확장 연산을 쓰지 않는다. 380 MHz 판과 비교한 값이다 | 24.10 → **23.05 ms** | 43.4 (161) |
-| 11-16 | `EVTA_LOAD_AHEAD=2` (`evta_isa_ext.md` §8.21, [evta_load_ahead_guide.md](evta_load_ahead_guide.md)) | 한 EVTA run 안에서 다음 filter 묶음 / tile의 첫 LOAD가 앞 GEMM의 token을 받아 먼저 간다. 1×1 conv의 weight는 그대로 둔다 | 23.05 → **22.55 ms** | 44.3 (164) |
-| 11-21 | conv schedule 다시 찾기 ([evta_sched_search.md](evta_sched_search.md)) | DMA / LOAD 앞당기기 뒤의 모양별 schedule을 다시 찾았다. Resnet18은 바뀐 것이 없다 | 22.55 → 22.55 ms | 44.3 (164) |
-| 11-22 | 200장 calibration, 첫 conv 반올림 결함 ([evta_calib_images.md](evta_calib_images.md)) | 첫 conv의 bias에 `-vta-round-shift` 항이 빠져 있었다. 시간이 아니라 정확도를 고친 것이다 | 정확도 | |
-| 11-25 | 호출마다 CPU 시간 줄이기 (`mobilenetv2_optimize_sw_hw_allmodels.md` §6, §8.1) | buffer 주소 조합마다 replay 명령 사본, thread별 buffer pool, 다음 replay 짐작 | 22.72 → **22.48 ms** | 44.5 (165) |
-| 11-26 | bundle 다시 만듦 + int8 입력 (`evta_perf_latest.md`) | EVTA만 읽는 출력의 invalidate 빼기(`-vta-skip-evta-invalidate`), main이 `.i8` 입력을 넘김 | 22.72 → **22.16 ms** (`_alux3` 400 MHz) | 45.1 (167) |
+| systolic 최소 tile 1<br>(§7.19 ③) | HLS GEMM은 acc hazard 검사가 없어 tile이 7×7 이상이어야 했다.<br>systolic `sa_rmw.v`는 forwarding이 있어 최소가 필요 없다.<br>이 결함을 고치다 vt 2 더미 tile의 채널 블록 식 결함도 찾았다(두 vtalib) | 25.53 →<br>**25.42**<br>(EVTA 23.05 → 22.99) | 39.3 | 146 |
+| bias entry가 thread 1의 acc를 덮던 결함<br>(§7.19 ⑤) | `conv_kernel`이 bias 자리를 빼지 않아 VGG16에서 틀림. Resnet18은 영향 없음(dump 같음) | 그대로 |  |  |
+| conv0 입력 복사를 conv와 겹침<br>(§7.19 ⑥) | conv0 입력 복사(quantize + packing) 1.65 ms는 NEON 명령 수가 한계라 더 줄지 않았다.<br>그래서 숨겼다.<br>내용은 아래와 같다 | 25.43 →<br>**24.08** | 41.5 | 154 |
+| conv DMA 묶기<br>(§7.29, `EVTA_CONV_BURST`) | 연속인 LOAD / STORE 행을 한 행으로, 1×1 conv의 weight를 한 번에, 폭 전체 tile의 출력 블록을 STORE 하나로 보낸다.<br>Resnet18은 3×3이 대부분이라 효과가 작다 | 24.08 →<br>**23.27** | 43.0 | 159 |
+| ALU 확장 bitstream `_alux` 400 MHz<br>(`evta_isa_ext.md` §8.13) | DeiT용 ALU 확장을 넣으며 vector loop / requantize에 register를 더해 400 MHz를 맞췄다.<br>Resnet18은 확장 연산을 쓰지 않는다.<br>380 MHz 판과 비교한 값이다 | 24.10 →<br>**23.05** | 43.4 | 161 |
+| `EVTA_LOAD_AHEAD=2`<br>(`evta_isa_ext.md` §8.21, [evta_load_ahead_guide.md](evta_load_ahead_guide.md)) | 한 EVTA run 안에서 다음 filter 묶음 / tile의 첫 LOAD가 앞 GEMM의 token을 받아 먼저 간다.<br>1×1 conv의 weight는 그대로 둔다 | 23.05 →<br>**22.55** | 44.3 | 164 |
+| conv schedule 다시 찾기<br>([evta_sched_search.md](evta_sched_search.md)) | DMA / LOAD 앞당기기 뒤의 모양별 schedule을 다시 찾았다.<br>Resnet18은 바뀐 것이 없다 | 22.55 →<br>22.55 | 44.3 | 164 |
+| 200장 calibration, 첫 conv 반올림 결함<br>([evta_calib_images.md](evta_calib_images.md)) | 첫 conv의 bias에 `-vta-round-shift` 항이 빠져 있었다.<br>시간이 아니라 정확도를 고친 것이다.<br>ImageNetV2 top-1 52.61 → 55.67 % | 22.55 →<br>22.72 | 44.0 | 163 |
+| 호출마다 CPU 시간 줄이기<br>(`mobilenetv2_optimize_sw_hw_allmodels.md` §6, §8.1) | buffer 주소 조합마다 replay 명령 사본, thread별 buffer pool, 다음 replay 짐작 | 22.72 →<br>**22.48** | 44.5 | 165 |
+| bundle 다시 만듦 + int8 입력<br>(`evta_perf_latest.md`) | EVTA만 읽는 출력의 invalidate 빼기(`-vta-skip-evta-invalidate`), main이 `.i8` 입력을 넘김 | 22.72 →<br>**22.16**<br>(`_alux3` 400 MHz) | 45.1 | 167 |
 
-**11-06 겹치기의 내용:**
+**conv0 입력 복사 겹치기의 내용:**
 - pynq driver의 `Run`을 `RunStart` + `RunWait`로 나눴다.
 - replay는 run마다 hook을 부른다.
 - systolic vtalib `InputStream`은 conv0을 tile 행마다 run으로 나눈다. run i가 도는 동안 CPU가 행 i+1의 입력을 채운다(double buffering).
@@ -476,43 +504,43 @@ multi4: 395.8 MHz 판(MMCM 배수 조정)으로 먼저 통과했다. 그 다음 
 
 EVTA 4개에 bundle copy 4개를 동시에 돌린다(OMP 1).
 
-| 날짜 | 단계 | 100회 wall (4 copy) | copy 하나 1장 | 4개 동시 fps (GOPS), copy 시간 기준 | 같은 값, wall 기준 |
-|---|---|---|---|---|---|
-| 10-29 | 시작 | 약 3,909 ms | 153–160 ms | 25.0 (92) | 25.6 (95) |
-| 10-31 | ① layout 유지 | 2,793 ms | 94.9 ms | 42.1 (156) | 35.8 (132) |
-| 10-31 | ② residual fusion | 1,851 ms | 70.7 ms | 56.6 (209) | 54.0 (200) |
-| 10-31 | maxpool EVTA | 1,471 ms | 56.1–56.5 ms | 70.8 (262) | 68.0 (252) |
-| 11-01 | transpose 16 byte | 1,314 ms | 49.5 ms | 80.8 (299) | 76.1 (282) |
-| 11-01 | buffer pool | 1,189 ms | |  | 84.1 (311) |
-| 11-01 | CPU fc NEON | 1,089–1,131 ms | 41.2 ms | 97.1 (359) | 88.4 – 91.8 (327 – 340) |
-| 11-02 | fc EVTA | | 40.56 ms | 98.6 (365) |  |
-| 11-02 | 전처리 합치기 | 1,060.5 ms | 37.59 ms | 106.4 (394) | 94.3 (349) |
-| 11-02 | replay | 977.9 ms | 34.99 ms | 114.3 (423) | 102.3 (378) |
-| 11-02 | conv0 pack | 827.3 ms | 29.76 ms | 134.4 (497) | 120.9 (447) |
-| 11-02 | conv0 + pool | **820.3 ms** | 29.37 ms | 136.2 (504) | 121.9 (451) |
-| 11-04 | 하드웨어 세 단계 (multi4 400 MHz rq) | (25회 678.6 ms, `_sysprof -l -r`) | EVTA마다 23.44–23.56 ms, **610.4 GOPS** (busy union) | (EVTA 시간만 잼) |  |
-| 11-06 | conv0 입력 겹침 | | **24.58–24.67 ms** | 162.1 (600) |  |
-| 11-24 | multi4 `_amul` hp322 bitstream, bundle을 지금 컴파일러로 다시 만듦 | | 24.02 ms, 4개 동시 166.5 fps | (옆 칸) |  |
-| 11-25 | 호출마다 CPU 시간 줄이기 (replay 명령 사본, thread별 pool) | | 169.9 → 172.0 fps (629 → 636 GOPS) | (옆 칸) |  |
-| 11-26 | 1×1 weight 한 LOAD (`EVTA_WGT_FIT`), `_dw` bitstream | | **173.5 fps (642 GOPS)** | (옆 칸) |  |
-| 11-26 | `perf_record.sh`(한 가지 방법, 3번 평균) | | `_amul` 171.3 fps (634 GOPS), copy당 23.36 ms / `_dw` 170.3 fps (630 GOPS) | (옆 칸) |  |
+| 단계 | 100회 wall<br>(4 copy) ms | copy 하나<br>1장 ms | fps<br>copy 시간 기준 | GOPS<br>copy 시간 기준 | fps<br>wall 기준 | GOPS<br>wall 기준 |
+|---|---|---|---|---|---|---|
+| 시작 | 약 3,909 | 153–160 | 25.0 | 92 | 25.6 | 95 |
+| ① layout 유지 | 2,793 | 94.9 | 42.1 | 156 | 35.8 | 132 |
+| ② residual fusion | 1,851 | 70.7 | 56.6 | 209 | 54.0 | 200 |
+| maxpool EVTA | 1,471 | 56.1–56.5 | 70.8 | 262 | 68.0 | 252 |
+| transpose 16 byte | 1,314 | 49.5 | 80.8 | 299 | 76.1 | 282 |
+| buffer pool | 1,189 |  |  |  | 84.1 | 311 |
+| CPU fc NEON | 1,089–1,131 | 41.2 | 97.1 | 359 | 88.4–91.8 | 327–340 |
+| fc EVTA |  | 40.56 | 98.6 | 365 |  |  |
+| 전처리 합치기 | 1,060.5 | 37.59 | 106.4 | 394 | 94.3 | 349 |
+| replay | 977.9 | 34.99 | 114.3 | 423 | 102.3 | 378 |
+| conv0 pack | 827.3 | 29.76 | 134.4 | 497 | 120.9 | 447 |
+| conv0 + pool | **820.3** | 29.37 | 136.2 | 504 | 121.9 | 451 |
+| 하드웨어 세 단계<br>(multi4 400 MHz rq) | 25회 678.6<br>(`_sysprof -l -r`) | EVTA마다<br>23.44–23.56 |  | **610.4**<br>(busy union) |  |  |
+| conv0 입력 겹침 |  | **24.58–24.67** | 162.1 | **600** |  |  |
+| multi4 `_amul` hp322 bitstream,<br>bundle을 지금 컴파일러로 다시 만듦 |  | 24.02 | 166.5 | 616 |  |  |
+| 호출마다 CPU 시간 줄이기<br>(replay 명령 사본, thread별 pool) |  |  | 169.9 →<br>172.0 | 629 →<br>636 |  |  |
+| 1×1 weight 한 LOAD (`EVTA_WGT_FIT`),<br>`_dw` bitstream |  |  | **173.5** | **642** |  |  |
+| `perf_record.sh`<br>(한 가지 방법, 3번 평균) |  | `_amul` 23.36 | `_amul` 171.3<br>`_dw` 170.3 | `_amul` 634<br>`_dw` 630 |  |  |
 
-- **fps 계산:** copy 시간 기준은 4 × 1000 / (copy 하나 1장 ms, 범위면 느린 쪽)이다. 11-24부터의 fps도 이 기준이다. wall 기준은 100장 / 100회 wall이다. 첫 장과 시작 시간이 들어 있어 대개 copy 시간 기준보다 낮다(10-31 ~ 11-02에 5–15 %). GOPS = 3.700 GOP × fps다.
-- 11-24부터의 fps는 copy마다 25장, 4개 동시의 처리량이다. GOPS는 3.700 GOP × fps다(아래 §6.1).
-- 11-26의 173.5와 171.3 fps는 재는 법이 다르다(실행 파일, 횟수). 최고값은 173.5 fps, 같은 방법으로 다른 모델과 함께 잰 값은 `evta_perf_latest.md`의 171.3 fps다.
+- **fps 계산:** copy 시간 기준은 4 × 1000 / (copy 하나 1장 ms, 범위면 느린 쪽)이다. `_amul` bitstream 줄부터의 fps도 이 기준이다. wall 기준은 100장 / 100회 wall이다. 첫 장과 시작 시간이 들어 있어 대개 copy 시간 기준보다 낮다(§3의 단계들에서 5–15 %). GOPS = 3.700 GOP × fps다.
+- `_amul` bitstream 줄부터의 fps는 copy마다 25장, 4개 동시의 처리량이다. GOPS는 3.700 GOP × fps다(아래 §6.1).
+- 마지막 두 줄의 173.5와 171.3 fps는 재는 법이 다르다(실행 파일, 횟수). 최고값은 173.5 fps, 같은 방법으로 다른 모델과 함께 잰 값은 `evta_perf_latest.md`의 171.3 fps다.
 
-### 6.1 EVTA 4개 동시 GOPS: 610.4 GOPS (11-04)와 그 뒤
+### 6.1 EVTA 4개 동시 GOPS: 하드웨어 세 단계의 610.4 GOPS와 그 뒤
 
 **두 가지 GOPS.** 이 문서와 그 근거 문서에는 multi4 GOPS가 두 가지로 나온다.
 
-| | busy union GOPS (`_sysprof`) | 그림 기준 GOPS (`_sys`, `perf_record.sh`) |
+|  | busy union GOPS (`_sysprof`) | 그림 기준 GOPS (`_sys`, `perf_record.sh`) |
 |---|---|---|
 | 식 | copy 4개의 conv 연산량 / EVTA가 하나라도 도는 시간 | 1장 GOP(3.700) × 4개 동시 fps |
 | 시간에 드는 것 | EVTA가 도는 시간만 | CPU 일, 호출 사이 빈틈까지 전부 |
 | 1장 연산량 | 3,628 Mops(§0의 하한 계산과 같은 값) | 3,700 Mops(`run_prof.sh`가 찍는 값) |
 | 묻는 것 | EVTA 4개가 얼마나 같이 바쁜가 | 한 초에 그림을 몇 장 처리하나 |
 
-**610.4 GOPS(11-04)의 조건과 뜻:**
+**610.4 GOPS(하드웨어 세 단계)의 조건과 뜻:**
 - bitstream: `vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_400mhz_rq.bin`
   - systolic GEMM 400 MHz, 하드웨어 세 단계(ALU imm II 1, bias reset, requantize)
   - placer `ExtraNetDelay_high`, post-route phys_opt, Y219 행의 net 하나를 RapidWright로 다시 배선. WNS +0.002 ns
@@ -528,12 +556,12 @@ EVTA 4개에 bundle copy 4개를 동시에 돌린다(OMP 1).
 - 자세한 기록: `evta_runtime_compare.md` §7.18, `evta_isa_ext.md`
 
 **다른 GOPS 숫자와의 관계:**
-- **10-29의 617.2 GOPS**(`evta_runtime_aot.md` §5)도 busy union이다. 그러나 그때는 EVTA 하나가 29.75 ms에 156 GOPS로 적혀 있다. 이는 1장 연산량을 약 4.64 Gops로 센 것이라 11-04 값과 바로 비교하지 않는다.
-- **10-26의 609.7 GOPS**([evta_multi4_609gops_report.md](evta_multi4_609gops_report.md))는 Resnet18이 아니다. ResConv10(3 × 3, 7 × 7 × 512) 하나를 EVTA마다 400번 되풀이한 값이다(333 MHz HLS GEMM, 이론 최대의 89 %).
-- **11-26의 642 GOPS**(173.5 fps)는 그림 기준이다. CPU 일까지 든 시간인데도 11-04의 busy union보다 크다.
+- **conv0 schedule 단계의 617.2 GOPS**(`evta_runtime_aot.md` §5)도 busy union이다. 그러나 그때는 EVTA 하나가 29.75 ms에 156 GOPS로 적혀 있다. 이는 1장 연산량을 약 4.64 Gops로 센 것이라 하드웨어 세 단계의 값과 바로 비교하지 않는다.
+- **처음 측정한 609.7 GOPS**([evta_multi4_609gops_report.md](evta_multi4_609gops_report.md))는 Resnet18이 아니다. ResConv10(3 × 3, 7 × 7 × 512) 하나를 EVTA마다 400번 되풀이한 값이다(333 MHz HLS GEMM, 이론 최대의 89 %).
+- **지금의 642 GOPS**(173.5 fps)는 그림 기준이다. CPU 일까지 든 시간인데도 하드웨어 세 단계의 busy union보다 크다.
   그 사이 LOAD 앞당기기(EVTA 시간), 호출마다 CPU 시간 줄이기, 1×1 weight 한 LOAD가 들어갔기 때문이다.
   같은 연산량(3,628 Mops)으로 고치면 173.5 × 3.628 = 629 GOPS다.
-- 11-04 뒤의 Resnet18 busy union 기록은 문서에 없다. 지금 판의 값은 `_sysprof` 실행 파일을 지금 bitstream(`BIN=`)으로 위 명령처럼 돌리면 나온다.
+- 하드웨어 세 단계 뒤의 Resnet18 busy union 기록은 문서에 없다. 지금 판의 값은 `_sysprof` 실행 파일을 지금 bitstream(`BIN=`)으로 위 명령처럼 돌리면 나온다.
 
 **4 copy를 같이 돌리면 copy마다 조금 느려진다(§7.19 ⑧, Resnet50으로 잼):**
 - 어느 쌍이든 약 +0.9 ms다. DDR controller를 같이 쓰기 때문이다.
@@ -556,14 +584,14 @@ EVTA 4개에 bundle copy 4개를 동시에 돌린다(OMP 1).
 
 ## 8. 지금 상태와 남은 것
 
-### 8.1 11-10의 상태 (single, OMP 1, 23.27 ms)
+### 8.1 DMA 묶기 단계의 상태 (single, OMP 1, 23.27 ms)
 
-11-26 지금은 single 22.15 ms(`_alux3` 400 MHz, 45.1 fps, 167 GOPS), multi4 4개 동시 171–174 fps다(§0, §6). 아래 나누기는 11-10에 잰 것이다.
+지금은 single 22.15 ms(`_alux3` 400 MHz, 45.1 fps, 167 GOPS), multi4 4개 동시 171–174 fps다(§0, §6). 아래 나누기는 DMA 묶기 단계에서 잰 것이다.
 
-| 항목 | 시간 |
+| 항목 | ms |
 |---|---|
-| EVTA 호출 합 (`convolution_wo_tr` 등) | 22.65 ms (약 160 GOPS, 하한 17.7 ms의 78 %) |
-| CPU fc / 기타 | 0.13 ms + 약 0.5 ms |
+| EVTA 호출 합 (`convolution_wo_tr` 등) | 22.65<br>(약 160 GOPS, 하한 17.7 ms의 78 %) |
+| CPU fc / 기타 | 0.13 + 약 0.5 |
 
 CPU 몫은 거의 없어졌다. 이제 시간은 EVTA가 정한다.
 
@@ -571,13 +599,15 @@ CPU 몫은 거의 없어졌다. 이제 시간은 EVTA가 정한다.
 
 | 후보 | 내용 | 예상 | 비고 |
 |---|---|---|---|
-| reg-reg ALU II = 1 | pool MAX, residual ADD는 acc를 두 개 읽음 | 약 −0.25 ms | acc bank 분할이나 포트 추가로 BRAM 비용이 큼 |
-| conv0 tile 키우기, 1×1 downsample을 같은 입력의 conv와 합치기 | 소프트웨어 | 각각 수백 µs | |
+| reg-reg ALU II = 1 | pool MAX, residual ADD는 acc를 두 개 읽음 | 약 −0.25 ms | acc bank 분할이나 포트 추가로<br>BRAM 비용이 큼 |
+| conv0 tile 키우기,<br>1×1 downsample을 같은 입력의 conv와 합치기 | 소프트웨어 | 각각 수백 µs |  |
 | 여러 층을 한 명령 stream으로 | 다음 층의 LOAD가 앞 층의 STORE와 겹침 | 약 −1 ms | runtime(구간 제출) |
-| **한 장을 EVTA 4개로** | 층마다 출력 채널(KN)이나 행을 나눔. 지금 multi4는 처리량만 늘림 | 1장 약 23 → 7–9 ms | `convolution_wo_tr`이 핸들 배열을 받고, start / wait를 나누는 API |
-| GEMM 32×32 / 2배 클럭 | MAC 4배 또는 처리량 2배 | EVTA 약 2.5배 (weight 대역에 막힘, §6) | ISA, SRAM, backend의 블록 16 고정 |
-| multi4 하드웨어 | HP 포트 앞 register slice 빼기(Y219 fence가 필요 없는 보드), HP1 / HP2 공유 피하기 | copy당 1–3 ms | 비트스트림 |
-| 다른 NPU와 비교 | 같은 ZCU102 DPU는 Resnet18 약 5.4 ms(스레드 1개), 효율은 우리가 높음(75 % 대 60 %) | | `kv260_product_compare.md` §3.2 |
+| **한 장을 EVTA 4개로** | 층마다 출력 채널(KN)이나 행을 나눔.<br>지금 multi4는 처리량만 늘림 | 1장 약 23 → 7–9 ms | `convolution_wo_tr`이 핸들 배열을 받고,<br>start / wait를 나누는 API |
+| GEMM 32×32 / 2배 클럭 | MAC 4배 또는 처리량 2배 | EVTA 약 2.5배<br>(weight 대역에 막힘, §6) | ISA, SRAM, backend의 블록 16 고정 |
+| multi4 하드웨어 | HP 포트 앞 register slice 빼기(Y219 fence가 필요 없는 보드),<br>HP1 / HP2 공유 피하기 | copy당 1–3 ms | 비트스트림 |
+| 다른 NPU와 비교 | 같은 ZCU102 DPU는 Resnet18 약 5.4 ms(스레드 1개),<br>효율은 우리가 높음(75 % 대 60 %) |  | `kv260_product_compare.md` §3.2 |
+
+- 예상 열은 후보마다 단위가 달라 칸에 단위를 적었다.
 
 ### 8.3 배운 것
 
@@ -613,9 +643,9 @@ sudo hw/script/run_all.sh Resnet18Test                           # golden (HLS 3
 
 | 종류 | 언제 정해지나 | 주는 곳 | 다시 빌드 | 해당 단계 |
 |---|---|---|---|---|
-| **A. 번들 생성 옵션** (`-vta-*`) | 번들 C++를 생성할 때. `VTA.cpp` / `VTASave.cpp`가 읽고, 결과가 생성된 `.cpp` / `.weights.bin`에 들어간다 | `model-compiler` 명령줄 | 번들 다시 생성 + 실행 파일 다시 빌드 | layout 유지, residual fusion, maxpool EVTA, fc EVTA, 전처리 합치기, conv0 pack, conv0 + pool |
-| **B. 실행 환경변수** (`EVTA_*`) | 실행할 때 vtalib이 `getenv`로 읽는다 | 실행 명령의 환경 | 필요 없음 | buffer pool, `dsb sy`, replay, bias reset, requantize, 최소 tile, conv0 입력 겹침, DMA 묶기 |
-| **C. 비트스트림** | 실행 직전에 FPGA에 올린다 | `run_prof.sh` / `run_all.sh`의 `BIN=<파일>` 환경변수 | 필요 없음 | ALU II = 1, bias reset, requantize 하드웨어 |
+| **A. 번들 생성 옵션**<br>(`-vta-*`) | 번들 C++를 생성할 때.<br>`VTA.cpp` / `VTASave.cpp`가 읽고, 결과가 생성된 `.cpp` / `.weights.bin`에 들어간다 | `model-compiler` 명령줄 | 번들 다시 생성<br>+ 실행 파일 다시 빌드 | layout 유지, residual fusion, maxpool EVTA, fc EVTA,<br>전처리 합치기, conv0 pack, conv0 + pool |
+| **B. 실행 환경변수**<br>(`EVTA_*`) | 실행할 때 vtalib이 `getenv`로 읽는다 | 실행 명령의 환경 | 필요 없음 | buffer pool, `dsb sy`, replay, bias reset, requantize,<br>최소 tile, conv0 입력 겹침, DMA 묶기 |
+| **C. 비트스트림** | 실행 직전에 FPGA에 올린다 | `run_prof.sh` / `run_all.sh`의<br>`BIN=<파일>` 환경변수 | 필요 없음 | ALU II = 1, bias reset, requantize 하드웨어 |
 
 - **끌 수 없는 단계:** 16 byte transpose(§3.4), CPU fc NEON(§3.6), vt 2 결함 수정 같은 코드 개선은 스위치가 없다. 이전 동작이 필요하면 그 commit 이전의 vtalib으로 빌드해야 한다.
 - **실행 파일의 종류(`_systimed`, `_sysprof`, `_sys`, 접미사 없음)는 측정 방식과 vtalib을 고르는 것이다.** 단계를 켜고 끄는 것과는 별개다(§9.5).
@@ -624,7 +654,7 @@ sudo hw/script/run_all.sh Resnet18Test                           # golden (HLS 3
 
 `-vta-keep-layout` 같은 옵션은 `model-compiler`의 명령줄 옵션이다. 번들은 보드의 simulator 빌드(`Debug2_remote`)에 있는 `model-compiler`가 만든다. 옵션을 바꾸면 생성되는 C++ 코드 자체가 달라진다. 예를 들어 `-vta-fuse-pool=false`이면 `convolution_wo_tr_pool` 호출 하나 대신 `convolution_wo_tr`와 `maxpool_evta` 두 호출이 생긴다. 그래서 번들을 다시 생성하고 실행 파일을 다시 빌드해야 한다. 실행할 때는 줄 것이 없다.
 
-**Resnet18 번들의 생성 규칙은 `vta/bundles/Resnet18Test/CMakeLists.txt`에 고정돼 있다.** 그 파일에 옵션을 더하면 `Debug2_remote`에서 cmake가 다시 돌고, Glow 거의 전체가 다시 빌드된다(약 1시간). 그래서 **`model-compiler`를 직접 불러 다른 디렉터리에 만든다.** 다음은 11-10에 보드에서 확인한 절차다.
+**Resnet18 번들의 생성 규칙은 `vta/bundles/Resnet18Test/CMakeLists.txt`에 고정돼 있다.** 그 파일에 옵션을 더하면 `Debug2_remote`에서 cmake가 다시 돌고, Glow 거의 전체가 다시 빌드된다(약 1시간). 그래서 **`model-compiler`를 직접 불러 다른 디렉터리에 만든다.** 다음은 보드에서 확인한 절차다.
 
 ```bash
 # 1) 보드: 옵션 하나를 바꾼 번들을 따로 생성 (예: -vta-fuse-pool=false)
@@ -655,7 +685,7 @@ python3 $X/collect_hw_bundles.py Resnet18Test
 - **옵션 형식:** `-vta-fuse-pool=false`, `=0`, `=true`, `=1` 모두 된다.
 - **옵션 여러 개:** 한 줄에 함께 줘도 된다. 앞 단계를 끄면 뒤 단계는 조건이 안 맞아 저절로 빠진다. 예를 들어 `-vta-keep-layout=false`이면 residual fusion, maxpool EVTA, conv0 + pool도 함께 빠진다(모두 EVTA layout을 전제로 한다).
 - **어떤 옵션으로 만든 번들인지 확인하기:** 생성된 `.cpp` 맨 앞 주석에 모든 `-vta-*` 값이 기본값까지 찍힌다(`head -20 hw/Resnet18Test/mxnet_exported_resnet18.cpp`). 옵션 이름과 뜻의 전체 목록은 `docs/evta_user_manual.md` §3.3에 있다.
-- **`collect_hw_bundles.py`의 부작용:** `hw/script/run_all.sh`도 다시 쓰지만, 템플릿이 git의 파일과 같으므로(11-10) 바뀌는 것은 없다.
+- **`collect_hw_bundles.py`의 부작용:** `hw/script/run_all.sh`도 다시 쓰지만, 템플릿이 git의 파일과 같으므로 바뀌는 것은 없다.
 - **multi4 copy:** `vta/multievta_bundles/MultiEVTAResnet18Test/CMakeLists.txt`의 플래그(copy i는 `-index-multi-evta=$((1<<i))`, `-network-name=mxnet_exported_resnet18_<i>`)에 같은 옵션을 붙여 4번 만든다(`docs/evta_user_manual.md` §3.1).
 - **다른 모델:** MobileNetV2 / DeiT는 생성 스크립트가 옵션을 그대로 넘긴다(`vtabundles_xcmpl/gen_mobilenetv2_bundle.sh -vta-evta-depthwise=0`, `gen_deit_bundle.sh -vta-matmul-heads=false` 식). 다만 결과는 `Debug2_remote/vta/bundles/<Dir>`에 바로 쓰이므로, 비교가 끝나면 옵션 없이 다시 생성해 둔다. Resnet50 / VGG16의 직접 호출 명령은 `~/JO/deit_tmp/regen2.sh`에 있다.
 
