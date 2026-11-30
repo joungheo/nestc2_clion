@@ -40,6 +40,7 @@ ZCU102에서 우리 EVTA와 AMD의 DPU(Vitis AI의 NPU IP)를 **같은 float 모
 ## 2. 비교 대상: AMD DPU 수치
 
 - **출처:** `docs/ref/performance/DPU_AMD/dpu_3.0_performance_tops_0.6.xlsx`. Vitis AI Model Zoo의 "Details & Performance" 표다(Copyright 2022 AMD). 보드 revision 0432055-05 기준이다.
+  - Vitis AI 3.5 표(`dpu_performance_3.5.xlsx`, 2026-11-30 받음)에는 ZCU102 열이 없다(VEK280, V70만). UG1354 3.5도 ZCU102는 3.0 자료를 보라고 한다. 그래서 3.0 표가 기준이다([evta_gemm_scaling.md](evta_gemm_scaling.md) §5.3).
 - **ZCU102 구성:** `3* DPUCZDX8G B4096 @ 281MHz`.
   - B4096은 클럭마다 4,096 연산(곱셈 + 덧셈 = 2,048 MAC)이다.
   - peak는 1개 4,096 × 281 MHz = 1,151 GOPS, 3개 3,453 GOPS다.
@@ -66,7 +67,71 @@ ZCU102에서 우리 EVTA와 AMD의 DPU(Vitis AI의 NPU IP)를 **같은 float 모
 
 - KV260은 DPU가 1개라 T가 S와 비슷하다. S는 300 MHz라 ZCU102(281 MHz)보다 조금 빠르다.
 - B4096 1개의 peak는 4,096 × 300 MHz = 1,229 GOPS다. KV260 ResNet50 S는 85.51 × 8.2 = 701 GOPS(57 %)다.
-- `B4096F`의 F가 무엇인지는 이 표에 설명이 없다(PG338에서 확인할 것).
+- `B4096F`의 F가 무엇인지는 이 표에 설명이 없다(PG338에서 확인할 것). UG1354 2.0은 ZCU102도 "triple B4096F"라고 쓴다.
+
+### 2.1 DPU IP의 종류, ZCU102에 3개가 들어가는지, 우리 보드에서 (2026-11-30)
+
+**IP는 모델별이 아니라 보드(장치) 종류별로 있다.**
+- 이름 규칙(UG1414 1.4 "DPU Naming"): `DPU` + 응용(C = CNN, R = RNN) + 장치(ZD = Zynq DDR, AD / AH = Alveo DDR / HBM, VD = Versal DDR) + 양자화 방식 + 비트 수(8, 16) + 목적(G 범용, H 처리량, L 지연, C 비용).
+  - DPUCZDX8G = CNN, Zynq DDR, int8, 범용이다.
+
+| IP | 장치 | 하는 일 |
+|---|---|---|
+| DPUCZDX8G (PG338) | Zynq MPSoC: ZCU102, ZCU104, KV260 | CNN 범용 |
+| DPUCVDX8G (PG389) | Versal VCK190 | CNN 범용 (AI Engine 사용) |
+| DPUCV2DX8G (PG425) | Versal AI Edge VEK280, Alveo V70 (3.5) | CNN 범용 |
+| DPUCVDX8H (PG403) | VCK5000 | CNN, 연산 종류별 판 4개 (아래) |
+| DPUCADF8H (PG400), DPUCAHX8H (PG367), DPUCAHX8L | Alveo U200 / U250, U50 / U280 | CNN (H 처리량, L 지연) |
+| DPURADR16L, DPURAHR16L, DPURVDRML (UG1563) | Alveo U25, U50LV, VCK5000 | RNN 전용 (RNN, GRU, LSTM; int16, VCK5000은 int8 / int16). 예제 모델은 IMDB 감성, 고객 만족, OpenIE |
+
+**DPUCZDX8G에 "할당된" 모델은 없다.** 명령어로 프로그램하는 엔진이라 컴파일러가 받는 CNN이면 돈다. bitstream 하나로 여러 모델을 번갈아 돌린다.
+- 3.0 표 130개 모델 중 **122개**에 ZCU102 값이 있다(분류 68, 검출 28, 분할 13, 초해상도 5, 깊이 4, 기타 4).
+- 값이 없는 것은 BERT 4개, ViT, MaskRCNN 등이다. 3.5 표에서도 BERT, ViT는 모든 DPU 칸이 비어 있다.
+
+**모델 종류로 판을 나눈 예는 VCK5000의 DPUCVDX8H 하나다.** 같은 IP를 연산 장치 구성별로 따로 합성한 xclbin(bitstream) 4개다. PE는 처리 장치 묶음이다.
+
+| xclbin | misc (pool, elementwise) | dwc (depthwise) | 3.0 표 모델 수 |
+|---|---|---|---|
+| `DPUCVDX8H_4pe_miscdwc` | O | O | 119 |
+| `..._6PE_aieDWC` | – | O | 106 |
+| `..._6PE_aieMISC` | O | – | 84 |
+| `..._8PE` | – | – | 48 |
+
+- AMD 안내: "dwc is selected if the models to be deployed leverage Depthwise Convolution (eg. MobileNets)". dwc가 없는 판에는 MobileNet, EfficientNet이 없다. 8PE에는 ResNet 같은 보통 conv 모델만 남는다.
+- PE를 늘리면 depthwise 장치와 misc 장치를 빼야 했다는 뜻이다. "큰 conv 배열 + 따로 있는 depthwise 장치"([evta_gemm_scaling.md](evta_gemm_scaling.md) §5.3)를 AMD도 자원을 맞바꿔 푼다.
+
+**쓰는 법:** Vivado IP 카탈로그에 없다. reference design(TRD)과 IP 저장소로 나온다.
+- 미리 만든 SD 이미지에는 B4096 3개가 281 MHz로 들어 있어 합성 없이 바로 쓴다(UG1354 2.0: "triple B4096F DPU cores", softmax 장치 포함).
+- 다른 구성(B512–B4096, core 수, RAM, depthwise, softmax)은 Vivado 또는 Vitis 흐름에서 합성과 P&R을 직접 한다.
+- 3.0 TRD는 Vivado 2022.2용으로 안다(미확인). 우리 컨테이너에는 2020.1만 있다.
+- 소프트웨어는 Vitis AI 컴파일러(`.xmodel`)와 VART / XRT다. **iree-amd-aie와는 관계가 없다.** iree-amd-aie는 Ryzen AI NPU(AIE 배열, `amdxdna` 드라이버)를 위한 IREE plugin이고, README에 DPU나 PL은 나오지 않는다.
+
+**ZCU102에 B4096 3개:** PG338 3.4의 ZCU102 1개 값(RAM과 DSP를 적게 쓰는 설정, depthwise 포함) × 3이다.
+
+| 자원 | 1개 | 3개 | ZU9EG | 3개 비율 |
+|---|---|---|---|---|
+| LUT | 53,540 | 160,620 | 274,080 | 59 % |
+| BRAM36 | 257 | 771 | 912 | **85 %** |
+| DSP | 562 | 1,686 | 2,520 | 67 % |
+
+- BRAM이 가장 빠듯하고, 여기에 PS 연결 회로와 softmax가 더해진다. 그래도 AMD는 3개를 281 MHz로 넣었다. ZCU104 / KV260은 image / weight buffer를 URAM에 둔다(ZCU104 1개: BRAM 2, URAM 68).
+
+**우리 보드(결함 행 Y219):**
+- 3개 판은 Y219 아래에 못 들어간다. EVTA 4개(BRAM 556)도 Y219 아래에 못 들어가 그 행을 건너 배선했다.
+- 미리 만든 이미지의 bitstream은 Y219를 모르고 배치되었다. 결과가 틀리거나 멈출 수 있고, 돌려 봐야 안다.
+- 다시 합성하면 pblock(배치 영역 제한)으로 Y219 아래에 놓을 수 있다. 1개(BRAM 257)는 들어간다(EVTA 2개 판도 들어갔다). 2개(514)는 경계다.
+- DPU RTL은 암호화되어 나오는 것으로 알아(미확인), EVTA 4개 때처럼 RapidWright로 Y219를 건너는 길은 어려워 보인다.
+- 그래서 이 보드에서 DPU를 직접 잰다면 B4096 1개다. 표의 DPU S(1개, thread 1개)와 같은 조건이다.
+
+출처:
+- https://docs.amd.com/r/1.4-English/ug1414-vitis-ai/DPU-Naming
+- https://xilinx.github.io/Vitis-AI/3.0/html/docs/workflow-system-integration.html , https://xilinx.github.io/Vitis-AI/3.5/html/docs/workflow-system-integration
+- https://docs.amd.com/r/3.4-English/pg338-dpu/Resource-Use , https://docs.amd.com/r/3.4-English/pg338-dpu/Configuration-Options
+- https://docs.amd.com/r/2.0-English/ug1354-xilinx-ai-sdk/ZCU102-Evaluation-Kit
+- https://xilinx.github.io/Vitis-AI/3.0/html/docs/quickstart/vck5000.html
+- https://docs.amd.com/r/3.0-English/ug1563-vitis-ai-rnn/Supported-Targets-and-Operators
+- https://github.com/nod-ai/iree-amd-aie
+- 모델 수: `docs/ref/performance/DPU_AMD/dpu_3.0_performance_tops_0.6.xlsx`의 기기 열(ZCU102 = 19번째 열)에서 숫자가 있는 행을 셌다.
 
 ## 3. 우리 하드웨어와 소프트웨어
 
