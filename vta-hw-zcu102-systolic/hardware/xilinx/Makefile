@@ -86,12 +86,18 @@ ifeq ($(DWU)$(SYSTOLIC),10)
 $(error DWU=1 needs SYSTOLIC=1 (the unit is in gemm_sa))
 endif
 #IP_NAME := $(CONF)$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(MEM_OREG)),_oreg)$(if $(filter 1,$(SYSTOLIC)),_sa)$(if $(filter 1,$(ALUX)),_alux$(if $(filter 1,$(ALUX_STEP1)),1))$(if $(filter 1,$(ALUX_NOIMM)),_ni)$(if $(filter 1,$(ALUMUL)),_amul)$(if $(filter 1,$(ALUBC)),_bc)
+#### JO added (2026-11-30, docs/evta_dma.md): DMA=1 -> the RTL load module (rtl/load_dma.v, vivado.tcl VTA_RTL_LOAD), "_dma" in
+#### the Vivado build name (not in the HLS IP name: the HLS IPs are the same; the HLS load is listed but not used)
+DMA ?= 0
+ifeq ($(DMA)$(SYSTOLIC),10)
+$(error DMA=1 needs SYSTOLIC=1)
+endif
 IP_NAME := $(CONF)$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(MEM_OREG)),_oreg)$(if $(filter 1,$(SYSTOLIC)),_sa)$(if $(filter 1,$(ALUX)),_alux$(if $(filter 1,$(ALUX_STEP1)),1))$(if $(filter 1,$(ALUX_NOIMM)),_ni)$(if $(filter 1,$(ALUMUL)),_amul)$(if $(filter 1,$(ALUBC)),_bc)$(if $(filter 1,$(DWU)),_dw)
 #### JO changed (2026-10-28, systolic D8): IMPL_STRATEGY=<Vivado impl strategy>, BUILD_TAG=<suffix of the vivado dir>
 #BUILD_NAME := $(IP_NAME)$(if $(FREQ),_$(FREQ)mhz)
 IMPL_STRATEGY ?=
 BUILD_TAG ?=
-BUILD_NAME := $(IP_NAME)$(if $(FREQ),_$(FREQ)mhz)$(if $(BUILD_TAG),_$(BUILD_TAG))
+BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(FREQ),_$(FREQ)mhz)$(if $(BUILD_TAG),_$(BUILD_TAG))
 export VTA_IMPL_STRATEGY := $(IMPL_STRATEGY)
 IP_BUILD_PATH := $(BUILD_DIR)/hls/$(IP_NAME)
 export VTA_MEM_OREG := $(MEM_OREG)
@@ -101,6 +107,7 @@ export VTA_ALUX_NOIMM := $(ALUX_NOIMM)
 export VTA_ALU_MUL := $(ALUMUL)
 export VTA_ALU_BC := $(ALUBC)
 export VTA_DWU := $(DWU)
+export VTA_RTL_LOAD := $(DMA)
 export VTA_ALUX_STEP1 := $(ALUX_STEP1)
 export VTA_FREQ := $(FREQ)
 HW_BUILD_PATH := $(BUILD_DIR)/vivado/$(BUILD_NAME)

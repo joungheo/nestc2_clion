@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="700" viewBox="0 0 1400 700" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif">
+<title>그림 I2. 명령이 만들어져 하드웨어에 가는 길: bundle → vtalib CommandQueue → driver → EVTA 모듈 넷</title>
+<defs><marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker><marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f5f98"/></marker><marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c06a10"/></marker><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3c8a35"/></marker><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker><marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6d4596"/></marker><marker id="ay" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a7b00"/></marker><marker id="agr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888888"/></marker></defs>
+<rect x="0" y="0" width="1400" height="700" fill="#ffffff"/>
+<text x="700.0" y="34" font-size="19" fill="#333333" text-anchor="middle" font-weight="bold">그림 I2. 명령이 만들어져 하드웨어에 가는 길: bundle → vtalib CommandQueue → driver → EVTA 모듈 넷</text>
+<rect x="40" y="70" width="300" height="110" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="190.0" y="111.0" font-size="14" fill="#333333" text-anchor="middle" font-weight="bold">bundle (생성 C++)</text>
+<text x="190.0" y="129.9" font-size="14" fill="#333333" text-anchor="middle" font-weight="normal">convolution_wo_tr(vtaCmdH, ...)</text>
+<text x="190.0" y="148.8" font-size="14" fill="#333333" text-anchor="middle" font-weight="normal">call 하나</text>
+<rect x="400" y="70" width="420" height="200" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="420" y="100.0" font-size="14" fill="#333333" text-anchor="start" font-weight="bold">vtalib Bundle 계층 (VTABundle.cpp)</text>
+<text x="420" y="118.9" font-size="14" fill="#333333" text-anchor="start" font-weight="normal">conv_kernel: tile마다</text>
+<text x="420" y="137.8" font-size="14" fill="#333333" text-anchor="start" font-weight="normal"> VTALoadBuffer2D  → LOAD</text>
+<text x="420" y="156.7" font-size="14" fill="#333333" text-anchor="start" font-weight="normal"> VTAPushGEMMOp(gemmop_1x1)</text>
+<text x="420" y="175.60000000000002" font-size="14" fill="#333333" text-anchor="start" font-weight="normal">    → uop 목록 + GEMM</text>
+<text x="420" y="194.5" font-size="14" fill="#333333" text-anchor="start" font-weight="normal"> VTAStoreBuffer2D → STORE</text>
+<text x="420" y="213.4" font-size="14" fill="#333333" text-anchor="start" font-weight="normal"> VTADepPush / Pop → token 비트</text>
+<rect x="880" y="70" width="480" height="200" rx="6" fill="#f1eaf8" stroke="#6d4596" stroke-width="1.6"/>
+<text x="900" y="100.0" font-size="14" fill="#333333" text-anchor="start" font-weight="bold">CommandQueue (cmd_queue.h, EVTA마다 하나)</text>
+<text x="900" y="118.9" font-size="14" fill="#333333" text-anchor="start" font-weight="normal">InsnQueue: 256-bit instruction 열 (CMA)</text>
+<text x="900" y="137.8" font-size="14" fill="#333333" text-anchor="start" font-weight="normal">UopQueue : uop 목록 (CMA)</text>
+<text x="900" y="156.7" font-size="14" fill="#333333" text-anchor="start" font-weight="normal">VTASynchronize = run 하나:</text>
+<text x="900" y="175.60000000000002" font-size="14" fill="#333333" text-anchor="start" font-weight="normal">  FINISH 붙이기, cache flush,</text>
+<text x="900" y="194.5" font-size="14" fill="#333333" text-anchor="start" font-weight="normal">  driver 실행, 끝날 때까지 polling, 비우기</text>
+<polyline points="340,125 400,125" fill="none" stroke="#333333" stroke-width="1.8" marker-end="url(#ak)"/>
+<polyline points="820,170 880,170" fill="none" stroke="#333333" stroke-width="1.8" marker-end="url(#ak)"/>
+<rect x="880" y="320" width="480" height="90" rx="6" fill="#fbf6dc" stroke="#9a7b00" stroke-width="1.6"/>
+<text x="1120.0" y="360.45" font-size="14" fill="#333333" text-anchor="middle" font-weight="bold">driver (pynq_driver.cc)</text>
+<text x="1120.0" y="379.34999999999997" font-size="14" fill="#333333" text-anchor="middle" font-weight="normal">fetch에 명령 주소·개수, START → done polling</text>
+<polyline points="1120,270 1120,320" fill="none" stroke="#333333" stroke-width="1.8" marker-end="url(#ak)"/>
+<rect x="40" y="470" width="1320" height="200" rx="10" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="60" y="498" font-size="15" fill="#333333" text-anchor="start" font-weight="bold">EVTA 하드웨어 (bitstream)</text>
+<rect x="70" y="520" width="200" height="120" rx="6" fill="#fbf6dc" stroke="#9a7b00" stroke-width="1.6"/>
+<text x="170.0" y="566.0" font-size="14" fill="#333333" text-anchor="middle" font-weight="bold">fetch</text>
+<text x="170.0" y="584.9" font-size="14" fill="#333333" text-anchor="middle" font-weight="normal">DRAM의 명령을 읽어</text>
+<text x="170.0" y="603.8" font-size="14" fill="#333333" text-anchor="middle" font-weight="normal">종류별 queue로</text>
+<rect x="380" y="520" width="230" height="120" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="495.0" y="566.0" font-size="14" fill="#333333" text-anchor="middle" font-weight="bold">load</text>
+<text x="495.0" y="584.9" font-size="14" fill="#333333" text-anchor="middle" font-weight="normal">LOAD inp / wgt</text>
+<text x="495.0" y="603.8" font-size="14" fill="#333333" text-anchor="middle" font-weight="normal">DRAM → SRAM</text>
+<rect x="700" y="520" width="260" height="120" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="830.0" y="566.0" font-size="14" fill="#333333" text-anchor="middle" font-weight="bold">compute</text>
+<text x="830.0" y="584.9" font-size="14" fill="#333333" text-anchor="middle" font-weight="normal">GEMM (systolic), ALU,</text>
+<text x="830.0" y="603.8" font-size="14" fill="#333333" text-anchor="middle" font-weight="normal">LOAD uop / bias</text>
+<rect x="1050" y="520" width="260" height="120" rx="6" fill="#f1eaf8" stroke="#6d4596" stroke-width="1.6"/>
+<text x="1180.0" y="566.0" font-size="14" fill="#333333" text-anchor="middle" font-weight="bold">store</text>
+<text x="1180.0" y="584.9" font-size="14" fill="#333333" text-anchor="middle" font-weight="normal">STORE out</text>
+<text x="1180.0" y="603.8" font-size="14" fill="#333333" text-anchor="middle" font-weight="normal">SRAM → DRAM</text>
+<polyline points="270,560 380,560" fill="none" stroke="#333333" stroke-width="1.8" marker-end="url(#ak)"/>
+<polyline points="270,600 330,600 330,655 830,655 830,640" fill="none" stroke="#333333" stroke-width="1.8" marker-end="url(#ak)"/>
+<polyline points="270,580 350,580 350,505 1180,505 1180,520" fill="none" stroke="#333333" stroke-width="1.8" marker-end="url(#ak)"/>
+<polyline points="610,570 700,570" fill="none" stroke="#3c8a35" stroke-width="1.8" marker-start="url(#ag)" marker-end="url(#ag)"/>
+<text x="655" y="562" font-size="12" fill="#3c8a35" text-anchor="middle" font-weight="normal">token</text>
+<polyline points="960,570 1050,570" fill="none" stroke="#6d4596" stroke-width="1.8" marker-start="url(#ap)" marker-end="url(#ap)"/>
+<text x="1005" y="562" font-size="12" fill="#6d4596" text-anchor="middle" font-weight="normal">token</text>
+<polyline points="1120,410 1120,440 170,440 170,520" fill="none" stroke="#333333" stroke-width="1.8" marker-end="url(#ak)"/>
+<rect x="40" y="290" width="780" height="135" rx="8" fill="#ffffff" stroke="#333333" stroke-width="1.6" stroke-dasharray="6,4"/>
+<text x="60" y="315.0" font-size="14" fill="#333333" text-anchor="start" font-weight="bold">지금: call 하나 = run 하나, 동기 (CPU가 끝날 때까지 기다림)</text>
+<text x="60" y="333.9" font-size="14" fill="#333333" text-anchor="start" font-weight="normal">record / replay: 같은 call의 두 번째부터는 기록한 InsnQueue / UopQueue 사본의</text>
+<text x="60" y="352.8" font-size="14" fill="#333333" text-anchor="start" font-weight="normal">  buffer 주소만 고쳐 다시 실행 (명령을 새로 만들지 않음)</text>
+<text x="60" y="371.7" font-size="14" fill="#333333" text-anchor="start" font-weight="normal">HAL의 command buffer (아직 없음): 여러 call의 명령을 기록해 두었다가</text>
+<text x="60" y="390.6" font-size="14" fill="#333333" text-anchor="start" font-weight="normal">  한 번에 제출 → run 하나가 여러 층. 4단계(층 묶기)와 이어짐</text>
+</svg>

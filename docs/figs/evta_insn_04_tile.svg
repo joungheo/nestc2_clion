@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="620" viewBox="0 0 1400 620" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif">
+<title>그림 I4. tile 하나의 instruction이 세 모듈에서 도는 모습과 token (virtual thread 2개)</title>
+<defs><marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker><marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f5f98"/></marker><marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c06a10"/></marker><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3c8a35"/></marker><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker><marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6d4596"/></marker><marker id="ay" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a7b00"/></marker><marker id="agr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888888"/></marker></defs>
+<rect x="0" y="0" width="1400" height="620" fill="#ffffff"/>
+<text x="700.0" y="34" font-size="19" fill="#333333" text-anchor="middle" font-weight="bold">그림 I4. tile 하나의 instruction이 세 모듈에서 도는 모습과 token (virtual thread 2개)</text>
+<text x="60" y="150" font-size="16" fill="#333333" text-anchor="start" font-weight="bold">load</text>
+<line x1="150" y1="190" x2="1360" y2="190" stroke="#888888" stroke-width="1" stroke-dasharray="5,4"/>
+<text x="60" y="300" font-size="16" fill="#333333" text-anchor="start" font-weight="bold">compute</text>
+<line x1="150" y1="340" x2="1360" y2="340" stroke="#888888" stroke-width="1" stroke-dasharray="5,4"/>
+<text x="60" y="450" font-size="16" fill="#333333" text-anchor="start" font-weight="bold">store</text>
+<line x1="150" y1="490" x2="1360" y2="490" stroke="#888888" stroke-width="1" stroke-dasharray="5,4"/>
+<rect x="160" y="110" width="170" height="70" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="245.0" y="140.775" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">LOAD inp</text>
+<text x="245.0" y="158.32500000000002" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">13×55 (tile 입력)</text>
+<rect x="340" y="110" width="120" height="70" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="400.0" y="140.775" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">LOAD wgt</text>
+<text x="400.0" y="158.32500000000002" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">thread 0</text>
+<rect x="470" y="110" width="120" height="70" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="530.0" y="140.775" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">LOAD wgt</text>
+<text x="530.0" y="158.32500000000002" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">thread 1</text>
+<rect x="500" y="260" width="110" height="70" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="555.0" y="290.77500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">LOAD uop</text>
+<text x="555.0" y="308.32500000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">28개</text>
+<rect x="620" y="260" width="230" height="70" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="735.0" y="290.77500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">GEMM thread 0</text>
+<text x="735.0" y="308.32500000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">784 step</text>
+<rect x="860" y="260" width="230" height="70" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="975.0" y="290.77500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">GEMM thread 1</text>
+<text x="975.0" y="308.32500000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">784 step</text>
+<rect x="1100" y="410" width="200" height="70" rx="6" fill="#f1eaf8" stroke="#6d4596" stroke-width="1.6"/>
+<text x="1200.0" y="440.77500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">STORE</text>
+<text x="1200.0" y="458.32500000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">tile 결과 (int8)</text>
+<rect x="1100" y="110" width="90" height="70" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="1145.0" y="140.775" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">다음 tile</text>
+<text x="1145.0" y="158.32500000000002" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">LOAD inp</text>
+<polyline points="460,180 520,260" fill="none" stroke="#3c8a35" stroke-width="1.8" marker-end="url(#ag)"/>
+<text x="520" y="225" font-size="12" fill="#3c8a35" text-anchor="middle" font-weight="normal">l2g</text>
+<polyline points="1090,330 1150,410" fill="none" stroke="#6d4596" stroke-width="1.8" marker-end="url(#ap)"/>
+<text x="1150" y="375" font-size="12" fill="#6d4596" text-anchor="middle" font-weight="normal">g2s</text>
+<polyline points="850,260 1110,180" fill="none" stroke="#3c8a35" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#ag)"/>
+<text x="1010" y="246" font-size="12" fill="#3c8a35" text-anchor="middle" font-weight="normal">g2l: thread 0 반쪽이 비었다</text>
+<rect x="40" y="500" width="1320" height="100" rx="8" fill="#ffffff" stroke="#333333" stroke-width="1.6"/>
+<text x="60" y="528.0" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">명령 둘째 칸 4비트 = pop_prev pop_next push_prev push_next. 예: &quot;LOAD 0101&quot; = 앞 GEMM의 token을 받고(pop_next), 끝나면 GEMM에 알림(push_next)</text>
+<text x="60" y="545.55" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">virtual thread 2개: inp / acc / wgt SRAM을 반씩 써서, thread 0이 GEMM하는 동안 thread 1의 LOAD가 돈다 (DMA를 계산 뒤로 숨기는 원래 VTA 방식)</text>
+<text x="60" y="563.1" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">LOAD 앞당기기(EVTA_LOAD_AHEAD), DMA 묶기 같은 vtalib 기능은 이 명령 순서와 token을 바꾸는 일이다</text>
+</svg>

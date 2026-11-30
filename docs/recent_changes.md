@@ -21,6 +21,10 @@
 
 ---
 
+### 2026-12-01 ubuntu2 — RTL load 모듈(DMA 엔진) bitstream `..._sa_alux3_dma_400mhz_rq.bin`
+- **바뀐 것:** `vta-hw-zcu102-systolic/hardware/xilinx/rtl/load_dma.v`(+ `load_dma_bd.v`, `gen_load_dma_bd.py`, testbench `rtl/tb/tb_load_dma.sv`), Makefile `DMA=1`, `vivado.tcl` `VTA_RTL_LOAD`. 명령·결과는 `_alux3`와 같고 DMA 행을 앞서 요청한다. 보드 1장 ms: Resnet50 59.29 → 55.23, VGG16 6.66 → 5.05, MobileNetV2Tf 12.86 → 12.19, DeiT 34.48 → 34.71([evta_dma.md](evta_dma.md)).
+- **다른 쪽이 할 일:** `bitstream` 새 판(기본은 아직 `_alux3` 그대로): 보드 `bit/evta_single_alux3_dma_400MHz_261130/`, `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_alux3_dma_400mhz_rq.bin`. 같은 실행 파일로 `BIN=`을 주면 된다(vtalib 짝: ed70d4c 이후).
+
 ### 2026-11-30 ubuntu2 — vtalib-systolic `EVTA_WGT_CHUNK`(1×1 conv weight를 입력 블록 묶음으로), run 비용 모델 runsim
 - **바뀐 것:** `vtalib-zcu102-systolic/lib/Bundle/VTABundle.cpp`: 한 번에 다 못 읽는 1×1 conv의 weight를 입력 블록 q개씩(8 KB 행) 읽는다(Resnet50 conv5의 add가 붙은 1×1: 256 B 행 8,192개 → 8 KB 행). 7개 모델 conv dump byte 동일, Resnet50 / Resnet50Tv 62.26 → 59.29 / 61.69 → 58.71 ms, 나머지 같음. `EVTA_WGT_CHUNK=0`이면 예전. 같은 파일에 `EVTA_ACC_KMOD`(기본 0, 결과·시간 같음)도 들어간다. 새 비용 모델 `vtalib-zcu102-systolic/tests/runsim.py`([evta_runsim.md](evta_runsim.md)).
 - **다른 쪽이 할 일:** `실행 파일 다시 빌드` (systolic vtalib을 쓰는 build dir: 보드 `build_sys*`, `build_multievtax4_sys*`, PC `build_pc*`)

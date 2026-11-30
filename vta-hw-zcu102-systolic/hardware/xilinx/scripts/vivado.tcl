@@ -59,6 +59,9 @@ set mem_oreg [expr {[info exists ::env(VTA_MEM_OREG)] && $::env(VTA_MEM_OREG) eq
 #### unit gemm_sa (rtl/gemm_sa_bd.v): acc_mem is a BD BRAM shared by compute and gemm_sa, inp/wgt port B and out port A
 #### go through gemm_sa_bd, and inp/wgt port B have their output register (read latency 2 = gemm_sa L_RD).
 set systolic [expr {[info exists ::env(VTA_SYSTOLIC)] && $::env(VTA_SYSTOLIC) eq "1"}]
+#### JO added (2026-11-30, docs/evta_dma.md): RTL load module (DMA engine), Makefile DMA=1
+set rtl_load [expr {[info exists ::env(VTA_RTL_LOAD)] && $::env(VTA_RTL_LOAD) eq "1"}]
+puts "RTL load module (load_dma) $rtl_load"
 if {$systolic} { set mem_oreg 1 }
 puts "systolic GEMM (gemm_sa) $systolic"
 #### JO added (2026-10-28, systolic Phase D8, as vta-hw-zcu102-multi4 70ccf2f7): PS8 S_AXI_HP* allow at most 333 MHz (SAXIGP*CLK
@@ -126,6 +129,7 @@ update_ip_catalog -add_ip $store_ip -repo_path $ip_lib
 if {$systolic} {
   set rtl_dir [file normalize [file join [file dirname [info script]] .. rtl]]
   add_files -norecurse [list $rtl_dir/sa_pe.v $rtl_dir/sa_array.v $rtl_dir/sa_ctrl.v $rtl_dir/sa_rmw.v $rtl_dir/sa_dw.v $rtl_dir/gemm_sa.v $rtl_dir/gemm_sa_bd.v]
+  if {$rtl_load} { add_files -norecurse [list $rtl_dir/load_dma.v $rtl_dir/load_dma_bd.v] }
   update_compile_order -fileset sources_1
 }
 
@@ -220,11 +224,21 @@ set_property -dict [ list \
 ] $fetch_0
 
 # Create instance: load_0, and set properties
+#### JO changed (2026-11-30, docs/evta_dma.md): Makefile DMA=1 (env VTA_RTL_LOAD) -> the RTL load (rtl/load_dma_bd.v), which
+#### sends the read bursts of the next rows ahead instead of one row at a time; the same interfaces as the HLS load
+if {$rtl_load} {
+  set load_0 [ create_bd_cell -type module -reference load_dma_bd load_0 ]
+  #### JO added (2026-11-30): VTA_DMA_BANKREG=1 -> a register stage per SRAM bank (the first build failed to route, congestion)
+  set dma_bankreg [expr {[info exists ::env(VTA_DMA_BANKREG)] && $::env(VTA_DMA_BANKREG) eq "1" ? 1 : 0}]
+  set_property -dict [ list CONFIG.AXI_CACHE [expr 0b$axi_cache] CONFIG.AXI_PROT [expr 0b$axi_prot] CONFIG.BANK_REG $dma_bankreg ] $load_0
+  puts "load_dma BANK_REG $dma_bankreg"
+} else {
 set load_0 [ create_bd_cell -type ip -vlnv xilinx.com:hls:load:1.0 load_0 ]
 set_property -dict [ list \
   CONFIG.C_M_AXI_DATA_PORT_CACHE_VALUE $axi_cache \
   CONFIG.C_M_AXI_DATA_PORT_PROT_VALUE $axi_prot \
 ] $load_0
+}
 
 # Create instance: compute_0, and set properties
 set compute_0 [ create_bd_cell -type ip -vlnv xilinx.com:hls:compute:1.0 compute_0 ]
@@ -610,7 +624,7 @@ if {$profile} {
 
 # Create address segments
 create_bd_addr_seg -range $ip_reg_map_range -offset $fetch_base_addr [get_bd_addr_spaces processing_system/Data] [get_bd_addr_segs fetch_0/s_axi_CONTROL_BUS/Reg] SEG_fetch_0_Reg
-create_bd_addr_seg -range $ip_reg_map_range -offset $load_base_addr [get_bd_addr_spaces processing_system/Data] [get_bd_addr_segs load_0/s_axi_CONTROL_BUS/Reg] SEG_load_0_Reg
+create_bd_addr_seg -range $ip_reg_map_range -offset $load_base_addr [get_bd_addr_spaces processing_system/Data] [lindex [get_bd_addr_segs load_0/s_axi_CONTROL_BUS/*] 0] SEG_load_0_Reg
 create_bd_addr_seg -range $ip_reg_map_range -offset $compute_base_addr [get_bd_addr_spaces processing_system/Data] [get_bd_addr_segs compute_0/s_axi_CONTROL_BUS/Reg] SEG_compute_0_Reg
 create_bd_addr_seg -range $ip_reg_map_range -offset $store_base_addr [get_bd_addr_spaces processing_system/Data] [get_bd_addr_segs store_0/s_axi_CONTROL_BUS/Reg] SEG_store_0_Reg
 #### JO added
@@ -625,8 +639,10 @@ if { $device_family eq "zynq-7000" } {
   create_bd_addr_seg -range 0x40000000 -offset 0x00000000 [get_bd_addr_spaces store_0/Data_m_axi_data_port] [get_bd_addr_segs processing_system/S_AXI_ACP/ACP_DDR_LOWOCM] SEG_processing_system_ACP_DDR_LOWOCM
 #### JO added: low 2 GB of DDR through HP0
 } elseif { $target eq "zcu102" } {
-  foreach sp {fetch_0/Data_m_axi_ins_port load_0/Data_m_axi_data_port compute_0/Data_m_axi_uop_port \
-              compute_0/Data_m_axi_data_port store_0/Data_m_axi_data_port} {
+  #### JO changed (2026-11-30): the RTL load's address space is named after its interface
+  set load_sp [expr {$rtl_load ? "load_0/m_axi_data_port" : "load_0/Data_m_axi_data_port"}]
+  foreach sp [list fetch_0/Data_m_axi_ins_port $load_sp compute_0/Data_m_axi_uop_port \
+              compute_0/Data_m_axi_data_port store_0/Data_m_axi_data_port] {
     create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces $sp] [get_bd_addr_segs processing_system/SAXIGP2/HP0_DDR_LOW] SEG_processing_system_HP0_DDR_LOW
   }
 } elseif { $device_family eq "zynq-ultrascale+"} {

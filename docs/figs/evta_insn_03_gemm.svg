@@ -1,0 +1,179 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="630" viewBox="0 0 1400 630" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif">
+<title>그림 I3. GEMM instruction 하나가 도는 루프와 uop 주소 계산 (1×1 / stride 2, tile 7행 × 28열)</title>
+<defs><marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker><marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f5f98"/></marker><marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c06a10"/></marker><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3c8a35"/></marker><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker><marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6d4596"/></marker><marker id="ay" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a7b00"/></marker><marker id="agr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888888"/></marker></defs>
+<rect x="0" y="0" width="1400" height="630" fill="#ffffff"/>
+<text x="700.0" y="34" font-size="19" fill="#333333" text-anchor="middle" font-weight="bold">그림 I3. GEMM instruction 하나가 도는 루프와 uop 주소 계산 (1×1 / stride 2, tile 7행 × 28열)</text>
+<rect x="40" y="70" width="640" height="215" rx="8" fill="#ffffff" stroke="#333333" stroke-width="1.6"/>
+<text x="60" y="100.0" font-size="14" fill="#333333" text-anchor="start" font-weight="bold" font-family="DejaVu Sans Mono, Consolas, monospace" xml:space="preserve">하드웨어 (src/vta.cc gemm, systolic은 RTL gemm_sa)</text>
+<text x="60" y="118.9" font-size="14" fill="#333333" text-anchor="start" font-weight="normal" font-family="DejaVu Sans Mono, Consolas, monospace" xml:space="preserve">for it_out in [0, iter_out):          # kernel 4</text>
+<text x="60" y="137.8" font-size="14" fill="#333333" text-anchor="start" font-weight="normal" font-family="DejaVu Sans Mono, Consolas, monospace" xml:space="preserve">  for it_in in [0, iter_in):          # 행 7</text>
+<text x="60" y="156.7" font-size="14" fill="#333333" text-anchor="start" font-weight="normal" font-family="DejaVu Sans Mono, Consolas, monospace" xml:space="preserve">    for upc in [uop_bgn, uop_end):    # uop 28 = 열</text>
+<text x="60" y="175.60000000000002" font-size="14" fill="#333333" text-anchor="start" font-weight="normal" font-family="DejaVu Sans Mono, Consolas, monospace" xml:space="preserve">      u   = uop_mem[upc]</text>
+<text x="60" y="194.5" font-size="14" fill="#333333" text-anchor="start" font-weight="normal" font-family="DejaVu Sans Mono, Consolas, monospace" xml:space="preserve">      dst = u.dst + it_out*dst_out + it_in*dst_in</text>
+<text x="60" y="213.4" font-size="14" fill="#333333" text-anchor="start" font-weight="normal" font-family="DejaVu Sans Mono, Consolas, monospace" xml:space="preserve">      src = u.src + it_out*src_out + it_in*src_in</text>
+<text x="60" y="232.3" font-size="14" fill="#333333" text-anchor="start" font-weight="normal" font-family="DejaVu Sans Mono, Consolas, monospace" xml:space="preserve">      wgt = u.wgt + it_out*wgt_out + it_in*wgt_in</text>
+<text x="60" y="251.20000000000002" font-size="14" fill="#333333" text-anchor="start" font-weight="normal" font-family="DejaVu Sans Mono, Consolas, monospace" xml:space="preserve">      acc[dst] += inp[src] · wgt[wgt]</text>
+<rect x="720" y="70" width="640" height="215" rx="8" fill="#ffffff" stroke="#333333" stroke-width="1.6"/>
+<text x="740" y="100.0" font-size="14" fill="#333333" text-anchor="start" font-weight="bold" font-family="DejaVu Sans Mono, Consolas, monospace" xml:space="preserve">이 GEMM의 필드 (보드 dump)</text>
+<text x="740" y="118.9" font-size="14" fill="#333333" text-anchor="start" font-weight="normal" font-family="DejaVu Sans Mono, Consolas, monospace" xml:space="preserve">uop 2 30   iter 4 7</text>
+<text x="740" y="137.8" font-size="14" fill="#333333" text-anchor="start" font-weight="normal" font-family="DejaVu Sans Mono, Consolas, monospace" xml:space="preserve">dst 196 28   (kernel마다 +196, 행마다 +28)</text>
+<text x="740" y="156.7" font-size="14" fill="#333333" text-anchor="start" font-weight="normal" font-family="DejaVu Sans Mono, Consolas, monospace" xml:space="preserve">src 0 110    (행마다 +110 = 입력 2행: stride 2)</text>
+<text x="740" y="175.60000000000002" font-size="14" fill="#333333" text-anchor="start" font-weight="normal" font-family="DejaVu Sans Mono, Consolas, monospace" xml:space="preserve">wgt 4 0      (kernel마다 +4)</text>
+<text x="740" y="194.5" font-size="14" fill="#333333" text-anchor="start" font-weight="normal" font-family="DejaVu Sans Mono, Consolas, monospace" xml:space="preserve"></text>
+<text x="740" y="213.4" font-size="14" fill="#333333" text-anchor="start" font-weight="normal" font-family="DejaVu Sans Mono, Consolas, monospace" xml:space="preserve">uop (dst src wgt):</text>
+<text x="740" y="232.3" font-size="14" fill="#333333" text-anchor="start" font-weight="normal" font-family="DejaVu Sans Mono, Consolas, monospace" xml:space="preserve">  2: 0 1024 0     3: 1 1026 0</text>
+<text x="740" y="251.20000000000002" font-size="14" fill="#333333" text-anchor="start" font-weight="normal" font-family="DejaVu Sans Mono, Consolas, monospace" xml:space="preserve">  4: 2 1028 0 …   (열마다 dst +1, src +2)</text>
+<text x="330" y="330" font-size="14" fill="#333333" text-anchor="middle" font-weight="normal">입력 tile (inp SRAM, thread 0의 반쪽): 13행 × 55열</text>
+<rect x="80" y="350" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="114" y="350" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="148" y="350" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="182" y="350" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="216" y="350" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="250" y="350" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="284" y="350" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="318" y="350" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="352" y="350" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="386" y="350" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="420" y="350" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="454" y="350" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="488" y="350" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="522" y="350" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="80" y="376" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="114" y="376" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="148" y="376" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="182" y="376" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="216" y="376" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="250" y="376" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="284" y="376" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="318" y="376" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="352" y="376" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="386" y="376" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="420" y="376" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="454" y="376" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="488" y="376" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="522" y="376" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="80" y="402" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="114" y="402" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="148" y="402" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="182" y="402" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="216" y="402" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="250" y="402" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="284" y="402" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="318" y="402" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="352" y="402" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="386" y="402" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="420" y="402" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="454" y="402" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="488" y="402" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="522" y="402" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="80" y="428" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="114" y="428" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="148" y="428" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="182" y="428" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="216" y="428" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="250" y="428" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="284" y="428" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="318" y="428" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="352" y="428" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="386" y="428" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="420" y="428" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="454" y="428" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="488" y="428" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="522" y="428" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="80" y="454" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="114" y="454" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="148" y="454" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="182" y="454" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="216" y="454" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="250" y="454" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="284" y="454" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="318" y="454" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="352" y="454" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="386" y="454" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="420" y="454" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="454" y="454" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="488" y="454" width="30" height="22" fill="#a9d8a3" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="522" y="454" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="80" y="480" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="114" y="480" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="148" y="480" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="182" y="480" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="216" y="480" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="250" y="480" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="284" y="480" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="318" y="480" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="352" y="480" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="386" y="480" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="420" y="480" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="454" y="480" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="488" y="480" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<rect x="522" y="480" width="30" height="22" fill="#e9f5e7" stroke="#3c8a35" stroke-width="0.8"/>
+<text x="330" y="520" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">진한 칸: 읽히는 입력 (stride 2: 두 칸마다, 두 행마다)</text>
+<text x="1010" y="330" font-size="14" fill="#333333" text-anchor="middle" font-weight="normal">acc (출력 tile): kernel 4 × 7행 × 28열</text>
+<rect x="800" y="350" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="840" y="350" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="880" y="350" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="920" y="350" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="960" y="350" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1000" y="350" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1040" y="350" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1080" y="350" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1120" y="350" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1160" y="350" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="800" y="376" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="840" y="376" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="880" y="376" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="920" y="376" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="960" y="376" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1000" y="376" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1040" y="376" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1080" y="376" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1120" y="376" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1160" y="376" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="800" y="402" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="840" y="402" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="880" y="402" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="920" y="402" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="960" y="402" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1000" y="402" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1040" y="402" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1080" y="402" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1120" y="402" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1160" y="402" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<text x="1240" y="390" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">kernel 0</text>
+<rect x="800" y="440" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="840" y="440" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="880" y="440" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="920" y="440" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="960" y="440" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1000" y="440" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1040" y="440" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1080" y="440" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1120" y="440" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1160" y="440" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="800" y="466" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="840" y="466" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="880" y="466" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="920" y="466" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="960" y="466" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1000" y="466" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1040" y="466" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1080" y="466" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1120" y="466" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1160" y="466" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="800" y="492" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="840" y="492" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="880" y="492" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="920" y="492" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="960" y="492" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1000" y="492" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1040" y="492" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1080" y="492" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1120" y="492" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<rect x="1160" y="492" width="36" height="22" fill="#fdf0e2" stroke="#c06a10" stroke-width="0.8"/>
+<text x="1240" y="480" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">kernel 1</text>
+<polyline points="560,361 800,361" fill="none" stroke="#c06a10" stroke-width="1.6" marker-end="url(#ao)"/>
+<text x="680" y="352" font-size="12" fill="#c06a10" text-anchor="middle" font-weight="normal">uop 2</text>
+<text x="700" y="570" font-size="15" fill="#c0392b" text-anchor="middle" font-weight="normal">CPU는 GEMM 명령 하나와 uop 28개만 만든다. 784 step의 반복은 하드웨어가 한다.</text>
+<text x="700" y="600" font-size="14" fill="#333333" text-anchor="middle" font-weight="normal">같은 tile 모양이면 uop 목록은 uop SRAM에 남겨 두고 다시 쓴다 (UopQueue의 kernel cache).</text>
+</svg>
