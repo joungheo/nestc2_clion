@@ -1,0 +1,12 @@
+{
+ "alu_ii": 1.5,
+ "alu_ov": 10,
+ "bw": 5100,
+ "dma_row": 0,
+ "gemm_ov": 20,
+ "lat_rd": 60,
+ "lat_wr": 30,
+ "rlat": 80,
+ "rmin": 100,
+ "row": 20
+}

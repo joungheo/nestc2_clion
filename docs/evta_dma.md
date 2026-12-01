@@ -111,9 +111,58 @@ PERF=1 ROWB=256 ROWS=256 LAT=100 vta-hw-zcu102-systolic/hardware/xilinx/rtl/tb/r
 | MobileNetV2Tf | 12.86 | 12.19 | **11.77** | −8.5 |
 | DeiT-tiny | 34.38 | 34.60 | **33.72** | −1.9 |
 
-- store까지 바꾸자 6개 모델 모두 HLS보다 빨라졌다. DeiT도 load만 바꿨을 때의 +0.2 ms가 사라지고 −0.66 ms다. store가 행마다 쓰기 응답을 기다리지 않으니, 그 사이 compute의 uop 읽기와 load가 버스를 더 고르게 나눠 쓰는 것으로 본다. 원인을 가르는 burst 수(MAX_OUT 8 / 4) 빌드는 진행 중이다.
+- store까지 바꾸자 6개 모델 모두 HLS보다 빨라졌다. DeiT도 load만 바꿨을 때의 +0.2 ms가 사라지고 −0.66 ms다. store가 행마다 쓰기 응답을 기다리지 않으니, 그 사이 compute의 uop 읽기와 load가 버스를 더 고르게 나눠 쓰는 것으로 본다. 같은 `DMA=2` + `VTA_FENCE_EDGE=1`로 세 가지를 더 빌드했다(동시에):
 
-## 6. 남은 것
+| 빌드 | 배치 전략 | MAX_OUT | WNS<br>ns |
+|---|---|---|---|
+| `edge` (보드에 올린 것) | `Congestion_SpreadLogic_high` | 16 | +0.011 |
+| `edge_expl` | `Performance_ExplorePostRoutePhysOpt` | 16 | +0.001 |
+| `edge_mo8` | `Congestion_SpreadLogic_high` | 8 | −0.198 |
+| `edge_mo4` | `Congestion_SpreadLogic_high` | 4 | −0.146 |
+
+  - Y218을 비우면 원래 전략(`Explore`)으로도 배선된다. timing은 `edge`가 낫다.
+  - MAX_OUT 8 / 4는 400 MHz timing을 못 맞춰 보드에 올리지 않았다. 회로는 거의 같아서(LUT +0.7k), 배치가 매번 달라지는 정도의 차이로 본다. DeiT가 load + store RTL에서 이미 빨라졌으므로 burst 수를 줄여 볼 이유도 작아졌다.
+
+## 6. 얼마나 숨었나 (비용 모델, `_dma2`)
+
+- 보드에서 `_alux3`와 `_dma2`로 각각 `runsim_capture.sh`를 돌려(`BIN=`), [evta_runsim.md](evta_runsim.md)의 비용 모델에 넣었다.
+- `_dma2`에서는 load / store 모듈의 행이 이어서 나가므로 행 비용을 `byte / 대역 + dma_row`로 바꿨다(`runsim.py`, 매개변수 `dma_row`, `bw_dma`; `runsim_params_dma.json`). 맞춘 값은 `dma_row` 0, 대역은 HLS와 같은 5.1 GB/s. run 오차 1.4–4.2 %.
+- 표의 시간은 compute 모듈 기준 1장 EVTA run 합이다. "기다림" = load token(`wait_load`, `head_load`) + store token(`wait_store`) 기다림이다.
+
+| 모델 | GEMM + ALU<br>ms | uop / acc LOAD<br>ms | 기다림 HLS<br>ms (%) | 기다림 `_dma2`<br>ms (%) |
+|---|---|---|---|---|
+| Resnet18 | 19.89 | 0.65 | 1.16 (5.3) | 0.36 (1.7) |
+| Resnet50 | 48.08 | 2.13 | 8.32 (14.2) | 3.25 (6.0) |
+| VGG16 CIFAR-10 | 4.18 | 0.10 | 2.24 (34.2) | 0.55 (11.3) |
+| MobileNetV2Tf | 8.38 | 1.17 | 3.16 (24.7) | 1.60 (14.2) |
+| DeiT-tiny | 20.38 | 2.84 | 3.65 (13.5) | 2.20 (8.6) |
+
+- 남은 기다림의 절반쯤은 DDR 대역이다. load / store 대역만 2배로 두면 Resnet50 53.8 → 52.0, MobileNetV2Tf 11.27 → 10.45, DeiT 25.6 → 24.5 ms. load / store가 시간 0이면 49.9 / 9.42 / 22.6 ms.
+- 층 묶기의 상한(activation LOAD / STORE만 시간 0, weight는 그대로): Resnet18 21.23 → 20.97, Resnet50 53.81 → 52.37, VGG16 4.86 → 4.83, MobileNetV2Tf 11.27 → 10.19, DeiT 25.64 → 24.31 ms.
+- uop / acc LOAD(compute 모듈 안, 아직 HLS로 행마다 기다림)도 compute 시간에 그대로 들어간다: DeiT 2.84, Resnet50 2.13, MobileNetV2Tf 1.17 ms.
+
+## 7. uop LOAD 합치기 (vtalib-systolic `EVTA_UOP_MERGE`, 새 bitstream 없음)
+
+- **문제:** compute 모듈은 uop LOAD(HLS `memcpy`)를 끝낸 뒤 다음 명령으로 간다. uop LOAD는 GEMM / ALU 명령마다 하나씩 따로 나가서 DeiT는 1장에 5,202번, Resnet50 2,832번, MobileNetV2Tf 1,366번 DDR 지연을 기다렸다(§6 표의 uop / acc LOAD 시간).
+- **고친 것:** `vtalib-zcu102-systolic/include/zcu102/cmd_queue.h` `EmitUopLoad`. 새 uop LOAD가 같은 run의 바로 앞 uop LOAD와 SRAM · DRAM 둘 다 이어지면 새 명령을 만들지 않고 앞 LOAD의 `x_size`를 늘린다.
+  - uop SRAM은 위로만 채워지므로, 미리 들어오는 uop의 자리는 그 사이 어떤 명령도 쓰지 않는다. SRAM이 0으로 돌아가면 이어지지 않아 합치지 않는다.
+  - 합쳐진 LOAD가 갖던 token pop은 바로 뒤 GEMM / ALU 명령이 갖는다.
+  - 비용 모델: DeiT 5,202 → 155번, Resnet50 2,832 → 71번.
+- **보드:** `_dma2`에서 켬 / 끔의 conv dump가 7개 모델 모두 같다. 1장 시간(PC cross build 실행 파일 `_pcsysuop`, 100번 실행의 평균이라 첫 실행(기록)이 들어가 §4 / §5 표보다 크다. 같은 실행 파일에서 `EVTA_UOP_MERGE=0 / 1`, 2번 번갈아 잼):
+
+| 모델 | `_alux3`<br>끔 → 켬 ms | `_dma2`<br>끔 → 켬 ms | `_dma2` 변화<br>ms |
+|---|---|---|---|
+| Resnet18 | 23.76 → 23.66 | 23.24 → 22.92 | −0.33 |
+| Resnet50 | 63.76 → 63.09 | 59.20 → 58.17 | −1.04 |
+| Resnet50Tv | 67.71 → 67.00 | 63.17 → 62.18 | −0.98 |
+| VGG16 CIFAR-10 | 8.03 → 8.07 | 6.36 → 6.27 | −0.10 |
+| MobileNetV2Tf | 14.61 → 14.28 | 13.69 → 13.25 | −0.44 |
+| DeiT-tiny | 36.82 → 35.23 | 36.14 → 34.39 | −1.75 |
+
+- HLS bitstream에서도 줄지만 `_dma2`에서 더 준다. load / store가 덜 막히니 compute 모듈 안의 기다림이 그대로 드러나 있었기 때문이다.
+- acc(bias) LOAD는 아직 그대로다(Resnet50 0.41, MobileNetV2Tf 0.43, DeiT 0.37 ms).
+
+## 8. 남은 것
 
 - DeiT가 느려진 원인 확인(MAX_OUT 4 / 8, compute LOAD 우선).
 - compute 모듈의 uop / bias LOAD도 RTL로.

@@ -181,7 +181,10 @@ def simulate(ins, P, pc=(1, 1), ev=None):
         op = d['op']
         if op in ('LOAD', 'STORE'):
             eb = 16 if op == 'STORE' else EB[d['mem']]
-            xfer = d['y'] * (max(d['x'] * eb / bpc + P['rlat'], P['rmin']) + P['row']) if d['n'] else 0.0
+            if m != 'C' and 'dma_row' in P:                # RTL load / store (rtl/load_dma.v, store_dma.v; docs/evta_dma.md):
+                xfer = d['y'] * (d['x'] * eb / (P.get('bw_dma', P['bw']) / CLK) + P['dma_row']) if d['n'] else 0.0   # rows back to back
+            else:
+                xfer = d['y'] * (max(d['x'] * eb / bpc + P['rlat'], P['rmin']) + P['row']) if d['n'] else 0.0
             if op == 'LOAD' and m == 'C':                 # uop / acc LOAD of the compute module
                 s0 = st + P['lat_rd']
                 fin = max(s0 + xfer, st + d['ent'])

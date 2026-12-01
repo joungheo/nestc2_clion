@@ -965,15 +965,42 @@ class CommandQueue {
   std::vector<DataBuffer *> rec_bufs_;
   size_t replay_bytes_{0};
 
+  //#### JO added (2026-12-01, docs/evta_dma.md §8): EVTA_UOP_MERGE (default 1). The compute module runs every uop LOAD
+  //#### before the instruction after it (an HLS memcpy: DDR latency each time; DeiT about 33 per run, 2.5 ms per image).
+  //#### A uop LOAD whose uops follow those of the run's previous uop LOAD in SRAM and in DRAM is merged into it: its uops
+  //#### come in earlier, into SRAM entries no instruction before it uses (the uop SRAM fills upward; a wrap to 0 breaks the
+  //#### contiguity). The token pops it would have carried go to the GEMM / ALU instruction that follows.
+  int last_uop_ld_{-1};
+  void EmitUopLoad() {
+    static const bool merge = !getenv("EVTA_UOP_MERGE") || atoi(getenv("EVTA_UOP_MERGE")) != 0;
+    VTAMemInsn t{};
+    uop_queue_.FlushUopLoad(&t);
+    if (merge && last_uop_ld_ >= 0 && (uint32_t)last_uop_ld_ < insn_queue_.count()) {
+      VTAMemInsn *p = reinterpret_cast<VTAMemInsn *>(insn_queue_.data() + last_uop_ld_);
+      if (p->opcode == VTA_OPCODE_LOAD && p->memory_type == VTA_MEM_ID_UOP && p->x_size && p->y_size == 1 &&
+          (uint32_t)p->sram_base + p->x_size == (uint32_t)t.sram_base &&
+          (uint32_t)p->dram_base + p->x_size == (uint32_t)t.dram_base && (uint32_t)p->x_size + t.x_size < 65536) {
+        p->x_size += t.x_size;
+        p->x_stride = p->x_size;
+        return;
+      }
+    }
+    VTAMemInsn *insn = insn_queue_.CreateMemInsn(VTA_MEM_ID_UOP);
+    insn->opcode = VTA_OPCODE_LOAD;
+    insn->memory_type = t.memory_type;
+    insn->sram_base = t.sram_base;
+    insn->dram_base = t.dram_base;
+    insn->y_size = t.y_size;
+    insn->x_size = t.x_size;
+    insn->x_stride = t.x_stride;
+    insn->y_pad_0 = insn->y_pad_1 = insn->x_pad_0 = insn->x_pad_1 = 0;
+    last_uop_ld_ = (int)insn_queue_.count() - 1;
+  }
   // Push GEMM uop to the command buffer
   void PushGEMMOp(UopKernel* kernel, bool from_outmem=false) {
     uop_queue_.Push(kernel,
                     [this]() { this->AutoSync(); });
-    if (uop_queue_.pending()) {
-      VTAMemInsn* insn = insn_queue_.CreateMemInsn(VTA_MEM_ID_UOP);
-      insn->opcode = VTA_OPCODE_LOAD;
-      uop_queue_.FlushUopLoad(insn);
-    }
+    if (uop_queue_.pending()) EmitUopLoad();   //#### JO changed (2026-12-01): merged with the previous uop LOAD when contiguous
     VTAGemInsn* insn = insn_queue_.CreateGemInsn();
     insn->opcode = VTA_OPCODE_GEMM;
     //#### JO changed (2026-11-04, bias reset): VTAUopPush reset_out 2 = reset to acc[src] (bias_reset, bitstreams with
@@ -1014,11 +1041,7 @@ class CommandQueue {
   void PushXPGEMMOp(UopKernel* kernel, bool from_outmem=false) {
     uop_queue_.Push(kernel,
                     [this]() { this->AutoSync(); });
-    if (uop_queue_.pending()) {
-      VTAMemInsn* insn = insn_queue_.CreateMemInsn(VTA_MEM_ID_UOP);
-      insn->opcode = VTA_OPCODE_LOAD;
-      uop_queue_.FlushUopLoad(insn);
-    }
+    if (uop_queue_.pending()) EmitUopLoad();   //#### JO changed (2026-12-01): merged with the previous uop LOAD when contiguous
     VTAGemInsn* insn = insn_queue_.CreateGemInsn();
     insn->opcode = VTA_OPCODE_XP_GEMM;
     insn->reset_reg = kernel->reset_out_;
@@ -1053,11 +1076,7 @@ class CommandQueue {
   void PushALUUop(UopKernel* kernel) {
     uop_queue_.Push(kernel,
                     [this]() { this->AutoSync(); });
-    if (uop_queue_.pending()) {
-      VTAMemInsn* insn = insn_queue_.CreateMemInsn(VTA_MEM_ID_UOP);
-      insn->opcode = VTA_OPCODE_LOAD;
-      uop_queue_.FlushUopLoad(insn);
-    }
+    if (uop_queue_.pending()) EmitUopLoad();   //#### JO changed (2026-12-01): merged with the previous uop LOAD when contiguous
     VTAAluInsn* insn = insn_queue_.CreateAluInsn();
     insn->opcode = VTA_OPCODE_ALU;
     insn->reset_reg = kernel->reset_out_;
