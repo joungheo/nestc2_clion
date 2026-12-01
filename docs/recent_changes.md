@@ -21,6 +21,10 @@
 
 ---
 
+### 2026-12-01 ubuntu2 — RTL store 모듈, bitstream `..._sa_alux3_dma2_400mhz_rq.bin` (load + store RTL)
+- **바뀐 것:** `vta-hw-zcu102-systolic/hardware/xilinx/rtl/store_dma.v`(+ `store_dma_bd.v`, `gen_store_dma_bd.py`, testbench `rtl/tb/tb_store_dma.sv`): 쓰기 응답을 기다리지 않고 다음 행을 쓴다, s2g token은 응답이 다 온 뒤. Makefile `DMA=2`(load + store, `_dma2`), `vivado.tcl` `VTA_RTL_STORE`, `VTA_FENCE_EDGE=1`(pblock 맨 윗줄 SLICE Y218 비움: 없으면 `DMA=2` 배선 실패), `VTA_DMA_MAXOUT`. 보드 1장 ms(`_alux3` → `_dma2`): Resnet50 59.29 → 54.75, VGG16 6.66 → 4.98, MobileNetV2Tf 12.86 → 11.77, DeiT 34.38 → 33.72, Resnet18 22.14 → 21.64, dump 7개 모델 동일([evta_dma.md](evta_dma.md) §5).
+- **다른 쪽이 할 일:** `bitstream` 새 판(기본은 아직 `_alux3`): 보드 `bit/evta_single_alux3_dma2_400MHz_261201/`, `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_alux3_dma2_400mhz_rq.bin`. 같은 실행 파일로 `BIN=`.
+
 ### 2026-12-01 ubuntu2 — RTL load 모듈(DMA 엔진) bitstream `..._sa_alux3_dma_400mhz_rq.bin`
 - **바뀐 것:** `vta-hw-zcu102-systolic/hardware/xilinx/rtl/load_dma.v`(+ `load_dma_bd.v`, `gen_load_dma_bd.py`, testbench `rtl/tb/tb_load_dma.sv`), Makefile `DMA=1`, `vivado.tcl` `VTA_RTL_LOAD`. 명령·결과는 `_alux3`와 같고 DMA 행을 앞서 요청한다. 보드 1장 ms: Resnet50 59.29 → 55.23, VGG16 6.66 → 5.05, MobileNetV2Tf 12.86 → 12.19, DeiT 34.48 → 34.71([evta_dma.md](evta_dma.md)).
 - **다른 쪽이 할 일:** `bitstream` 새 판(기본은 아직 `_alux3` 그대로): 보드 `bit/evta_single_alux3_dma_400MHz_261130/`, `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_alux3_dma_400mhz_rq.bin`. 같은 실행 파일로 `BIN=`을 주면 된다(vtalib 짝: ed70d4c 이후).

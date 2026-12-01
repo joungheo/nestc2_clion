@@ -62,6 +62,12 @@ set systolic [expr {[info exists ::env(VTA_SYSTOLIC)] && $::env(VTA_SYSTOLIC) eq
 #### JO added (2026-11-30, docs/evta_dma.md): RTL load module (DMA engine), Makefile DMA=1
 set rtl_load [expr {[info exists ::env(VTA_RTL_LOAD)] && $::env(VTA_RTL_LOAD) eq "1"}]
 puts "RTL load module (load_dma) $rtl_load"
+#### JO added (2026-12-01, docs/evta_dma.md): RTL store module, Makefile DMA=2
+set rtl_store [expr {[info exists ::env(VTA_RTL_STORE)] && $::env(VTA_RTL_STORE) eq "1"}]
+puts "RTL store module (store_dma) $rtl_store"
+#### JO added (2026-12-01): VTA_DMA_MAXOUT=<n> -> bursts in flight of the RTL load / store (default 16)
+set dma_maxout [expr {[info exists ::env(VTA_DMA_MAXOUT)] && $::env(VTA_DMA_MAXOUT) ne "" ? $::env(VTA_DMA_MAXOUT) : 16}]
+puts "RTL DMA bursts in flight $dma_maxout"
 if {$systolic} { set mem_oreg 1 }
 puts "systolic GEMM (gemm_sa) $systolic"
 #### JO added (2026-10-28, systolic Phase D8, as vta-hw-zcu102-multi4 70ccf2f7): PS8 S_AXI_HP* allow at most 333 MHz (SAXIGP*CLK
@@ -130,6 +136,7 @@ if {$systolic} {
   set rtl_dir [file normalize [file join [file dirname [info script]] .. rtl]]
   add_files -norecurse [list $rtl_dir/sa_pe.v $rtl_dir/sa_array.v $rtl_dir/sa_ctrl.v $rtl_dir/sa_rmw.v $rtl_dir/sa_dw.v $rtl_dir/gemm_sa.v $rtl_dir/gemm_sa_bd.v]
   if {$rtl_load} { add_files -norecurse [list $rtl_dir/load_dma.v $rtl_dir/load_dma_bd.v] }
+  if {$rtl_store} { add_files -norecurse [list $rtl_dir/store_dma.v $rtl_dir/store_dma_bd.v] }
   update_compile_order -fileset sources_1
 }
 
@@ -230,7 +237,7 @@ if {$rtl_load} {
   set load_0 [ create_bd_cell -type module -reference load_dma_bd load_0 ]
   #### JO added (2026-11-30): VTA_DMA_BANKREG=1 -> a register stage per SRAM bank (the first build failed to route, congestion)
   set dma_bankreg [expr {[info exists ::env(VTA_DMA_BANKREG)] && $::env(VTA_DMA_BANKREG) eq "1" ? 1 : 0}]
-  set_property -dict [ list CONFIG.AXI_CACHE [expr 0b$axi_cache] CONFIG.AXI_PROT [expr 0b$axi_prot] CONFIG.BANK_REG $dma_bankreg ] $load_0
+  set_property -dict [ list CONFIG.AXI_CACHE [expr 0b$axi_cache] CONFIG.AXI_PROT [expr 0b$axi_prot] CONFIG.BANK_REG $dma_bankreg CONFIG.MAX_OUT $dma_maxout ] $load_0
   puts "load_dma BANK_REG $dma_bankreg"
 } else {
 set load_0 [ create_bd_cell -type ip -vlnv xilinx.com:hls:load:1.0 load_0 ]
@@ -250,11 +257,18 @@ set_property -dict [ list \
 ] $compute_0
 
 # Create instance: store_0, and set properties
+#### JO changed (2026-12-01, docs/evta_dma.md): Makefile DMA=2 (env VTA_RTL_STORE) -> the RTL store (rtl/store_dma_bd.v), which
+#### sends the write bursts of the next rows without waiting for the write responses; the same interfaces as the HLS store
+if {$rtl_store} {
+  set store_0 [ create_bd_cell -type module -reference store_dma_bd store_0 ]
+  set_property -dict [ list CONFIG.AXI_CACHE [expr 0b$axi_cache] CONFIG.AXI_PROT [expr 0b$axi_prot] CONFIG.MAX_OUT $dma_maxout ] $store_0
+} else {
 set store_0 [ create_bd_cell -type ip -vlnv xilinx.com:hls:store:1.0 store_0 ]
 set_property -dict [ list \
   CONFIG.C_M_AXI_DATA_PORT_CACHE_VALUE $axi_cache \
   CONFIG.C_M_AXI_DATA_PORT_PROT_VALUE $axi_prot \
 ] $store_0
+}
 
 #### JO added (systolic Phase D): gemm_sa_0 and acc_mem (4096 x 512 for 16/16/19/18, output registers on both ports = latency 2)
 if {$systolic} {
@@ -626,7 +640,7 @@ if {$profile} {
 create_bd_addr_seg -range $ip_reg_map_range -offset $fetch_base_addr [get_bd_addr_spaces processing_system/Data] [get_bd_addr_segs fetch_0/s_axi_CONTROL_BUS/Reg] SEG_fetch_0_Reg
 create_bd_addr_seg -range $ip_reg_map_range -offset $load_base_addr [get_bd_addr_spaces processing_system/Data] [lindex [get_bd_addr_segs load_0/s_axi_CONTROL_BUS/*] 0] SEG_load_0_Reg
 create_bd_addr_seg -range $ip_reg_map_range -offset $compute_base_addr [get_bd_addr_spaces processing_system/Data] [get_bd_addr_segs compute_0/s_axi_CONTROL_BUS/Reg] SEG_compute_0_Reg
-create_bd_addr_seg -range $ip_reg_map_range -offset $store_base_addr [get_bd_addr_spaces processing_system/Data] [get_bd_addr_segs store_0/s_axi_CONTROL_BUS/Reg] SEG_store_0_Reg
+create_bd_addr_seg -range $ip_reg_map_range -offset $store_base_addr [get_bd_addr_spaces processing_system/Data] [lindex [get_bd_addr_segs store_0/s_axi_CONTROL_BUS/*] 0] SEG_store_0_Reg
 #### JO added
 if {$profile} {
   create_bd_addr_seg -range 0x10000 -offset $apm_base_addr [get_bd_addr_spaces processing_system/Data] [get_bd_addr_segs axi_perf_mon/S_AXI/Reg] SEG_axi_perf_mon_Reg
@@ -641,8 +655,9 @@ if { $device_family eq "zynq-7000" } {
 } elseif { $target eq "zcu102" } {
   #### JO changed (2026-11-30): the RTL load's address space is named after its interface
   set load_sp [expr {$rtl_load ? "load_0/m_axi_data_port" : "load_0/Data_m_axi_data_port"}]
+  set store_sp [expr {$rtl_store ? "store_0/m_axi_data_port" : "store_0/Data_m_axi_data_port"}]
   foreach sp [list fetch_0/Data_m_axi_ins_port $load_sp compute_0/Data_m_axi_uop_port \
-              compute_0/Data_m_axi_data_port store_0/Data_m_axi_data_port] {
+              compute_0/Data_m_axi_data_port $store_sp] {
     create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces $sp] [get_bd_addr_segs processing_system/SAXIGP2/HP0_DDR_LOW] SEG_processing_system_HP0_DDR_LOW
   }
 } elseif { $device_family eq "zynq-ultrascale+"} {
@@ -723,6 +738,12 @@ if {$target eq "zcu102" && $bram_fence eq "y219"} {
   puts $f {set_property PROHIBIT true [get_sites -regexp {MMCM_X\d+Y[3-6]}]}
   #### the placer still put a cascaded BRAM pair across the pblock edge (ramloop[5] Y42, ramloop[6] Y43): prohibit the row
   puts $f {set_property PROHIBIT true [get_sites -regexp {RAMB36_X\d+Y43|RAMB18_X\d+Y8[67]|DSP48E2_X\d+Y8[67]}]}
+  #### JO added (2026-12-01, docs/evta_dma.md): VTA_FENCE_EDGE=1 -> no logic in the pblock's top row SLICE Y218: its
+  #### interconnect cannot reach up (CONTAIN_ROUTING), the DMA=2 routes failed with 3-4 overlaps all at INT_X10-11Y218
+  if {[info exists ::env(VTA_FENCE_EDGE)] && $::env(VTA_FENCE_EDGE) eq "1"} {
+    puts $f {set_property PROHIBIT true [get_sites -regexp {SLICE_X\d+Y218}]}
+    puts "fence: SLICE row Y218 prohibited"
+  }
   close $f
   add_files -fileset constrs_1 $pb_xdc
   set_property used_in_synthesis false [get_files $pb_xdc]

@@ -1,4 +1,4 @@
-# EVTA DMA 엔진: RTL load 모듈 (`load_dma`)
+# EVTA DMA 엔진: RTL load 모듈 (`load_dma`)과 store 모듈 (`store_dma`)
 
 <style>table { border-collapse: collapse; } th, td { border: 1px solid #888; padding: 3px 6px; }</style>
 
@@ -71,9 +71,51 @@ PERF=1 ROWB=256 ROWS=512 LAT=100 vta-hw-zcu102-systolic/hardware/xilinx/rtl/tb/r
 - **Resnet50 / MobileNetV2는 예상의 절반쯤이다.** 예상에는 STORE 행 지연과 compute 모듈의 uop / bias LOAD 행 지연도 들어 있었는데, 이번에 바꾼 것은 load 모듈뿐이다.
 - **DeiT는 0.2 ms 느려졌다.** 3번 모두 같다. load 모듈이 burst를 16개까지 앞서 보내면서, 같은 AXI 포트를 쓰는 compute 모듈의 uop / bias LOAD가 그 뒤에 줄을 서는 것으로 본다(DeiT는 uop LOAD가 2.5 ms로 많다). 날아가는 burst 수를 줄이거나(MAX_OUT) compute 쪽 읽기를 먼저 보내는 것을 시험할 것.
 
-## 5. 남은 것
+## 5. store 모듈 (`rtl/store_dma.v`, Makefile `DMA=2`)
+
+- **HLS store:** 행 하나를 `memcpy`로 out SRAM에서 DRAM으로 쓰고, 쓰기 응답(B)이 온 뒤 다음 행을 쓴다.
+- **RTL store:** 세 부분이 따로 돈다.
+
+| 부분 | 하는 일 |
+|---|---|
+| issuer | store 명령을 받고 `pop_prev_dep`이면 g2s token을 먼저 받는다. 행마다 AXI write 주소(AW) burst를 보낸다(256 beat 이하, 4 KB를 넘지 않게). 응답을 기다리지 않고 다음 행과 다음 명령으로 간다. 응답 안 온 burst는 16개까지. 명령 끝에 "지금까지 보낸 burst 수"를 token FIFO에 넣는다 |
+| W 엔진 | burst 순서대로 out SRAM을 읽어(읽기 지연 1) 8개 FIFO를 거쳐 W로 보낸다. burst 마지막 beat에 WLAST |
+| B 엔진 | 쓰기 응답을 센다. token FIFO 머리의 명령이 보낸 burst가 다 응답받으면 `push_prev_dep`일 때 s2g token을 낸다 |
+
+- **순서 보장:** s2g token은 그 명령까지의 쓰기가 모두 DRAM에 닿은 뒤에만 나간다. 그래서 compute가 out을 다시 쓰거나 FINISH로 run이 끝날 때, HLS store 때처럼 데이터는 이미 DRAM에 있다.
+- **Vivado 연결:** `store_dma_bd.v`(`gen_store_dma_bd.py`)가 HLS store IP와 같은 interface 이름(`m_axi_data_port`, `store_queue_V_V`, `g2s_dep_queue_V`, `s2g_dep_queue_V`, `out_mem_V_PORTA`, `s_axi_CONTROL_BUS`; 0x10 = DRAM base)을 가진다. `vivado.tcl`은 `VTA_RTL_STORE=1`이면 이것을 `store_0`으로 넣는다. `DMA=2`는 load와 store 둘 다 RTL, 이름에 `_dma2`.
+- **시험** (`rtl/tb/tb_store_dma.sv`, `run_store_dma.sh`): 무작위 STORE 명령, AW / W 정지와 응답 지연이 무작위인 AXI write slave. 데이터는 응답과 함께 DRAM 모델에 들어가고, s2g token마다 그 명령까지의 쓰기가 다 들어가 있는지 본다. burst 규칙과 WLAST도 본다. seed 9개(지연 3–150 cycle + 0–80 무작위, W 정지 0–60 %, SRAM 읽기 지연 1 / 2) 모두 PASS.
+- **행당 cycle** (응답 지연 100 cycle, 정지 없음):
+
+| 행 크기<br>byte | 행당 cycle | byte / cycle | HLS store 추정<br>cycle (지연 + beat) |
+|---|---|---|---|
+| 176 | 12.3 | 14.4 | 111 |
+| 256 | 17.4 | 14.7 | 116 |
+| 2,304 | 146 | 15.8 | 244 |
+| 16,384 | 1,030 | 15.9 | 1,124 |
+
+```bash
+vta-hw-zcu102-systolic/hardware/xilinx/rtl/tb/run_store_dma.sh 1 2 3        # 무작위 (N=, LAT=, JIT=, BP=, RDLAT=)
+PERF=1 ROWB=256 ROWS=256 LAT=100 vta-hw-zcu102-systolic/hardware/xilinx/rtl/tb/run_store_dma.sh
+```
+
+- **빌드:** `DMA=2`는 처음에 배선이 3–4개 겹친 채 실패했다(원래 빌드, 재배선 둘 다). 겹친 곳은 모두 `INT_X10-11Y218`이었다. 결함 행을 피하는 pblock의 맨 윗줄(SLICE Y218)이라 위쪽 배선을 쓸 수 없는 자리다(`CONTAIN_ROUTING`). `VTA_FENCE_EDGE=1`(`vivado.tcl`: Y218 SLICE에 logic을 놓지 않음, 배선은 지나감)로 다시 빌드해 400 MHz WNS +0.011 ns, LUT 71.4k, BRAM 254.
+- **보드** (`..._sa_alux3_dma2_400mhz_rq.bin`, 보드 `bit/evta_single_alux3_dma2_400MHz_261201/`): conv 출력 dump가 `_alux3`와 7개 모델 모두 같다. 1장 시간(EVTA 1개, CPU thread 1개, 세 bitstream을 3번 번갈아 잼, 3번의 차이 0.02 ms 안):
+
+| 모델 | HLS load / store<br>ms | RTL load<br>ms | RTL load + store<br>ms | 합계 변화<br>% |
+|---|---|---|---|---|
+| Resnet18 | 22.14 | 21.85 | **21.64** | −2.3 |
+| Resnet50 | 59.29 | 55.23 | **54.75** | −7.7 |
+| Resnet50Tv | 58.71 | 54.70 | **54.22** | −7.6 |
+| VGG16 CIFAR-10 | 6.66 | 5.06 | **4.98** | −25.2 |
+| MobileNetV2Tf | 12.86 | 12.19 | **11.77** | −8.5 |
+| DeiT-tiny | 34.38 | 34.60 | **33.72** | −1.9 |
+
+- store까지 바꾸자 6개 모델 모두 HLS보다 빨라졌다. DeiT도 load만 바꿨을 때의 +0.2 ms가 사라지고 −0.66 ms다. store가 행마다 쓰기 응답을 기다리지 않으니, 그 사이 compute의 uop 읽기와 load가 버스를 더 고르게 나눠 쓰는 것으로 본다. 원인을 가르는 burst 수(MAX_OUT 8 / 4) 빌드는 진행 중이다.
+
+## 6. 남은 것
 
 - DeiT가 느려진 원인 확인(MAX_OUT 4 / 8, compute LOAD 우선).
-- store 모듈도 같은 방식으로(행마다 쓰기 응답을 기다리지 않게). compute 모듈의 uop / bias LOAD도.
+- compute 모듈의 uop / bias LOAD도 RTL로.
 - `BANK_REG=1`(SRAM bank마다 레지스터 한 단, `VTA_DMA_BANKREG=1`): 원래 전략으로 빌드했지만 compute 안 net 10개의 배선 충돌로 실패했다. 기본은 꺼짐.
 - EVTA 4개 bitstream에 넣기.
