@@ -7,11 +7,22 @@
 // between the blocks' weights) are inputs, constant over an instruction (its iter_out dst / wgt factors; the HLS loop then
 // steps iter_out by C).  KS % (P C) == P puts the P C entries of a step in P C different banks: acc / out are NB = P C banks
 // by entry mod NB (entry e in bank e % NB at e / NB), one sa_rmw per bank, a NB x NB crossbar of rows from (j, i) to banks.
-// Bias rows (read acc[src], write acc[dst]): array j pixel i reads src + j P + i (vtalib: the bias entries of a step's blocks
-// P apart, src = dst mod NB).  inp: P banks (PX 1 as gemm_sa_px), shared by the arrays (fan-out).
+// Bias rows (read acc[src], write acc[dst]): one bias per output channel block, the same for both pixels of a pair.
+// #### JO changed (2026-12-02): vtalib LOADs the bias of each block NB times in a row (block k at src0 + NB k .. + NB - 1,
+// src0 % NB == 0, reset uop loop src factor NB; vtalib biasRep4), so every bank holds a copy at row src0 / NB + k and the rmw
+// of bank b reads row (src + j NB) / NB of its own bank for array j (no read crossbar; the first fix, a crossbar from bias
+// entry src + j in bank (src + j) % NB to the dst banks, missed 300 MHz from congestion: 2048 bits of 4:1 muxes). Before:
+// read from the dst bank at row (src + j) / NB, right only with src = dst mod NB (board convs 3/4 wrong with bias reset).
+// The rmw does not forward into bias rows (sa_rmw BFWD 0: no step writes a bias entry).
+// inp: P banks (PX 1 as gemm_sa_px), shared by the arrays (fan-out).
 // Weights: the arrays are filled from the same 16 wgt banks one cycle apart (array j reads bank k in cycle g + k + j at
 // w + j WKO; a bank is read CA times per fill of >= 17 cycles), so the first latch waits CA - 1 more cycles (sa_ctrl FX).
-// No depthwise unit (DWU 0).  For the OOC measurement (syn/ooc_gemm_mx_mem.v); not simulated against gemm_sa yet.
+// No depthwise unit (DWU 0).
+// #### JO changed (2026-12-01, docs/evta_fusion_gemm_design.md §10): KS, WKO and a c1 bit come with every uop (they were
+// ports, constant over a program): uop = {wko, ks, c1, pair, emit, dw, rq, bias, g2s, g2l, first, last, reset, wgt, src, dst};
+// c1 = 1: only array 0 writes (an instruction whose iter_out does not pair). KS / c1 ride on the tag to the crossbar, WKO
+// with the run's weight fill (sa_ctrl_px side fields). XCLIP = 1: an inp byte -128 enters the arrays as -127 (the packed
+// DSP product needs |x| <= 127; vtalib EVTA_XCLIP_EMU=1 emulates it on the other bitstreams). PX 1 only.
 `timescale 1ns / 1ps
 module gemm_sa_mx #(
   parameter PX = 1,
@@ -20,7 +31,8 @@ module gemm_sa_mx #(
   parameter DW = 12, SW = 12, WW = 11,
   parameter L_RD = 2,
   parameter PW = 20,
-  parameter UW = PX ? DW + SW + WW + 33 : DW + SW + WW + 32,
+  parameter XCLIP = 1,
+  parameter UW = DW + SW + WW + 33 + 1 + DW + WW,
   parameter P = PX + 1,
   parameter NB = P * CA,
   parameter LB = (NB == 1) ? 0 : (NB == 2) ? 1 : (NB == 4) ? 2 : 3,   // log2 NB
@@ -31,8 +43,6 @@ module gemm_sa_mx #(
   input  wire [UW-1:0]         s_uop_tdata,
   input  wire                  s_uop_tvalid,
   output wire                  s_uop_tready,
-  input  wire [DW-1:0]         ks,            // KS (instruction)
-  input  wire [WW-1:0]         wko,           // WKO (instruction)
   output wire [7:0]            m_done_tdata,
   output wire                  m_done_tvalid,
   input  wire                  m_done_tready,
@@ -68,50 +78,57 @@ module gemm_sa_mx #(
   wire [DW-1:0] td;
   wire [N-1:0] w_en0;
   wire [WW*N-1:0] w_addr0;
-  wire [P*8*N-1:0] xin;
+  wire [P*8*N-1:0] xin, xraw;
+  wire [DW:0]     tside;          // {ks, c1} of the tag's step
+  wire [WW*N-1:0] wside;          // WKO of the fill, per bank
+  wire [DW-1:0]   ks = tside[DW:1];
+  wire            tc1 = tside[0];
+  genvar xb;
+  generate
+    for (xb = 0; xb < P * N; xb = xb + 1) begin : xclip
+      wire [7:0] v = xraw[8*xb +: 8];
+      assign xin[8*xb +: 8] = (XCLIP && v == 8'h80) ? 8'h81 : v;
+    end
+  endgenerate
 
   generate
     if (PX) begin : g_cpx
-      sa_ctrl_px #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(0), .FX(CA - 1)) ctrl (
+      sa_ctrl_px #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(0), .FX(CA - 1), .XT(DW + 1), .XF(WW)) ctrl (
         .clk(clk), .rst(rst),
         .s_uop_tdata(s_uop_tdata), .s_uop_tvalid(s_uop_tvalid), .s_uop_tready(s_uop_tready),
         .inp_en(inp_en), .inp_addr(inp_addr), .arr_swap(swap), .wgt_en(w_en0), .wgt_addr(w_addr0),
         .arr_flag(flag), .arr_go(go), .arr_dv(dv), .tag_dw(tdw), .tag_pair(tp),
         .tag_valid(tv), .tag_dst(td), .tag_reset(tz), .tag_bias(tb), .tag_src(ts), .tag_rq(trq), .tag_last(tl), .tag_tok(tk),
-        .idle(idle));
+        .tag_side(tside), .wgt_side(wside), .idle(idle));
       wire [8*N-1:0] ib0 = inp_data[8*N-1:0], ib1 = inp_data[16*N-1:8*N];
-      assign xin = swap ? {ib0, ib1} : {ib1, ib0};
+      assign xraw = swap ? {ib0, ib1} : {ib1, ib0};
     end else begin : g_c1
-      sa_ctrl #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(0), .FX(CA - 1)) ctrl (
-        .clk(clk), .rst(rst),
-        .s_uop_tdata(s_uop_tdata), .s_uop_tvalid(s_uop_tvalid), .s_uop_tready(s_uop_tready),
-        .inp_en(inp_en), .inp_addr(inp_addr), .wgt_en(w_en0), .wgt_addr(w_addr0),
-        .arr_flag(flag), .arr_go(go), .arr_dv(dv), .tag_dw(tdw),
-        .tag_valid(tv), .tag_dst(td), .tag_reset(tz), .tag_bias(tb), .tag_src(ts), .tag_rq(trq), .tag_last(tl), .tag_tok(tk),
-        .idle(idle));
-      assign swap = 1'b0; assign tp = 1'b0;
-      assign xin = inp_data;
+      initial $fatal(1, "gemm_sa_mx: PX 0 is not supported since the side fields (2026-12-01)");
     end
   endgenerate
 
   // ---------------- weight fill of the arrays: array j = array 0 delayed j cycles at + j WKO ----------------
   wire [N-1:0]    en_d [0:CA-1];
   wire [WW*N-1:0] ad_d [0:CA-1];
+  wire [WW*N-1:0] sd_d [0:CA-1];   // WKO with each bank's address
   reg  [CA-1:0]   go_d;
   integer q, k;
   assign en_d[0] = w_en0;
   assign ad_d[0] = w_addr0;
+  assign sd_d[0] = wside;
   genvar j, i, b;
   generate
     for (j = 1; j < CA; j = j + 1) begin : wdly
       reg [N-1:0]    en_r;
-      reg [WW*N-1:0] ad_r;
+      reg [WW*N-1:0] ad_r, sd_r;
       always @(posedge clk) begin
         en_r <= rst ? {N{1'b0}} : en_d[j-1];
-        for (k = 0; k < N; k = k + 1) ad_r[WW*k +: WW] <= ad_d[j-1][WW*k +: WW] + wko;
+        sd_r <= sd_d[j-1];
+        for (k = 0; k < N; k = k + 1) ad_r[WW*k +: WW] <= ad_d[j-1][WW*k +: WW] + sd_d[j-1][WW*k +: WW];
       end
       assign en_d[j] = en_r;
       assign ad_d[j] = ad_r;
+      assign sd_d[j] = sd_r;
     end
   endgenerate
   // bank k: one of the arrays reads it in a cycle (fills >= 17 cycles apart, CA <= 4)
@@ -144,15 +161,15 @@ module gemm_sa_mx #(
   // entry of (j, i): td + j KS + i; with KS % NB == P its bank is (td + j P + i) % NB, so bank b takes m = (b - td) % NB,
   // j = m / P, i = m % P
   wire [DW-1:0] e  [0:NB-1];    // entry of slot m = j P + i
-  wire [DW-1:0] es [0:NB-1];    // bias source of slot m: ts + m
+  wire [DW-1:0] es [0:NB-1];    // bias source of slot m = j P + i: ts + j NB (array j's copy in every bank)
   wire          sv [0:NB-1];    // slot used (pixel 1 only on a pair)
   generate
     for (j = 0; j < CA; j = j + 1) begin : slot_j
       wire [DW-1:0] ej = td + j * ks;
       for (i = 0; i < P; i = i + 1) begin : slot_i
         assign e[j*P+i]  = ej + i;
-        assign es[j*P+i] = ts[DW-1:0] + j * P + i;
-        assign sv[j*P+i] = (i == 0 || tp);
+        assign es[j*P+i] = ts[DW-1:0] + j * NB;
+        assign sv[j*P+i] = (i == 0 || tp) && (j == 0 || !tc1);
       end
     end
   endgenerate
@@ -173,7 +190,7 @@ module gemm_sa_mx #(
         tk_r <= tk;
       end
       assign vbr[b] = vb_r;
-      sa_rmw #(.N(N), .PW(PW), .DW(DW-LB)) rmw (
+      sa_rmw #(.N(N), .PW(PW), .DW(DW-LB), .BFWD(0)) rmw (
         .clk(clk), .rst(rst), .row(row_r), .tag_valid(vb_r), .tag_dst(eb_r[DW-1:LB]), .tag_reset(tz_r), .tag_bias(tb_r),
         .tag_src(sb_r[DW-1:LB]), .tag_rq(trq_r), .tag_last(tl_r), .tag_tok(tk_r),
         .acc_rd_en(acc_rd_en[b]), .acc_rd_addr(acc_rd_addr[(DW-LB)*b +: DW-LB]), .acc_rd_data(acc_rd_data[32*N*b +: 32*N]),

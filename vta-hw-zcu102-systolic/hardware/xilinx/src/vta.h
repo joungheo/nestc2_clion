@@ -59,7 +59,17 @@ typedef ap_uint<VTA_BUS_WIDTH> bus_T;
 #define VTA_SA_RQ (VTA_SA_UOP_B + 6)
 //#### JO changed (2026-11-24, docs/evta_dw_unit.md 4): VTA_DWU (Makefile DWU=1): bit VTA_SA_DW = insn.dw_win, VTA_SA_DW + 1 = the
 //#### uop's dw_emit (depthwise window mode, gemm_sa sa_dw.v); the TDATA width in bytes stays the same (72 single, 64 multi)
-#ifdef VTA_DWU
+#ifdef VTA_SA_MX
+//#### JO added (2026-12-01, docs/evta_fusion_gemm_design.md §10): Makefile GEMM=p2c2 (VTA_SA_MX): gemm_sa_mx (two pixels per DSP x
+//#### two arrays). Bits VTA_SA_UOP_B + 30 / 31 (dw / emit) are 0, + 32 = pair (pixels (src, dst) and (src+1, dst+1)), + 33 = c1
+//#### (array 0 only), then KS (acc entries from array 0's dst to array 1's) and WKO (wgt entries), per step.
+#define VTA_SA_DW (VTA_SA_UOP_B + 30)
+#define VTA_SA_PAIR (VTA_SA_UOP_B + 32)
+#define VTA_SA_C1 (VTA_SA_UOP_B + 33)
+#define VTA_SA_KS (VTA_SA_UOP_B + 34)
+#define VTA_SA_WKO (VTA_SA_KS + VTA_LOG_ACC_BUFF_DEPTH)
+#define VTA_SA_UOP_WIDTH (VTA_SA_WKO + VTA_LOG_WGT_BUFF_DEPTH)
+#elif defined(VTA_DWU)
 #define VTA_SA_DW (VTA_SA_UOP_B + 30)
 #define VTA_SA_UOP_WIDTH (VTA_SA_UOP_B + 32)
 #else

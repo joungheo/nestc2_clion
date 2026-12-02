@@ -25,13 +25,15 @@ module sa_ctrl_px #(
   parameter FD = 5,                     // log2 uop FIFO depth (32)
   parameter RD = 3,                     // log2 run queue depth (8)
   parameter DWU = 0,                    // #### JO added (2026-11-24): depthwise window mode
+  parameter XT = 0,                     // #### JO added (2026-12-01, gemm_sa_mx): side bits carried to the tag (uop bits above pair)
+  parameter XF = 0,                     //   side bits carried with the run's weight fill (above the tag side), per bank
   parameter FX = 0                      // #### JO added (2026-11-29, gemm_sa_mx): extra fill cycles (FX more arrays filled
                                         // one cycle apart from the same wgt banks: the first latch FX cycles later)
 ) (
   input  wire                 clk,
   input  wire                 rst,
   // uop stream
-  input  wire [DW+SW+WW+32:0] s_uop_tdata,   // {pair, emit, dw, rq, bias, g2s, g2l, first, last, reset, wgt, src, dst}
+  input  wire [DW+SW+WW+32+XT+XF:0] s_uop_tdata,   // {[fill side, tag side,] pair, emit, dw, rq, bias, g2s, g2l, first, last, reset, wgt, src, dst}
   input  wire                 s_uop_tvalid,
   output wire                 s_uop_tready,
   // inp_mem read
@@ -56,6 +58,8 @@ module sa_ctrl_px #(
   output wire [1:0]           tag_tok,        // {g2s, g2l} of the instruction (on its last step)
   output wire                 tag_dw,         // #### JO added (2026-11-24): the row comes from sa_dw
   output wire                 tag_pair,
+  output wire [(XT>0?XT:1)-1:0] tag_side,     // #### JO added (2026-12-01): the step's tag side bits (0 if XT = 0)
+  output wire [(XF>0?XF:1)*N-1:0] wgt_side,  // #### JO added (2026-12-01): the fill side bits with wgt_addr of each bank
   output wire                 idle           // nothing queued or in the array
 );
   //#### JO changed (2026-11-04): + bias
@@ -66,6 +70,16 @@ module sa_ctrl_px #(
   //localparam UW = UB0 + 24;                  // FIFO entry: {rq, bias, g2s, g2l, last, reset, wgt, src, dst}
   localparam UW = UB0 + 27;                  // {pair, emit, dw, rq, bias, g2s, g2l, last, reset, wgt, src, dst}
   localparam TD = L_RD + 34;                 // issue presented -> RMW (sa_array_px: one more cycle than sa_array)
+  localparam XTW = XT > 0 ? XT : 1, XFW = XF > 0 ? XF : 1;
+  wire [XTW-1:0] in_xt;
+  wire [XFW-1:0] in_xf;
+  generate
+    if (XT > 0) begin : g_xt assign in_xt = s_uop_tdata[DW+SW+WW+33 +: XTW]; end else begin : g_nxt assign in_xt = 1'b0; end
+    if (XF > 0) begin : g_xf assign in_xf = s_uop_tdata[DW+SW+WW+33+XT +: XFW]; end else begin : g_nxf assign in_xf = 1'b0; end
+  endgenerate
+  reg  [XTW-1:0] fifo_xt [0:(1<<FD)-1];             // the side bits next to the FIFO (same index)
+  reg  [XFW-1:0] runq_xf [0:(1<<RD)-1];
+  reg  [XFW*N-1:0] wside;
 
   // ---------------- uop FIFO (entry = {newrun, uop}) ----------------
   reg  [UW:0]   fifo [0:(1<<FD)-1];
@@ -108,6 +122,7 @@ module sa_ctrl_px #(
   wire          h_last   = head[UB0-4];
   wire          h_reset  = head[UB0-5];
   wire [SW-1:0] h_src    = head[DW+SW-1:DW];
+  wire [XTW-1:0] h_xt    = fifo_xt[rp[FD-1:0]];
   wire [DW-1:0] h_dst    = head[DW-1:0];
 
   // ---------------- fill engine ----------------
@@ -124,9 +139,10 @@ module sa_ctrl_px #(
     end else begin
       if (enq) begin
         fifo[wp[FD-1:0]] <= {in_newrun, in_pair, in_dwe, in_rq, in_bias, in_tok, s_uop_tdata[DW+SW+WW+1:0]};
+        fifo_xt[wp[FD-1:0]] <= in_xt;
         wp <= wp + 1'b1;
         prev_wgt <= in_wgt; have_prev <= 1'b1;
-        if (in_newrun) begin runq[qw[RD-1:0]] <= in_wgt; qw <= qw + 1'b1; end
+        if (in_newrun) begin runq[qw[RD-1:0]] <= in_wgt; runq_xf[qw[RD-1:0]] <= in_xf; qw <= qw + 1'b1; end
       end
       if (issue) rp <= rp + 1'b1;
       if (start) begin qr <= qr + 1'b1; pend <= 1'b1; cnt <= 0; end
@@ -150,7 +166,10 @@ module sa_ctrl_px #(
     inp_addr <= {h_src[SW-1:1], s1h[SW-1:1]};
     wgt_addr[WW-1:0] <= runq[qr[RD-1:0]];
     for (j = 1; j < N; j = j + 1) wgt_addr[WW*j +: WW] <= wgt_addr[WW*(j-1) +: WW];
+    wside[XFW-1:0] <= runq_xf[qr[RD-1:0]];
+    for (j = 1; j < N; j = j + 1) wside[XFW*j +: XFW] <= wside[XFW*(j-1) +: XFW];
   end
+  assign wgt_side = wside;
 
   // ---------------- flag / go pipes (L_RD) and the tag pipe (TD) ----------------
   reg [L_RD:0] flag_p, go_p, dv_p;             // [0] = presented cycle
@@ -175,6 +194,12 @@ module sa_ctrl_px #(
   //#### JO changed (2026-11-24): + dw on top; valid only for steps that write (not the window-filling dw steps)
   reg [DW+SW+31:0] tagp [0:TD];                // {pair, dw, rq, src, bias, tok[1:0], valid, last, reset, dst}; [0] = presented cycle
   integer t;
+  reg [XTW-1:0] tagx [0:TD];
+  always @(posedge clk) begin
+    tagx[0] <= h_xt;
+    for (t = 1; t <= TD; t = t + 1) tagx[t] <= tagx[t-1];
+  end
+  assign tag_side = tagx[TD];
   always @(posedge clk) begin
     tagp[0] <= rst ? {(DW+SW+32){1'b0}} : {h_pair, h_dw, h_rq, h_src, h_bias, h_tok, issue && h_wr, h_last, h_reset, h_dst};
     for (t = 1; t <= TD; t = t + 1) tagp[t] <= rst ? {(DW+SW+32){1'b0}} : tagp[t-1];

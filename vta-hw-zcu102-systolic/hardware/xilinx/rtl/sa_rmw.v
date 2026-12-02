@@ -24,7 +24,8 @@
 module sa_rmw #(
   parameter N = 16,
   parameter PW = 20,
-  parameter DW = 12
+  parameter DW = 12,
+  parameter BFWD = 1    // #### JO added (2026-12-02): 0 = a bias row is never forwarded (gemm_sa_mx reads it from another bank)
 ) (
   input  wire              clk,
   input  wire              rst,
@@ -62,6 +63,7 @@ module sa_rmw #(
   reg            v1, v2, v3, v4, vw1;
   reg [DW-1:0]   d1, d2, d3, d4, dw1;
   reg [DW-1:0]   a1, a2;                     // address read (dst, or src for a bias row)
+  reg            b1, b2;                     // bias row (BFWD 0: no forwarding into it)
   reg            z1, z2, z3, z4, zw1, zw2;   // zero write (reset row that is not a bias row)
   reg            l1, l2, l3, l4;
   reg [1:0]      k1, k2, k3, k4;             // tokens
@@ -127,10 +129,11 @@ module sa_rmw #(
   end
 
   always @(posedge clk) begin
-    g2 <= v3  && d3  == a1;   g2z <= z3;
-    g3 <= v4  && d4  == a1;   g3z <= z4;
-    g4 <= vw1 && dw1 == a1;   g4z <= zw1;
-    f1 <= v3  && d3  == a2;   f1z <= z3;
+    g2 <= v3  && d3  == a1 && (BFWD || !b1);   g2z <= z3;
+    g3 <= v4  && d4  == a1 && (BFWD || !b1);   g3z <= z4;
+    g4 <= vw1 && dw1 == a1 && (BFWD || !b1);   g4z <= zw1;
+    f1 <= v3  && d3  == a2 && (BFWD || !b2);   f1z <= z3;
+    b1 <= tag_bias; b2 <= b1;
     p3 <= pre;
     r1 <= tag_bias ? {PW*N{1'b0}} : row; d1 <= tag_dst; a1 <= ra; z1 <= tag_reset && !tag_bias; l1 <= tag_last; k1 <= tag_tok;
     r2 <= r1;  d2 <= d1;  a2 <= a1;  z2 <= z1;  l2 <= l1;  k2 <= k1;

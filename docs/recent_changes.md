@@ -21,6 +21,18 @@
 
 ---
 
+### 2026-12-02 ubuntu2 — GEMM 4배(`GEMM=p2c2`) single bitstream 333 MHz, vtalib-systolic 픽셀 쌍 / bias 4벌, 코드 리뷰 문서 2개
+- **바뀐 것:** HLS `vta.cc` `VTA_SA_MX`, RTL `gemm_sa_mx.v` / `sa_ctrl_px.v` / `sa_rmw.v`(`BFWD`) / 새 `sa_mem_mx.v`, `gemm_sa_mx_bd.v`, Makefile `GEMM=p2c2`, `vivado.tcl`. vtalib-systolic: `uop_kernel.h` `PairPixels`(uop bit 62), `VTABundle.cpp` `evtaP2c2` / `biasRep4` / KS % 4 == 2, `cmd_queue.h` `XclipEmu`(`EVTA_XCLIP_EMU`). 이름에 `_p2c2`가 없는 bitstream에서는 동작이 그대로다(uop의 쓰지 않는 bit를 0으로 채운 것만 다름). 설계와 빌드 기록 [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §10, 코드 [evta_p2c2_code_review.md](evta_p2c2_code_review.md), [evta_dma_code_review.md](evta_dma_code_review.md).
+- **다른 쪽이 할 일:**
+  - `실행 파일 다시 빌드`: `_p2c2` bitstream을 쓰려면 single `build_pcsysuop` 등을 이 commit으로. 옛 실행 파일은 그 bitstream에서 bias reset 결과가 틀린다.
+  - `bitstream`: 보드 `bit/evta_single_alux3_p2c2_dma2_333MHz_261202/`, `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_alux3_p2c2_dma2_333mhz_rq.bin`(기본 아님, `BIN=`). 버그가 있던 `..._p2c2_dma2_300mhz_rq.bin`은 지웠다.
+
+### 2026-12-02 ubuntu2 — multi4 기본 bitstream을 `_dma2`(RTL load / store, 395.8 MHz)로, vtalib-systolic HP 포트 AFI QoS
+- **바뀐 것:** `vtalib-zcu102-systolic/lib/zcu102/pynq_driver.cc` `SetAfiQos`: EVTA 3개 이상인 bitstream에서 HP0 / HP3의 AFI QoS를 0으로 둔다(HP1 / HP2 = 7, `EVTA_AFI_QOS=<4 값>|keep`). HP1과 HP2가 DDR 포트 하나를 같이 써서, `_dma2`의 EVTA 1 / 2가 굶었다(VGG16 4 copy 484 → 590 fps). `hw_multievtax4/script/run_all.sh` `SYS_BIN`, `collect_hw_bundles.py`를 새 판으로 바꿨다([evta_dma.md](evta_dma.md) §8).
+- **다른 쪽이 할 일:**
+  - `실행 파일 다시 빌드`: multi4의 `build_pc_m4_sysuop` 등. QoS가 없는 실행 파일은 이 판에서 VGG16이 느리다. single EVTA 실행 파일은 다시 빌드하지 않아도 된다.
+  - `bitstream`: 보드 `bit/evta_multi4_amul_dw_dma2_396MHz_261201/`, `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_amul_dw_dma2_396mhz_hp333_rq.bin`. 짝이 되는 vtalib는 이 commit부터다.
+
 ### 2026-12-01 ubuntu2 — vtalib-systolic `EVTA_UOP_MERGE`(이어지는 uop LOAD 합치기), runsim RTL DMA 매개변수
 - **바뀐 것:** `vtalib-zcu102-systolic/include/zcu102/cmd_queue.h` `EmitUopLoad`: 같은 run의 바로 앞 uop LOAD와 SRAM · DRAM이 이어지는 uop LOAD를 합친다(DeiT 1장 5,202 → 155번). 7개 모델 dump 동일, `_dma2`에서 DeiT −1.75, Resnet50 −1.04, MobileNetV2Tf −0.44 ms(`EVTA_UOP_MERGE=0` = 전과 같음). `runsim.py` `dma_row` / `bw_dma`, `runsim_params_dma.json`([evta_dma.md](evta_dma.md) §6–7).
 - **다른 쪽이 할 일:** `실행 파일 다시 빌드` (systolic vtalib을 쓰는 build dir: 보드 `build_sys*`, PC `build_pc*sys*`).

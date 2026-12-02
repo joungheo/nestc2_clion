@@ -4,8 +4,29 @@
 
 #include <vta/hw_spec.h>
 #include <vector>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 namespace vta {
+//#### JO added (2026-12-02, docs/evta_fusion_gemm_design.md §10): the GEMM of the loaded bitstream is gemm_sa_mx (Makefile
+//#### GEMM=p2c2: two pixels per DSP x two arrays; "_p2c2" in /tmp/evta_bitstream). EVTA_P2C2=0|1 overrides.
+inline bool VTAHasPixelPair() {
+  static int on = -1;
+  if (on < 0) {
+    const char *e = getenv("EVTA_P2C2");
+    if (e && *e) {
+      on = atoi(e) > 0;
+    } else {
+      char name[256] = {0};
+      FILE *f = fopen("/tmp/evta_bitstream", "r");
+      on = f && fgets(name, sizeof(name), f) && strstr(name, "_p2c2") && strncmp(name, "FAILED", 6);
+      if (f) fclose(f);
+    }
+  }
+  return on;
+}
+
 class UopKernel {
  public:
   /*! \brief Loop information. */
@@ -97,6 +118,9 @@ class UopKernel {
     // The loop nest structure
     VerifyDep(dst_index);
     VTAUop op;
+    //#### JO added (2026-12-02): the unused bits zeroed (bit 62 = pixel pair on GEMM=p2c2 bitstreams, 63 = dw emit; they were
+    //#### whatever the stack held)
+    memset(&op, 0, sizeof op);
     op.dst_idx = dst_index;
     op.src_idx = src_index;
     op.wgt_idx = wgt_index;
@@ -146,6 +170,35 @@ class UopKernel {
     dw_ = true;
   }
   bool dw_{false};
+  //#### JO added (2026-12-02, docs/evta_fusion_gemm_design.md §10): on a GEMM=p2c2 bitstream (VTAHasPixelPair) a GEMM kernel's uop
+  //#### followed by the next pixel (dst + 1, src + 1 or any src for a plain reset, the same wgt) becomes one uop with bit
+  //#### VTA_UOP_PAIR and the second is dropped: gemm_sa_mx computes both pixels in one step. Once per kernel, before its
+  //#### uops go to the uop SRAM.
+  bool paired_{false};
+  void PairPixels() {
+    if (paired_) return;
+    paired_ = true;
+    if (mode_ != 0 || dw_ || seq_.size() < 2) return;
+    std::vector<VTAUop> out;
+    for (size_t i = 0; i < seq_.size(); i++) {
+      const VTAUop &a = seq_[i];
+      if (i + 1 < seq_.size()) {
+        const VTAUop &b = seq_[i + 1];
+        if (b.dst_idx == a.dst_idx + 1 && b.wgt_idx == a.wgt_idx && (reset_out_ == 1 || b.src_idx == a.src_idx + 1)) {
+          VTAUop p = a;
+          uint64_t w;
+          memcpy(&w, &p, sizeof w);
+          w |= 1ull << VTA_UOP_PAIR;
+          memcpy(&p, &w, sizeof w);
+          out.push_back(p);
+          i++;
+          continue;
+        }
+      }
+      out.push_back(a);
+    }
+    seq_.swap(out);
+  }
   /*! \brief Dump kernel micro ops to stdout. */
   void Dump() {
     uint32_t size = seq_.size();

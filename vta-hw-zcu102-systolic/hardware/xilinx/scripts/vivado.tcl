@@ -65,6 +65,11 @@ puts "RTL load module (load_dma) $rtl_load"
 #### JO added (2026-12-01, docs/evta_dma.md): RTL store module, Makefile DMA=2
 set rtl_store [expr {[info exists ::env(VTA_RTL_STORE)] && $::env(VTA_RTL_STORE) eq "1"}]
 puts "RTL store module (store_dma) $rtl_store"
+#### JO added (2026-12-01, docs/evta_fusion_gemm_design.md §10): Makefile GEMM=p2c2 (env VTA_SA_MX) -> gemm_sa_mx_bd (two pixels per
+#### DSP x two arrays) with the inp / acc / out SRAMs inside it as banks; the load / store modules must be the RTL ones (DMA=2)
+set sa_mx [expr {[info exists ::env(VTA_SA_MX)] && $::env(VTA_SA_MX) eq "1"}]
+puts "GEMM gemm_sa_mx (p2c2) $sa_mx"
+if {$sa_mx && !($rtl_load && $rtl_store)} { puts "ERROR: GEMM=p2c2 needs DMA=2"; exit 1 }
 #### JO added (2026-12-01): VTA_DMA_MAXOUT=<n> -> bursts in flight of the RTL load / store (default 16)
 set dma_maxout [expr {[info exists ::env(VTA_DMA_MAXOUT)] && $::env(VTA_DMA_MAXOUT) ne "" ? $::env(VTA_DMA_MAXOUT) : 16}]
 puts "RTL DMA bursts in flight $dma_maxout"
@@ -137,6 +142,8 @@ if {$systolic} {
   add_files -norecurse [list $rtl_dir/sa_pe.v $rtl_dir/sa_array.v $rtl_dir/sa_ctrl.v $rtl_dir/sa_rmw.v $rtl_dir/sa_dw.v $rtl_dir/gemm_sa.v $rtl_dir/gemm_sa_bd.v]
   if {$rtl_load} { add_files -norecurse [list $rtl_dir/load_dma.v $rtl_dir/load_dma_bd.v] }
   if {$rtl_store} { add_files -norecurse [list $rtl_dir/store_dma.v $rtl_dir/store_dma_bd.v] }
+  if {$sa_mx} { add_files -norecurse [list $rtl_dir/sa_pe_px.v $rtl_dir/sa_array_px.v $rtl_dir/sa_ctrl_px.v $rtl_dir/gemm_sa_mx.v \
+                                           $rtl_dir/sa_mem_mx.v $rtl_dir/gemm_sa_mx_bd.v] }
   update_compile_order -fileset sources_1
 }
 
@@ -275,6 +282,20 @@ if {$systolic} {
   set sa_dw [expr {int(round(log($out_mem_depth) / log(2)))}]
   set sa_sw [expr {int(round(log($inp_mem_depth) / log(2)))}]
   set sa_ww [expr {int(round(log($wgt_mem_depth) / log(2)))}]
+  if {$sa_mx} {
+  #### JO added (2026-12-01): gemm_sa_mx_bd; uop = VTA_SA_UOP_B + 34 + DW + WW bits (vta.h VTA_SA_MX), TDATA in bytes
+  set gemm_sa_0 [ create_bd_cell -type module -reference gemm_sa_mx_bd gemm_sa_0 ]
+  set_property -dict [ list CONFIG.DW $sa_dw CONFIG.SW $sa_sw CONFIG.WW $sa_ww CONFIG.CA 2 CONFIG.LS 2 \
+    CONFIG.UB [expr {(($sa_dw + $sa_sw + $sa_ww + 34 + $sa_dw + $sa_ww + 7) / 8) * 8}] ] $gemm_sa_0
+  connect_bd_intf_net [get_bd_intf_pins compute_0/acc_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/hls_acc_a]
+  connect_bd_intf_net [get_bd_intf_pins compute_0/acc_mem_V_PORTB] [get_bd_intf_pins gemm_sa_0/hls_acc_b]
+  connect_bd_intf_net [get_bd_intf_pins compute_0/out_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/hls_out]
+  connect_bd_intf_net [get_bd_intf_pins compute_0/gemm_uop_V_V] [get_bd_intf_pins gemm_sa_0/s_uop]
+  connect_bd_intf_net [get_bd_intf_pins gemm_sa_0/m_done] [get_bd_intf_pins compute_0/gemm_done_V]
+  connect_bd_intf_net [get_bd_intf_pins load_0/inp_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/ld_inp]
+  connect_bd_intf_net [get_bd_intf_pins store_0/out_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/st_out]
+  set_property CONFIG.RD_LAT 2 $store_0
+  } else {
   set gemm_sa_0 [ create_bd_cell -type module -reference gemm_sa_bd gemm_sa_0 ]
   #### JO changed (2026-11-04, bias reset): uop + 1 bit (bias), was
   #set_property -dict [ list CONFIG.DW $sa_dw CONFIG.SW $sa_sw CONFIG.WW $sa_ww \
@@ -297,6 +318,7 @@ if {$systolic} {
   connect_bd_intf_net [get_bd_intf_pins compute_0/out_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/hls_out]
   connect_bd_intf_net [get_bd_intf_pins compute_0/gemm_uop_V_V] [get_bd_intf_pins gemm_sa_0/s_uop]
   connect_bd_intf_net [get_bd_intf_pins gemm_sa_0/m_done] [get_bd_intf_pins compute_0/gemm_done_V]
+  }
 }
 
 # Create command queues and set properties
@@ -320,7 +342,8 @@ foreach dep_queue $dep_queue_list {
 }
 
 # Create and connect inp_mem partitions
-for {set i 0} {$i < $inp_part} {incr i} {
+#### JO changed (2026-12-01): none with gemm_sa_mx_bd (inp is inside it, the load writes it through ld_inp)
+for {set i 0} {$i < ($sa_mx ? 0 : $inp_part)} {incr i} {
   # Create instance: inp_mem, and set properties
   set inp_mem [ create_bd_cell -type ip -vlnv xilinx.com:ip:blk_mem_gen:8.4 inp_mem_${i} ]
   [ init_bram_property $inp_mem $inp_mem_width $inp_mem_depth [expr {$mem_oreg ? "true" : "false"}] ]
@@ -369,7 +392,8 @@ for {set i 0} {$i < $wgt_part} {incr i} {
 }
 
 # Create and connect out_mem partitions
-for {set i 0} {$i < $out_part} {incr i} {
+#### JO changed (2026-12-01): none with gemm_sa_mx_bd (out is inside it, the store reads it through st_out)
+for {set i 0} {$i < ($sa_mx ? 0 : $out_part)} {incr i} {
   # Create instance: out_mem, and set properties
   set out_mem [ create_bd_cell -type ip -vlnv xilinx.com:ip:blk_mem_gen:8.4 out_mem_${i} ]
   [ init_bram_property $out_mem $out_mem_width $out_mem_depth ]

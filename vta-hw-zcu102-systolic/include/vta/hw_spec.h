@@ -540,6 +540,9 @@ typedef struct {
 
 //#### JO added (2026-11-24, docs/evta_dw_unit.md 3): bit 63 of a 64-bit uop of a dw_win GEMM: this step writes acc[dst]
 #define VTA_UOP_DW_EMIT 63
+//#### JO added (2026-12-02, docs/evta_fusion_gemm_design.md §10): uop bit 62 = pixel pair (GEMM=p2c2 bitstreams, gemm_sa_mx):
+//#### this uop is the two pixels (src, dst) and (src + 1, dst + 1) with the same wgt; vtalib sets it, the next uop is not sent
+#define VTA_UOP_PAIR 62
 
 #ifdef __cplusplus
 }

@@ -400,6 +400,67 @@ bool gemm_sa_issue(
   VTAGemInsn insn = *((VTAGemInsn *) &insn_raw);
   bool any = insn.iter_out != 0 && insn.iter_in != 0 && insn.uop_end > insn.uop_bgn;
 
+#ifdef VTA_SA_MX
+  //#### JO added (2026-12-01, docs/evta_fusion_gemm_design.md §10): gemm_sa_mx. Two iter_out iterations go as one step (array 0
+  //#### and array 1, dst + KS, wgt + WKO, the same inp) when the instruction allows it: an even iter_out, KS = dst_factor_out
+  //#### with KS % 4 == 2 (the four acc entries of a pixel pair in four banks), the same src (src_factor_out 0), or for a bias
+  //#### reset src_factor_out 4 (vtalib biasRep4: the bias of a block 4 times in a row, one copy per bank; array j reads
+  //#### src + 4 j, both pixels the same entry, each bank its own copy: 2026-12-02, was src + 2 j + i from the dst bank, then
+  //#### src + j through a read crossbar that did not meet 300 MHz); else c1 (array 0 only, step by step).
+  //#### A uop with bit VTA_UOP_PAIR is a pixel pair (vtalib: the second pixel is dst + 1, src + 1, the same wgt).
+  bool cpair = insn.iter_out >= 2 && (insn.iter_out & 1) == 0 && (insn.dst_factor_out & 3) == 2 &&
+               (insn.reset_reg ? (!insn.bias_reset || insn.src_factor_out == 4) : insn.src_factor_out == 0);
+  int ostep = cpair ? 2 : 1;
+  acc_idx_T dst_offset_out = 0;
+  inp_idx_T src_offset_out = 0;
+  wgt_idx_T wgt_offset_out = 0;
+  MX_OUT_LOOP: for (int it_out = 0; it_out < insn.iter_out; it_out += ostep) {
+    acc_idx_T dst_offset_in = dst_offset_out;
+    inp_idx_T src_offset_in = src_offset_out;
+    wgt_idx_T wgt_offset_in = wgt_offset_out;
+    MX_IN_LOOP: for (int it_in = 0; it_in < insn.iter_in; it_in++) {
+      MX_UOP: for (int upc = insn.uop_bgn; upc < insn.uop_end; upc++) {
+#pragma HLS PIPELINE II = 1
+        //#### JO changed (2026-12-02): the pixel pair is uop bit VTA_UOP_PAIR (set by vtalib) instead of comparing the next uop:
+        //#### that made the next uop address depend on the uop read in the same cycle (-2.46 ns, uop_mem -> uop_mem address)
+        uop_T uop = uop_mem[upc];
+        acc_idx_T dst_idx = uop.range(VTA_UOP_GEM_0_1, VTA_UOP_GEM_0_0) + dst_offset_in;
+        inp_idx_T src_idx = uop.range(VTA_UOP_GEM_1_1, VTA_UOP_GEM_1_0) + src_offset_in;
+        wgt_idx_T wgt_idx = uop.range(VTA_UOP_GEM_2_1, VTA_UOP_GEM_2_0) + wgt_offset_in;
+        bool pp = uop[VTA_UOP_PAIR];
+        bool last = it_out + ostep >= insn.iter_out && it_in == insn.iter_in - 1 && upc == insn.uop_end - 1;
+        bool first = it_out == 0 && it_in == 0 && upc == insn.uop_bgn;
+        sa_uop_T u = 0;
+        u.range(VTA_LOG_ACC_BUFF_DEPTH - 1, 0) = dst_idx;
+        u.range(VTA_LOG_ACC_BUFF_DEPTH + VTA_LOG_INP_BUFF_DEPTH - 1, VTA_LOG_ACC_BUFF_DEPTH) = src_idx;
+        u.range(VTA_SA_UOP_B - 1, VTA_LOG_ACC_BUFF_DEPTH + VTA_LOG_INP_BUFF_DEPTH) = wgt_idx;
+        u[VTA_SA_UOP_B] = insn.reset_reg;
+        u[VTA_SA_UOP_B + 1] = last;
+        u[VTA_SA_UOP_B + 2] = first;
+        u[VTA_SA_UOP_B + 3] = last && ginsn.push_prev_dep;
+        u[VTA_SA_UOP_B + 4] = last && ginsn.push_next_dep;
+        u[VTA_SA_UOP_B + 5] = insn.reset_reg && insn.bias_reset;
+        u[VTA_SA_RQ] = insn.rq_en;
+        u.range(VTA_SA_RQ + 2, VTA_SA_RQ + 1) = insn.rq_round;
+        u.range(VTA_SA_RQ + 7, VTA_SA_RQ + 3) = insn.rq_shift;
+        u.range(VTA_SA_RQ + 15, VTA_SA_RQ + 8) = (ap_uint<8>) insn.rq_lo;
+        u.range(VTA_SA_RQ + 23, VTA_SA_RQ + 16) = (ap_uint<8>) insn.rq_hi;
+        u[VTA_SA_PAIR] = pp;
+        u[VTA_SA_C1] = !cpair;
+        u.range(VTA_SA_KS + VTA_LOG_ACC_BUFF_DEPTH - 1, VTA_SA_KS) = cpair ? (acc_idx_T) insn.dst_factor_out : (acc_idx_T) 0;
+        u.range(VTA_SA_WKO + VTA_LOG_WGT_BUFF_DEPTH - 1, VTA_SA_WKO) = cpair ? (wgt_idx_T) insn.wgt_factor_out : (wgt_idx_T) 0;
+        gemm_uop.write(u);
+      }
+      dst_offset_in += insn.dst_factor_in;
+      src_offset_in += insn.src_factor_in;
+      wgt_offset_in += insn.wgt_factor_in;
+    }
+    dst_offset_out += cpair ? (acc_idx_T) (insn.dst_factor_out * 2) : (acc_idx_T) insn.dst_factor_out;
+    src_offset_out += cpair ? (inp_idx_T) (insn.src_factor_out * 2) : (inp_idx_T) insn.src_factor_out;
+    wgt_offset_out += cpair ? (wgt_idx_T) (insn.wgt_factor_out * 2) : (wgt_idx_T) insn.wgt_factor_out;
+  }
+  return any;
+#else
   acc_idx_T dst_offset_out = 0;
   inp_idx_T src_offset_out = 0;
   wgt_idx_T wgt_offset_out = 0;
@@ -448,6 +509,7 @@ bool gemm_sa_issue(
     wgt_offset_out += insn.wgt_factor_out;
   }
   return any;
+#endif
 }
 
 #ifndef __SYNTHESIS__
@@ -497,9 +559,27 @@ void gemm_sa_csim(
       continue;
     }
 #endif
+#ifdef VTA_SA_MX
+    //#### JO added (2026-12-01): a gemm_sa_mx step = arrays j < (c1 ? 1 : 2) x pixels i < (pair ? 2 : 1), as single steps
+    int nj = u[VTA_SA_C1] ? 1 : 2, ni = u[VTA_SA_PAIR] ? 2 : 1;
+    static long nst[4] = {0, 0, 0, 0};   // C sim statistics: steps by (pair, c2)
+    static bool reg = false;
+    if (!reg) { reg = true; atexit([]() { if (getenv("VTA_SA_STAT")) printf("gemm_sa_mx steps: single %ld, pair %ld, 2 arrays %ld, both %ld\n", nst[0], nst[1], nst[2], nst[3]); }); }
+    nst[(ni == 2) + 2 * (nj == 2)]++;
+    for (int jj = 0; jj < nj; jj++)
+    for (int ii = 0; ii < ni; ii++) {
+    bool bias_ = u[VTA_SA_UOP_B + 5];
+    acc_idx_T dst_idx = (acc_idx_T) u.range(VTA_LOG_ACC_BUFF_DEPTH - 1, 0) +
+                        (acc_idx_T) (jj * (int) u.range(VTA_SA_KS + VTA_LOG_ACC_BUFF_DEPTH - 1, VTA_SA_KS) + ii);
+    inp_idx_T src_idx = (inp_idx_T) u.range(VTA_LOG_ACC_BUFF_DEPTH + VTA_LOG_INP_BUFF_DEPTH - 1, VTA_LOG_ACC_BUFF_DEPTH) +
+                        (inp_idx_T) (bias_ ? 4 * jj : ii);   //#### JO: 4 jj (2026-12-02, biasRep4)
+    wgt_idx_T wgt_idx = (wgt_idx_T) u.range(VTA_SA_UOP_B - 1, VTA_LOG_ACC_BUFF_DEPTH + VTA_LOG_INP_BUFF_DEPTH) +
+                        (wgt_idx_T) (jj * (int) u.range(VTA_SA_WKO + VTA_LOG_WGT_BUFF_DEPTH - 1, VTA_SA_WKO));
+#else
     acc_idx_T dst_idx = u.range(VTA_LOG_ACC_BUFF_DEPTH - 1, 0);
     inp_idx_T src_idx = u.range(VTA_LOG_ACC_BUFF_DEPTH + VTA_LOG_INP_BUFF_DEPTH - 1, VTA_LOG_ACC_BUFF_DEPTH);
     wgt_idx_T wgt_idx = u.range(VTA_SA_UOP_B - 1, VTA_LOG_ACC_BUFF_DEPTH + VTA_LOG_INP_BUFF_DEPTH);
+#endif
     bool reset = u[VTA_SA_UOP_B];
     bool bias = u[VTA_SA_UOP_B + 5];   //#### JO added (2026-11-04): acc[dst] = acc[src], as sa_rmw.v
     //#### JO added (2026-11-04): requantize of the out writes
@@ -512,6 +592,10 @@ void gemm_sa_csim(
     read_tensor<bus_T, wgt_T, wgt_idx_T, VTA_BUS_WIDTH, VTA_WGT_WIDTH, VTA_BLOCK_OUT, VTA_BLOCK_IN>(wgt_idx, wgt_mem, w_tensor);
     inp_T i_tensor[VTA_BATCH][VTA_BLOCK_IN];
     read_tensor<bus_T, inp_T, inp_idx_T, VTA_BUS_WIDTH, VTA_INP_WIDTH, VTA_BATCH, VTA_BLOCK_IN>(src_idx, inp_mem, i_tensor);
+#ifdef VTA_SA_MX
+    static const bool noclip = getenv("VTA_SA_NOXCLIP") && atoi(getenv("VTA_SA_NOXCLIP")) != 0;   // C sim only: the reference GEMM tests do not clip
+    if (!noclip) for (int ic = 0; ic < VTA_BLOCK_IN; ic++) if (i_tensor[0][ic] == -128) i_tensor[0][ic] = -127;   // XCLIP (packed DSP)
+#endif
     acc_T a_tensor[VTA_BATCH][VTA_BLOCK_OUT];
     //read_tensor<bus_T, acc_T, acc_idx_T, VTA_BUS_WIDTH, VTA_ACC_WIDTH, VTA_BATCH, VTA_BLOCK_OUT>(dst_idx, acc_mem, a_tensor);
     read_tensor<bus_T, acc_T, acc_idx_T, VTA_BUS_WIDTH, VTA_ACC_WIDTH, VTA_BATCH, VTA_BLOCK_OUT>(bias ? (acc_idx_T) src_idx : dst_idx,
@@ -535,6 +619,9 @@ void gemm_sa_csim(
     }
     write_tensor<bus_T, acc_T, acc_idx_T, VTA_BUS_WIDTH, VTA_ACC_WIDTH, VTA_BATCH, VTA_BLOCK_OUT>(dst_idx, a_tensor, acc_mem);
     write_tensor<bus_T, out_T, acc_idx_T, VTA_BUS_WIDTH, VTA_OUT_WIDTH, VTA_BATCH, VTA_BLOCK_OUT>(dst_idx, o_tensor, out_mem);
+#ifdef VTA_SA_MX
+    }
+#endif
     if (u[VTA_SA_UOP_B + 3]) g2l_dep_queue.write(1);
     if (u[VTA_SA_UOP_B + 4]) g2s_dep_queue.write(1);
     if (u[VTA_SA_UOP_B + 1]) gemm_done.write(1);

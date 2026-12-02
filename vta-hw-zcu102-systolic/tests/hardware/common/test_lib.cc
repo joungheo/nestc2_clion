@@ -448,6 +448,7 @@ VTAUop * getCopyUops(int y_size, int x_size, int uop_compression) {
 #else
   VTAUop *uop_buf = static_cast<VTAUop *>(malloc(sizeof(VTAUop) * uop_size));
 #endif
+  memset(uop_buf, 0, sizeof(VTAUop) * uop_size);   //#### JO added (2026-12-02): unused uop bits 0 (62 = pixel pair, 63 = dw emit)
 
   if (!uop_compression) {
     int uop_idx = 0;
@@ -480,6 +481,7 @@ VTAUop * getGEMMUops(int batch, int in_feat, int out_feat, bool uop_compression,
 #else
   VTAUop *uop_buf = static_cast<VTAUop *>(malloc(sizeof(VTAUop) * uop_size));
 #endif
+  memset(uop_buf, 0, sizeof(VTAUop) * uop_size);   //#### JO added (2026-12-02): unused uop bits 0 (62 = pixel pair, 63 = dw emit)
 
   if (!uop_compression) {
     int uop_idx = 0;
@@ -536,6 +538,7 @@ VTAUop * getMapALUUops(int vector_size, bool uop_compression) {
 #else
   VTAUop *uop_buf = static_cast<VTAUop *>(malloc(sizeof(VTAUop) * uop_size));
 #endif
+  memset(uop_buf, 0, sizeof(VTAUop) * uop_size);   //#### JO added (2026-12-02): unused uop bits 0 (62 = pixel pair, 63 = dw emit)
 
   if (!uop_compression) {
     for (int i = 0; i < vector_size; i++) {

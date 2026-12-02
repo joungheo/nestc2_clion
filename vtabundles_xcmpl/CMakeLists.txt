@@ -175,10 +175,15 @@ foreach(m ${bundle_mains})
 endforeach()
 
 # bundles with other file names (sources as in nest-compiler/vta/bundles/<dir>/CMakeLists.txt)
+#### JO changed (2026-12-01): every source must be there (a PC tree had MultiEVTAConvTest's main but not its generated
+#### bundles: cmake stopped for all targets)
 function(add_bundle_if_present dir target)
-  if(EXISTS ${HW_DIR}/${dir}/${ARGV2})
-    add_bundle(${dir} ${target} ${ARGN})
-  endif()
+  foreach(f ${ARGN})
+    if(NOT EXISTS ${HW_DIR}/${dir}/${f})
+      return()
+    endif()
+  endforeach()
+  add_bundle(${dir} ${target} ${ARGN})
 endfunction()
 #### JO changed (2026-11-26): with the systolic vtalib, Resnet18 / Resnet50 / VGG16 (and Resnet50Tv below) build their run_all /
 #### run_prof executable from the generic main (multi_threads_main.cpp with MULTI_SINGLE, the eval main) as MobileNetV2 / DeiT:

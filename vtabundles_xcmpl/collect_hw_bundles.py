@@ -121,7 +121,9 @@ SYS_BINS = {
     #'multievtax4': 'vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_400mhz_rq.bin',
     #### JO changed (2026-11-26): + the depthwise window unit (_dw, HP 304.3 MHz; docs/evta_dw_unit.md 9)
     #'multievtax4': 'vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_amul_400mhz_hp322_rq.bin',
-    'multievtax4': 'vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_amul_dw_400mhz_hp304_rq.bin',
+    #### JO changed (2026-12-02): + RTL load / store (_dma2, 395.8 MHz, HP 333 MHz; docs/evta_dma.md 8)
+    #'multievtax4': 'vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_amul_dw_400mhz_hp304_rq.bin',
+    'multievtax4': 'vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_amul_dw_dma2_396mhz_hp333_rq.bin',
 }
 #### JO added: per set, dirs made by a script here: (dir, executable, arguments, golden, generator command)
 #### JO changed (2026-10-26): + the hw/ dir the generator copies from (ResConv10Test: the fastest conv shape)

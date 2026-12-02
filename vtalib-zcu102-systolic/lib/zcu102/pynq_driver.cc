@@ -184,10 +184,12 @@ static VTADeviceHandle createdVTADeviceHandle[VTA_DEVICE_NUM] = {};
 //#### load_bit.sh) write the name of the bitstream they loaded to /tmp/evta_bitstream ("FAILED <name>" if the load
 //#### failed); the EVTA count comes from the name ("<n>evta" or "multi<n>", else 1). No file (nothing loaded by the
 //#### scripts since boot) or a failed load -> exit. EVTA_NO_BIT_CHECK=1 skips the check (a bitstream loaded another way).
-static void CheckLoadedBitstream(int index) {
+//#### JO changed (2026-12-02): returns the EVTA count of the loaded bitstream (0 with EVTA_NO_BIT_CHECK: not known)
+// static void CheckLoadedBitstream(int index) {
+static int CheckLoadedBitstream(int index) {
   const char *skip = getenv("EVTA_NO_BIT_CHECK");
   if (skip && atoi(skip) > 0)
-    return;
+    return 0;
   const char *path = "/tmp/evta_bitstream";
   char name[256] = {0};
   FILE *f = fopen(path, "r");
@@ -214,6 +216,41 @@ static void CheckLoadedBitstream(int index) {
                     "(e.g. hw_multievtax4/script/run_all.sh, or load_bit.sh <..._4evta_...bin>)\n", index, name, n, path);
     exit(3);
   }
+  return n;
+}
+
+//#### JO added (2026-12-02, docs/evta_dma.md §8): the read / write QoS of the HP ports' AFI (AFIFM2..5 RDQoS / WRQoS at
+//#### 0xFD380000 + i * 0x10000, + 0x08 / + 0x1C). The DDR controller serves its ports 3 (HP0), 4 (HP1 and HP2) and 5 (HP3)
+//#### in turn, so with 4 EVTAs reading as fast as they can (the RTL load / store, _dma2) EVTA 1 and 2 got half of what EVTA 0
+//#### and 3 got (VGG16 multi4: their runs up to 2 x as long). QoS 0 on HP0 / HP3 maps them to the DDR controller's
+//#### low-priority reads / writes (PCFGQOS0 level 3), HP1 / HP2 keep 7 (variable priority: high once they waited past the
+//#### timeout): VGG16 multi4 _dma2 484 -> 590 images/s. Default: 0,7,7,0 on a bitstream with 3 or more EVTAs, else 7,7,7,7
+//#### (the boot value). EVTA_AFI_QOS=<hp0>,<hp1>,<hp2>,<hp3> sets these instead, EVTA_AFI_QOS=keep leaves the registers.
+//#### Written once per process (the registers stay after it: every EVTA executable writes them).
+static void SetAfiQos(int nEvta) {
+  static std::once_flag once;
+  std::call_once(once, [nEvta] {
+    const char *e = getenv("EVTA_AFI_QOS");
+    if (e && !strcmp(e, "keep")) return;
+    unsigned q[4] = {7, 7, 7, 7};
+    if (e && *e) {
+      if (sscanf(e, "%u,%u,%u,%u", &q[0], &q[1], &q[2], &q[3]) != 4 || q[0] > 15 || q[1] > 15 || q[2] > 15 || q[3] > 15) {
+        fprintf(stderr, "EVTA_AFI_QOS=%s: give 4 values 0..15 (HP0..HP3) or keep\n", e);
+        exit(3);
+      }
+    } else if (nEvta == 0) {
+      return;   // EVTA_NO_BIT_CHECK: the EVTA count is not known
+    } else if (nEvta >= 3) {
+      q[0] = q[3] = 0;
+    }
+    for (int i = 0; i < 4; i++) {
+      volatile uint32_t *r = static_cast<volatile uint32_t *>(VTAMapRegister(0xFD380000u + i * 0x10000u));
+      if (r == MAP_FAILED) return;
+      r[0x08 / 4] = q[i];
+      r[0x1C / 4] = q[i];
+      VTAUnmapRegister((void *)r);
+    }
+  });
 }
 
 
@@ -226,7 +263,8 @@ class VTADevice {
   VTADevice(int index=0) {      
 
     assert(index < VTA_DEVICE_NUM);
-    CheckLoadedBitstream(index);  //#### JO added (2026-11-01)
+    // CheckLoadedBitstream(index);  //#### JO added (2026-11-01)
+    SetAfiQos(CheckLoadedBitstream(index));  //#### JO changed (2026-12-02): and the HP ports' QoS
 
     uint32_t fetch_addr;
     uint32_t load_addr;

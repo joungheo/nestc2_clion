@@ -26,6 +26,8 @@ D=""
 #### vector loop), the random programs with operations 0-11 only (VTA_ALUX_OPS=12) and no slot hazard filter (VTA_ALUX_II2)
 #### JO added (2026-11-24): DWU=1 -> VTA_DWU (Makefile DWU=1: the depthwise window mode, sim/dwu_test.cc; docs/evta_dw_unit.md)
 [ "${DWU:-0}" = 1 ] && D="$D -DVTA_DWU"
+#### JO added (2026-12-01): MX=1 -> VTA_SA_MX (Makefile GEMM=p2c2: gemm_sa_mx uops, two pixels x two arrays per step)
+[ "${MX:-0}" = 1 ] && D="$D -DVTA_SA_MX"
 VSRC=src/vta.cc; NOPS=18
 [ "${STEP1:-0}" = 1 ] && VSRC=src/vta_alux1.cc && NOPS=12 && D="$D -DVTA_ALUX_II2"
 HI=-I/tools/Xilinx/v2020.1/Vivado/2020.1/include
@@ -50,7 +52,7 @@ PY
     nice g++ -std=c++11 -O1 -w $HI $CF $D -c ../../tests/hardware/common/test_lib.cc -o $W/l.o &&
     g++ $W/t.o $W/v.o $W/p.o $W/l.o -o $W/a && nice $W/a $*"
 else
-  docker exec -u ubuntu -e VTA_ALUX_SEEDS="${VTA_ALUX_SEEDS:-20}" -e VTA_ALUX_OPS="${VTA_ALUX_OPS:-$NOPS}" vivado2020-build sh -c "
+  docker exec -u ubuntu -e VTA_SA_STAT=${VTA_SA_STAT:-} -e VTA_SA_NOXCLIP=${VTA_SA_NOXCLIP:-} -e VTA_ALUX_SEEDS="${VTA_ALUX_SEEDS:-20}" -e VTA_ALUX_OPS="${VTA_ALUX_OPS:-$NOPS}" vivado2020-build sh -c "
     cd $X && nice g++ -std=c++11 -O1 -w $HI $CF $D \
-      $VSRC sim/vta_test.cc sim/alux_test.cc sim/dwu_test.cc ../../tests/hardware/common/test_lib.cc -o $W/a && nice $W/a"
+      $VSRC sim/vta_test.cc sim/alux_test.cc sim/dwu_test.cc sim/mx_test.cc ../../tests/hardware/common/test_lib.cc -o $W/a && nice $W/a"
 fi

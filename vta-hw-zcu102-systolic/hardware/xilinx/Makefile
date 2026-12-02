@@ -90,10 +90,19 @@ endif
 #### the Vivado build name (not in the HLS IP name: the HLS IPs are the same; the HLS load is listed but not used)
 #### 2026-12-01: DMA=2 -> also the RTL store module (rtl/store_dma.v, VTA_RTL_STORE), "_dma2"
 DMA ?= 0
+#### JO added (2026-12-01, docs/evta_fusion_gemm_design.md §10): GEMM=p2c2 -> gemm_sa_mx (two pixels per DSP x two arrays, 4 x the
+#### MACs), the HLS compute with VTA_SA_MX ("_p2c2" in the IP name); needs SYSTOLIC=1, DMA=2, no DWU
+GEMM ?=
+ifeq ($(GEMM),p2c2)
+ifneq ($(SYSTOLIC)$(DMA)$(DWU),120)
+$(error GEMM=p2c2 needs SYSTOLIC=1 DMA=2 DWU=0)
+endif
+endif
 ifneq ($(filter 10 20,$(DMA)$(SYSTOLIC)),)
 $(error DMA=1/2 needs SYSTOLIC=1)
 endif
-IP_NAME := $(CONF)$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(MEM_OREG)),_oreg)$(if $(filter 1,$(SYSTOLIC)),_sa)$(if $(filter 1,$(ALUX)),_alux$(if $(filter 1,$(ALUX_STEP1)),1))$(if $(filter 1,$(ALUX_NOIMM)),_ni)$(if $(filter 1,$(ALUMUL)),_amul)$(if $(filter 1,$(ALUBC)),_bc)$(if $(filter 1,$(DWU)),_dw)
+#IP_NAME := $(CONF)$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(MEM_OREG)),_oreg)$(if $(filter 1,$(SYSTOLIC)),_sa)$(if $(filter 1,$(ALUX)),_alux$(if $(filter 1,$(ALUX_STEP1)),1))$(if $(filter 1,$(ALUX_NOIMM)),_ni)$(if $(filter 1,$(ALUMUL)),_amul)$(if $(filter 1,$(ALUBC)),_bc)$(if $(filter 1,$(DWU)),_dw)
+IP_NAME := $(CONF)$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(MEM_OREG)),_oreg)$(if $(filter 1,$(SYSTOLIC)),_sa)$(if $(filter 1,$(ALUX)),_alux$(if $(filter 1,$(ALUX_STEP1)),1))$(if $(filter 1,$(ALUX_NOIMM)),_ni)$(if $(filter 1,$(ALUMUL)),_amul)$(if $(filter 1,$(ALUBC)),_bc)$(if $(filter 1,$(DWU)),_dw)$(if $(filter p2c2,$(GEMM)),_p2c2)
 #### JO changed (2026-10-28, systolic D8): IMPL_STRATEGY=<Vivado impl strategy>, BUILD_TAG=<suffix of the vivado dir>
 #BUILD_NAME := $(IP_NAME)$(if $(FREQ),_$(FREQ)mhz)
 IMPL_STRATEGY ?=
@@ -110,6 +119,7 @@ export VTA_ALU_BC := $(ALUBC)
 export VTA_DWU := $(DWU)
 export VTA_RTL_LOAD := $(if $(filter 1 2,$(DMA)),1,0)
 export VTA_RTL_STORE := $(if $(filter 2,$(DMA)),1,0)
+export VTA_SA_MX := $(if $(filter p2c2,$(GEMM)),1,0)
 export VTA_ALUX_STEP1 := $(ALUX_STEP1)
 export VTA_FREQ := $(FREQ)
 HW_BUILD_PATH := $(BUILD_DIR)/vivado/$(BUILD_NAME)

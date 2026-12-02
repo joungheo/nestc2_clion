@@ -1,12 +1,15 @@
 // #### JO added (2026-11-29, MAC scaling study): gemm_sa_mx (PX 1, CA arrays) against gemm_sa on the same random program
 // (from tb_gemm_sa_px.sv).  gemm_sa gets every mx uop as its CA x (pair ? 2 : 1) uops (src + i, dst + j KS + i,
-// wgt + j WKO; bias rows src + 2 j + i); gemm_sa_mx gets the uops on banked memories (inp 2 banks by e[0], acc / out
+// wgt + j WKO; bias rows src + j); gemm_sa_mx gets the uops on banked memories (inp 2 banks by e[0], acc / out
 // NB = 2 CA banks, entry = NB address + bank).  KS (% NB == 2) and WKO random but fixed over the program (the ports of
 // gemm_sa_mx are constant per instruction and not carried with the uops).  Final acc and out equal, done / tokens too.
+// #### JO changed (2026-12-01, docs/evta_fusion_gemm_design.md §10): KS, WKO and c1 (only array 0) random per instruction in
+// the uop; inp has bytes -128, which gemm_sa_mx (XCLIP) takes as -127: the reference reads a copy with -128 -> -127.
 // plusargs: +seed=<n> +gap=<0..99>.   usage: rtl/tb/run_gemm_sa_mx.sh [seeds] (CA=<1|2|4>)
 `timescale 1ns / 1ps
 module tb_gemm_sa_mx;
   parameter CA = 2;
+  parameter XC = 1;   // gemm_sa_mx XCLIP (0: the test must fail)
   localparam N = 16, DW = 12, SW = 12, WW = 11, L_RD = 2;
   localparam NI = 256, NWB = 16, NA = 512, NINSN = 16, MAXU = 16384, NB = 2 * CA;
 
@@ -15,12 +18,13 @@ module tb_gemm_sa_mx;
 
   // ---------------- shared initial memories ----------------
   reg [127:0] inp_mem [0:NI-1];
+  reg [127:0] inp_ref [0:NI-1];    // -128 -> -127
   reg [127:0] wgt_bank [0:N-1][0:NWB-1];
   reg [511:0] acc_init [0:NA-1];
 
   // ---------------- reference: gemm_sa ----------------
   reg  [67:0] ru [0:MAXU-1];  integer nru;      // unpaired program
-  reg  [67:0] pu [0:MAXU-1];  integer npu;      // paired program
+  reg  [91:0] pu [0:MAXU-1];  integer npu;      // paired program
   reg  [66:0] r_d;  reg r_v;  wire r_r;
   wire [7:0] r_dd; wire r_dv; wire r_g2l, r_g2s;
   wire r_inp_en; wire [SW-1:0] r_inp_addr; wire [N-1:0] r_wgt_en; wire [WW*N-1:0] r_wgt_addr;
@@ -32,8 +36,7 @@ module tb_gemm_sa_mx;
 
   // ---------------- DUT: gemm_sa_mx ----------------
   localparam LB = (NB == 2) ? 1 : (NB == 4) ? 2 : 3;
-  reg [DW-1:0] ksv; reg [WW-1:0] wkov;
-  reg  [67:0] p_d;  reg p_v;  wire p_r;
+  reg  [91:0] p_d;  reg p_v;  wire p_r;
   wire [7:0] p_dd; wire p_dv; wire p_g2l, p_g2s;
   wire [1:0] p_inp_en; wire [2*SW-3:0] p_inp_addr; wire [N-1:0] p_wgt_en; wire [WW*N-1:0] p_wgt_addr;
   wire [NB-1:0] p_acc_rd_en, p_acc_wr_en, p_out_wr_en; wire p_busy;
@@ -45,7 +48,7 @@ module tb_gemm_sa_mx;
   integer j, s, bk;
   always @(posedge clk) begin
     // reference memories
-    r_inp_p[0] <= r_inp_en ? inp_mem[r_inp_addr] : 128'bx;
+    r_inp_p[0] <= r_inp_en ? inp_ref[r_inp_addr] : 128'bx;
     for (s = 1; s < L_RD; s = s + 1) r_inp_p[s] <= r_inp_p[s-1];
     for (j = 0; j < N; j = j + 1) begin
       r_wgt_p[j][0] <= r_wgt_en[j] ? wgt_bank[j][r_wgt_addr[WW*j +: WW]] : 128'bx;
@@ -86,8 +89,8 @@ module tb_gemm_sa_mx;
     .acc_wr_en(r_acc_wr_en), .acc_wr_addr(r_acc_wr_addr), .acc_wr_data(r_acc_wr_data),
     .out_wr_en(r_out_wr_en), .out_wr_addr(r_out_wr_addr), .out_wr_data(r_out_wr_data), .busy(r_busy));
 
-  gemm_sa_mx #(.PX(1), .CA(CA), .N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD)) dut (
-    .clk(clk), .rstn(rstn), .s_uop_tdata(p_d), .s_uop_tvalid(p_v), .s_uop_tready(p_r), .ks(ksv), .wko(wkov),
+  gemm_sa_mx #(.PX(1), .CA(CA), .XCLIP(XC), .N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD)) dut (
+    .clk(clk), .rstn(rstn), .s_uop_tdata(p_d), .s_uop_tvalid(p_v), .s_uop_tready(p_r),
     .m_done_tdata(p_dd), .m_done_tvalid(p_dv), .m_done_tready(1'b1),
     .m_g2l_tvalid(p_g2l), .m_g2l_tready(1'b1), .m_g2s_tvalid(p_g2s), .m_g2s_tready(1'b1),
     .inp_en(p_inp_en), .inp_addr(p_inp_addr), .inp_data(p_inp_p[L_RD-1]),
@@ -97,7 +100,7 @@ module tb_gemm_sa_mx;
     .out_wr_en(p_out_wr_en), .out_wr_addr(p_out_wr_addr), .out_wr_data(p_out_wr_data), .busy(p_busy));
 
   // ---------------- program ----------------
-  integer seed0, seed, gap, k, i, n, L, w, rs, bi, dst, src, pr, nl, b, jj, ii, KS, WKO, nx, xi;
+  integer seed0, seed, gap, k, i, n, L, w, rs, bi, dst, src, pr, nl, b, jj, ii, KS, WKO, nx, xi, c1, ncx;
   reg [23:0] rq;
   function integer rnd(input integer lo, input integer hi);
     rnd = lo + ($unsigned($random(seed)) % (hi - lo + 1));
@@ -121,17 +124,21 @@ module tb_gemm_sa_mx;
     seed0 = seed;
     if (!$value$plusargs("gap=%d", gap)) gap = 0;
     for (k = 0; k < NI; k = k + 1)
-      for (i = 0; i < N; i = i + 1) inp_mem[k][8*i +: 8] = rnd(-127, 127);
+      for (i = 0; i < N; i = i + 1) begin
+        inp_mem[k][8*i +: 8] = (rnd(0, 9) == 0) ? -128 : rnd(-127, 127);
+        inp_ref[k][8*i +: 8] = (inp_mem[k][8*i +: 8] == 8'h80) ? 8'h81 : inp_mem[k][8*i +: 8];
+      end
     for (b = 0; b < NWB; b = b + 1)
       for (j = 0; j < N; j = j + 1)
         for (i = 0; i < N; i = i + 1) wgt_bank[j][b][8*i +: 8] = rnd(-128, 127);
     for (k = 0; k < NA; k = k + 1) begin
       for (i = 0; i < N; i = i + 1) acc_init[k][32*i +: 32] = rnd(-100000, 100000);
+      if (k >= NA - 16 && k % NB != 0) acc_init[k] = acc_init[k - k % NB];   // bias rows: NB copies (vtalib biasRep4, 2026-12-02)
       r_acc[k] = acc_init[k]; p_acc[k] = acc_init[k]; r_out[k] = 0; p_out[k] = 0;
     end
-    KS = 2 + NB * rnd(1, 4); WKO = rnd(1, 3); ksv = KS; wkov = WKO;
-    nru = 0; npu = 0; nl = 0;
+    nru = 0; npu = 0; nl = 0; ncx = 0;
     for (n = 0; n < NINSN; n = n + 1) begin
+      KS = 2 + NB * rnd(1, 4); WKO = rnd(1, 3); c1 = (rnd(0, 3) == 0); ncx = ncx + c1;
       w  = rnd(0, NWB - 1 - (CA - 1) * WKO);
       rs = (rnd(0, 3) == 0);                      // reset instruction
       bi = rs && rnd(0, 1);                       // bias reset
@@ -143,17 +150,17 @@ module tb_gemm_sa_mx;
       L = rnd(1, 40);
       for (k = 0; k < L; k = k + 1) begin
         pr  = (rnd(0, 4) != 0);
-        dst = (rnd(0, 2) == 0) ? rnd(0, 9) : rnd(0, NA - 2 - (CA - 1) * KS);   // a third into a small pool: forwarding
+        dst = (rnd(0, 2) == 0) ? rnd(0, 9) : rnd(0, NA - 18 - (CA - 1) * KS);  // a third into a small pool: forwarding; writes below NA - 16
         if (bi) begin
-          src = rnd(0, (NA - 2 * CA) / NB - 1) * NB + (dst % NB);              // bias rows: src = dst mod NB
+          src = NB * rnd((NA - 16) / NB, NA / NB - CA);   // bias rows: NB copies per block, array j reads src + j NB (2026-12-02)
         end else src = rnd(0, NI - 2);
-        pu[npu] = mk(pr, rq, bi, (k == L - 1) ? rnd(0, 3) : 2'd0, k == 0, k == L - 1, rs, w, src, dst);
-        nx = CA * (pr ? 2 : 1);
-        for (jj = 0; jj < CA; jj = jj + 1)
+        pu[npu] = {WKO[WW-1:0], KS[DW-1:0], c1[0], mk(pr, rq, bi, (k == L - 1) ? rnd(0, 3) : 2'd0, k == 0, k == L - 1, rs, w, src, dst)};
+        nx = (c1 ? 1 : CA) * (pr ? 2 : 1);
+        for (jj = 0; jj < (c1 ? 1 : CA); jj = jj + 1)
           for (ii = 0; ii < (pr ? 2 : 1); ii = ii + 1) begin
             xi = jj * (pr ? 2 : 1) + ii;
             ru[nru] = mk(0, rq, bi, (k == L - 1 && xi == nx - 1) ? pu[npu][39:38] : 2'd0, k == 0 && xi == 0,
-                         k == L - 1 && xi == nx - 1, rs, w + jj * WKO, bi ? src + 2 * jj + ii : src + ii, dst + jj * KS + ii);
+                         k == L - 1 && xi == nx - 1, rs, w + jj * WKO, bi ? src + jj * NB : src + ii, dst + jj * KS + ii);
             nru = nru + 1;
           end
         npu = npu + 1;
@@ -193,9 +200,9 @@ module tb_gemm_sa_mx;
         if (bad_out <= 3) $display("out[%0d] px %h ref %h", k, p_out[k], r_out[k]);
       end
     end
-    $display("RESULT %0s CA %0d KS %0d WKO %0d seed %0d: acc_wrong %0d out_wrong %0d | uops ref %0d mx %0d, cycles ref %0d mx %0d | done %0d/%0d tokens g2l %0d/%0d g2s %0d/%0d",
+    $display("RESULT %0s CA %0d c1 insns %0d seed %0d: acc_wrong %0d out_wrong %0d | uops ref %0d mx %0d, cycles ref %0d mx %0d | done %0d/%0d tokens g2l %0d/%0d g2s %0d/%0d",
       (bad_acc == 0 && bad_out == 0 && r_done == p_done && r_ng2l == p_ng2l && r_ng2s == p_ng2s) ? "PASS" : "FAIL",
-      CA, KS, WKO, seed0, bad_acc, bad_out, nru, npu, cr1 - cr0 + 1, cpx1 - cpx0 + 1, p_done, r_done, p_ng2l, r_ng2l, p_ng2s, r_ng2s);
+      CA, ncx, seed0, bad_acc, bad_out, nru, npu, cr1 - cr0 + 1, cpx1 - cpx0 + 1, p_done, r_done, p_ng2l, r_ng2l, p_ng2s, r_ng2s);
     $finish;
   end
 endmodule

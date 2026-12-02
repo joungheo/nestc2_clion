@@ -74,6 +74,10 @@ if {[info exists ::env(VTA_ALU_BC)] && $::env(VTA_ALU_BC) eq "1"} {
 if {[info exists ::env(VTA_DWU)] && $::env(VTA_DWU) eq "1"} {
     append cflags " -DVTA_DWU"
 }
+#### JO added (2026-12-01): Makefile GEMM=p2c2 -> the gemm_sa_mx uops (vta.cc VTA_SA_MX)
+if {[info exists ::env(VTA_SA_MX)] && $::env(VTA_SA_MX) eq "1"} {
+    append cflags " -DVTA_SA_MX"
+}
 #### JO added (2026-11-23): Makefile ALUX_STEP1=1 -> src/vta_alux1.cc (ALU extension step 1, the 11-14 source) instead of vta.cc
 set vta_src vta.cc
 if {[info exists ::env(VTA_ALUX_STEP1)] && $::env(VTA_ALUX_STEP1) eq "1"} {

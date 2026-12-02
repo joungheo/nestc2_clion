@@ -254,6 +254,7 @@ class UopQueue : public BaseQueue<VTAUop> {
   void Push(UopKernel* kernel, FAutoSync fautosync) {
     // if the micro-op is cached in VTA SRAM, skip
     if (kernel->cached()) return;
+    if (VTAHasPixelPair()) kernel->PairPixels();   //#### JO added (2026-12-02): GEMM=p2c2 bitstreams
     // check if we've exceeded the size of the allocated FPGA readable buffer
     size_t num_op = kernel->size();
     if (batch_elems_ + num_op > kMaxElems) {

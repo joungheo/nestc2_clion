@@ -946,13 +946,16 @@ static uint32_t evtaMinTile(uint32_t dflt) {
   }
   return m ? m : dflt;
 }
+//#### JO changed (2026-12-02): srcF_ = bias entries from one block to the next (1; 4 with the bias in 4 banks, biasRep4)
 struct BiasResetContext {
-  uint32_t base_, bias_, T_, nF_;
-  bool operator==(BiasResetContext &op) { return base_ == op.base_ && bias_ == op.bias_ && T_ == op.T_ && nF_ == op.nF_; }
+  uint32_t base_, bias_, T_, nF_, srcF_;
+  bool operator==(BiasResetContext &op) {
+    return base_ == op.base_ && bias_ == op.bias_ && T_ == op.T_ && nF_ == op.nF_ && srcF_ == op.srcF_;
+  }
 };
 int bias_reset_acc(void *param, VTACommandHandle cmdh) {
   BiasResetContext *p = (BiasResetContext *)(param);
-  VTAUopLoopBegin(cmdh, p->nF_, p->T_, 1, 0);
+  VTAUopLoopBegin(cmdh, p->nF_, p->T_, p->srcF_, 0);
   VTAUopLoopBegin(cmdh, p->T_, 1, 0, 0);
   VTAUopPush(cmdh, 0, 2, p->base_, p->bias_, 0, 0, 0, 0);
   VTAUopLoopEnd(cmdh);
@@ -965,8 +968,9 @@ struct BiasResetUopHandle {
   BiasResetUopHandle() { uopHandle[0] = nullptr; }
 };
 std::vector<BiasResetUopHandle *> vBiasResetUopHandle[4];
-static void pushBiasReset(VTACommandHandle &cmdh, uint32_t idEVTA, uint32_t base, uint32_t bias, uint32_t T, uint32_t nF) {
-  BiasResetContext ctx = {base, bias, T, nF};
+static void pushBiasReset(VTACommandHandle &cmdh, uint32_t idEVTA, uint32_t base, uint32_t bias, uint32_t T, uint32_t nF,
+                          uint32_t srcF) {
+  BiasResetContext ctx = {base, bias, T, nF, srcF};
   void **h = nullptr;
   for (auto u : vBiasResetUopHandle[idEVTA])
     if (u->ctx == ctx) { h = u->uopHandle; break; }
@@ -1342,13 +1346,60 @@ static bool lowerEpilogue(const VTAEpilogue &E, bool relu, uint32_t idEVTA, Conv
 //#### KS >= T (tile_h x tile_w) with KS % M == R (was KS = T). A GEMM that writes C output channel blocks x P pixels per step
 //#### (dst + j KS + i, banks dst mod P C) needs M = P C, R = P: M = 2 (C 2, P 1): KS odd; M = 4, R = 2 (C 2, P 2). The entries
 //#### between the tiles are not stored (one STORE per kernel instead of the burst), the ALU passes run over them.
+//#### JO added (2026-12-02): "_p2c2" in /tmp/evta_bitstream (EVTA_P2C2=0|1 overrides), as VTAHasPixelPair in uop_kernel.h
+//#### (that header needs the runtime's logging macros)
+static bool evtaP2c2() {
+#if (NESTC_USE_VTASIM)
+  static const bool on = getenv("EVTA_P2C2") && atoi(getenv("EVTA_P2C2")) > 0;
+#else
+  static const bool on = [] {
+    const char *e = getenv("EVTA_P2C2");
+    if (e && *e) return atoi(e) > 0;
+    char name[256] = {0};
+    FILE *f = fopen("/tmp/evta_bitstream", "r");
+    bool r = f && fgets(name, sizeof(name), f) && strstr(name, "_p2c2") && strncmp(name, "FAILED", 6);
+    if (f) fclose(f);
+    return r;
+  }();
+#endif
+  return on;
+}
+//#### JO changed (2026-12-02, docs/evta_fusion_gemm_design.md §10): default M = 4 (R = 2) on a GEMM=p2c2 bitstream
+//#### (VTAHasPixelPair, "_p2c2"): the compute module then sends two output channel blocks per step
 static uint32_t evtaAccKStride(uint32_t T) {
-  static const uint32_t M = getenv("EVTA_ACC_KMOD") ? (uint32_t)atoi(getenv("EVTA_ACC_KMOD")) : 0;
+  static const uint32_t M = getenv("EVTA_ACC_KMOD") ? (uint32_t)atoi(getenv("EVTA_ACC_KMOD")) : (evtaP2c2() ? 4 : 0);
   static const uint32_t R = getenv("EVTA_ACC_KRES") ? (uint32_t)atoi(getenv("EVTA_ACC_KRES")) : M / 2;
   if (M < 2) return T;
   uint32_t k = T;
   while (k % M != R % M) k++;
   return k;
+}
+//#### JO added (2026-12-02, docs/evta_fusion_gemm_design.md §10): the bias reset on a GEMM=p2c2 bitstream (gemm_sa_mx): its
+//#### 4 acc banks (entry % 4) each read the bias from their own bank, so the bias of every output channel block is LOADed
+//#### 4 times in a row (block k at bias + 4 k .. 4 k + 3, bias % 4 == 0; reset uop loop src factor 4). biasRep4 makes that
+//#### DRAM copy (block k's 16 int32 4 times) of a bias buffer once and keeps it; it is rewritten when the source's contents
+//#### change (pooled buffers come back with other contents). The conv entries pass the copy on (replays relocate it).
+static bool evtaBiasRep4() { return evtaBiasReset() && evtaP2c2(); }
+static void *biasRep4(void *bias, uint32_t KN) {
+  if (!bias || !evtaBiasRep4()) return bias;
+  struct Rep {
+    void *buf = nullptr;
+    std::vector<int32_t> src;
+  };
+  static std::mutex m;
+  static std::map<void *, Rep> reps;
+  const int32_t *s = (const int32_t *)VTABufferGetVirtAddr(bias);
+  std::lock_guard<std::mutex> lock(m);
+  Rep &r = reps[bias];
+  if (r.buf && r.src.size() == KN && !memcmp(r.src.data(), s, KN * 4)) return r.buf;
+  if (r.buf && r.src.size() != KN) { VTABufferFree(r.buf); r.buf = nullptr; }
+  if (!r.buf) r.buf = VTABufferAlloc(KN * 16);
+  r.src.assign(s, s + KN);
+  int32_t *d = (int32_t *)VTABufferGetVirtAddr(r.buf);
+  for (uint32_t k = 0; k < KN / 16; k++)
+    for (int c = 0; c < 4; c++) memcpy(d + (k * 4 + c) * 16, s + k * 16, 64);
+  VTABufferFlush(r.buf, 0, KN * 16);
+  return r.buf;
 }
 void conv_kernel(uint32_t sizeOutTileH,
                  uint32_t sizeOutTileW,
@@ -1410,13 +1461,15 @@ void conv_kernel(uint32_t sizeOutTileH,
   const uint32_t yT = res && res->madd && !yHigh ? padT : 0;
   //#### JO changed (2026-11-17): + the pooled area of a fused max pool (after the bias entries; it was not counted)
   const uint32_t poolP = pool ? pool->pth * pool->ptw : 0;
+  //#### JO changed (2026-12-02): biasRep4: 4 bias entries per block in the thread's part, + up to 3 to align them to 4
+  const bool rep4 = bias && evtaBiasRep4();
   auto pickNF = [&](uint32_t rows) {
-    uint32_t n = min(KN / nVirtualThread / 16, ACC_MEM_ENTRY / nVirtualThread / (padT + yT + rows + poolP));
+    uint32_t n = min(KN / nVirtualThread / 16, (ACC_MEM_ENTRY / nVirtualThread - (rep4 ? 3 : 0)) / (padT + yT + rows + poolP));
     for (; n > 0; n--)
       if ((KN / 16) % (n * nVirtualThread) == 0) break;
     return n;
   };
-  uint32_t biasRows = bias && !evtaBiasReset() ? 1 : 0;
+  uint32_t biasRows = bias && !evtaBiasReset() ? 1 : rep4 ? 4 : 0;
   uint32_t nFilterinLoop = pickNF(biasRows);
   if (bias && !biasRows &&
       (nVirtualThread - 1) * (ACC_MEM_ENTRY / nVirtualThread) + (padT + yT) * nFilterinLoop + nFilterinLoop > ACC_BUFF_DEPTH)
@@ -1509,6 +1562,10 @@ void conv_kernel(uint32_t sizeOutTileH,
     }
     //#### JO added (2026-11-29, EVTA_ACC_KMOD): acc / out entries from one kernel's output tile to the next (T when off)
     const uint32_t KS = evtaAccKStride(resizedOutTileH * resizedOutTileW);
+    //#### JO added (2026-12-02): the bias entries (from the thread's base, a multiple of 4) and the first entry after them
+    //#### (shift entries, residual Y, pooled area); biasRep4: 4 per block, aligned to 4
+    const uint32_t biasAt = rep4 ? (KS * nFilterinLoop + 3) & ~3u : KS * nFilterinLoop;
+    const uint32_t afterBias = biasAt + (rep4 ? 4 : 1) * nFilterinLoop;
 #ifdef NESTC_EVTA_PROFILE_AUTOTUNE
     if(b0==0){
       f9 = outDummyH;
@@ -1539,11 +1596,13 @@ void conv_kernel(uint32_t sizeOutTileH,
       uint32_t outputSramBaseAddr = threadIdx * ACC_MEM_ENTRY / nVirtualThread;
       if (biasReset) {
         uint32_t T = KS;   //#### JO: KS (2026-11-29)
-        uint32_t sram_offset = outputSramBaseAddr + T * nFilterinLoop;
+        //#### JO changed (2026-12-02): biasRep4: the 4 copies of each block (biasAt, biasRep4)
+        const uint32_t R = rep4 ? 4 : 1;
+        uint32_t sram_offset = outputSramBaseAddr + biasAt;
         VTALoadBuffer2D(vtaCmdH, (int32_t *)vta_bias_buf,
-                        filterIdx * nVirtualThread * nFilterinLoop + threadIdx * nFilterinLoop,
-                        nFilterinLoop, 1, 16 * nFilterinLoop, 0, 0, 0, 0, sram_offset, 3);
-        pushBiasReset(vtaCmdH, idEVTA, outputSramBaseAddr, sram_offset, T, nFilterinLoop);
+                        R * (filterIdx * nVirtualThread * nFilterinLoop + threadIdx * nFilterinLoop),
+                        R * nFilterinLoop, 1, 16 * R * nFilterinLoop, 0, 0, 0, 0, sram_offset, 3);
+        pushBiasReset(vtaCmdH, idEVTA, outputSramBaseAddr, sram_offset, T, nFilterinLoop, R);
         if (tokIn) VTADepPush(vtaCmdH, 2, 1);   //#### JO: tokIn (2026-11-16, EVTA_LOAD_AHEAD)
         continue;
       }
@@ -1887,7 +1946,7 @@ void conv_kernel(uint32_t sizeOutTileH,
       //#### JO added (2026-11-08, depthwise): the per-channel shift (ALU SHR by the shift entries), clip to [lo, hi]
       if (dw) {
         const uint32_t T = KS;   //#### JO: KS (2026-11-29)
-        const uint32_t shiftSram = outputSramBaseAddr + T * nFilterinLoop + nFilterinLoop;
+        const uint32_t shiftSram = outputSramBaseAddr + afterBias;   //#### JO: afterBias (2026-12-02)
         VTALoadBuffer2D(vtaCmdH, dw->shift, filterIdx * nVirtualThread * nFilterinLoop + threadIdx * nFilterinLoop,
                         nFilterinLoop, 1, 16 * nFilterinLoop, 0, 0, 0, 0, shiftSram, 3);
         if (evtaRequant()) {
@@ -2044,7 +2103,7 @@ void conv_kernel(uint32_t sizeOutTileH,
         if (res->add && res->madd) {
           //#### JO added (2026-11-15, docs/evta_isa_ext.md 8.18): Y = residual * mulT beside the tile, then
           //#### tile = tile * mulV + Y with the sum's rq (kind2 0: its clip is lo / hi)
-          const uint32_t Y = yHigh ? base + ACC_MEM_ENTRY : base + size + nFilterinLoop;
+          const uint32_t Y = yHigh ? base + ACC_MEM_ENTRY : base + afterBias;   //#### JO: afterBias (2026-12-02)
           if (!resUp) VTADepPop(vtaCmdH, 1, 2);
           pushReset(vtaCmdH, idEVTA, Y, size);
           pushResGemm(vtaCmdH, idEVTA, Y, resSramBaseAddr, size);
@@ -2111,7 +2170,7 @@ void conv_kernel(uint32_t sizeOutTileH,
       //#### JO added (2026-11-02): fused max pool (ConvPool): pooled area after the bias entries
       if (pool) {
         const uint32_t T = KS, P = pool->pth * pool->ptw;   //#### JO: KS (2026-11-29)
-        const uint32_t pooled = outputSramBaseAddr + T * nFilterinLoop + nFilterinLoop;
+        const uint32_t pooled = outputSramBaseAddr + afterBias;   //#### JO: afterBias (2026-12-02)
         const uint32_t TW = resizedOutTileW, nF = nFilterinLoop;
         pushReset(vtaCmdH, idEVTA, pooled, P * nF);
         //#### JO added (2026-11-17): 2 x 2 / 2 / pad 0: column 2j takes column 2j + 1, pooled (i, j) the max of column 2j of
@@ -2156,7 +2215,7 @@ void conv_kernel(uint32_t sizeOutTileH,
       //#### JO added (2026-11-02): fused max pool: the pooled area, not the conv tile
       if (pool) {
         const uint32_t T = KS, P = pool->pth * pool->ptw;   //#### JO: KS (2026-11-29)
-        const uint32_t pooled = outputSramBaseAddr + T * nFilterinLoop + nFilterinLoop;
+        const uint32_t pooled = outputSramBaseAddr + afterBias;   //#### JO: afterBias (2026-12-02)
         for (uint32_t fIdx = 0; fIdx < nFilterinLoop; fIdx++)
           VTAStoreBuffer2D(vtaCmdH, pooled + fIdx * P, 4, pool->out,
                            ((filterIdx * nVirtualThread + threadIdx) * nFilterinLoop + fIdx) * pool->PH * pool->PW +
@@ -3571,7 +3630,7 @@ int convolution(int8_t* input, int8_t *kernel, int8_t *output, int N, int H, int
                     doRelu,
                     shift,
                     doBias,
-                    vta_bias_buf,
+                    doBias ? biasRep4(vta_bias_buf, KN) : vta_bias_buf,   //#### JO: biasRep4 (2026-12-02)
                     vtaCmdH,
                     idEVTA,
                     nVirtualThread
@@ -3606,7 +3665,7 @@ int convolution(int8_t* input, int8_t *kernel, int8_t *output, int N, int H, int
                     doRelu,
                     shift,
                     doBias,
-                    vta_bias_buf,
+                    doBias ? biasRep4(vta_bias_buf, KN) : vta_bias_buf,   //#### JO: biasRep4 (2026-12-02)
                     vtaCmdH,
                     idEVTA,
                     nVirtualThread
@@ -3913,7 +3972,7 @@ int convolution_wo_tr_wo_ch(int8_t* input, int8_t *kernel, int32_t *bias, int8_t
                     x_pad_before, x_pad_after, y_pad_before, y_pad_after,
                     outputWOffset, outputHOffset, resizedInTileH, sizeInTileW,
                     C, H, W, vta_input_buf, KN, KH, KW, vta_filter_buf, out_h,
-                    out_w, vta_output_buf, doRelu, shift, doBias, vta_bias_buf,
+                    out_w, vta_output_buf, doRelu, shift, doBias, doBias ? biasRep4(vta_bias_buf, KN) : vta_bias_buf,
                     vtaCmdH, idEVTA, nVirtualThread);
       } else {
         uint32_t sizeOutTileBoundaryW = out_w - tileWIdx * sizeOutTileW;
@@ -3924,7 +3983,7 @@ int convolution_wo_tr_wo_ch(int8_t* input, int8_t *kernel, int32_t *bias, int8_t
                     y_pad_after, outputWOffset, outputHOffset, resizedInTileH,
                     sizeInTileBoundaryW, C, H, W, vta_input_buf, KN, KH, KW,
                     vta_filter_buf, out_h, out_w, vta_output_buf, doRelu, shift,
-                    doBias, vta_bias_buf, vtaCmdH, idEVTA, nVirtualThread);
+                    doBias, doBias ? biasRep4(vta_bias_buf, KN) : vta_bias_buf, vtaCmdH, idEVTA, nVirtualThread);
       }
     }
   }
@@ -4292,7 +4351,8 @@ static int convolution_wo_tr_impl(int8_t* input, int8_t *kernel, int32_t *bias, 
   void *vta_input_buf = input;
   void *vta_filter_buf = kernel;
   void *vta_output_buf = output;
-  void *vta_bias_buf = bias;
+  //#### JO changed (2026-12-02): biasRep4 (GEMM=p2c2 bias reset: the bias 4 times per block; else bias itself)
+  void *vta_bias_buf = doBias ? biasRep4(bias, KN) : (void *)bias;
 
   //#### JO added (2026-11-02): a call with the same arguments as an earlier one runs that one's recorded instructions
   //#### (cmd_queue.h ReplayBegin); the buffers are relocated
@@ -4310,7 +4370,7 @@ static int convolution_wo_tr_impl(int8_t* input, int8_t *kernel, int32_t *bias, 
                          dw && dw->winW};   //#### JO: + window mode (2026-11-24)
   //#### JO changed (2026-11-02): a fused max pool writes its output, not the conv's
   //#### JO changed (2026-11-24): the window-mode weights instead of the kernel (docs/evta_dw_unit.md)
-  void *replayBufs[] = {input, dw && dw->winW ? dw->winW : (void *)kernel, doBias ? bias : nullptr, pool ? pool->out : (void *)output,
+  void *replayBufs[] = {input, dw && dw->winW ? dw->winW : (void *)kernel, doBias ? vta_bias_buf : nullptr, pool ? pool->out : (void *)output,
                         res && res->add ? res->buf : nullptr, dw ? dw->shift : nullptr,
                         res && res->T ? outLutBuffer(res->T) : nullptr};
   void *dumpBuf = pool ? pool->out : (void *)output;
@@ -4329,7 +4389,7 @@ static int convolution_wo_tr_impl(int8_t* input, int8_t *kernel, int32_t *bias, 
     for (int b = 0; b < batch->n; b++) {
       batchBufs.push_back(batch->in[b]);
       batchBufs.push_back(batch->wgt[b]);
-      batchBufs.push_back(doBias ? batch->bias[b] : nullptr);
+      batchBufs.push_back(doBias ? biasRep4(batch->bias[b], KN) : nullptr);   //#### JO: biasRep4 (2026-12-02)
       batchBufs.push_back(batch->out[b]);
     }
     batchBufs.push_back(res && res->T ? outLutBuffer(res->T) : nullptr);   //#### JO (2026-11-16): the table, per layer
@@ -4472,7 +4532,7 @@ static int convolution_wo_tr_impl(int8_t* input, int8_t *kernel, int32_t *bias, 
   if (batch) {
     vta_input_buf = batch->in[bi];
     vta_filter_buf = batch->wgt[bi];
-    vta_bias_buf = batch->bias[bi];
+    vta_bias_buf = doBias ? biasRep4(batch->bias[bi], KN) : batch->bias[bi];   //#### JO: biasRep4 (2026-12-02)
     vta_output_buf = batch->out[bi];
   }
   for (int tileHIdx = 0; !pool && tileHIdx < nTileH; tileHIdx++) {

@@ -84,6 +84,11 @@ if {$hp_split} { puts "HP ports on their own clock, $hp_freq MHz" }
 #### $::env(VTA_SA_RTL) = vta-hw-zcu102-systolic/hardware/xilinx/rtl), acc_mem_<i> a BD BRAM, see vta-hw-zcu102-systolic vivado.tcl
 set systolic [expr {[info exists ::env(VTA_SYSTOLIC)] && $::env(VTA_SYSTOLIC) eq "1"}]
 puts "systolic GEMM (gemm_sa) $systolic"
+#### JO added (2026-12-01, docs/evta_dma.md): RTL load / store modules (Makefile DMA=1 / 2), VTA_DMA_MAXOUT bursts in flight
+set rtl_load [expr {[info exists ::env(VTA_RTL_LOAD)] && $::env(VTA_RTL_LOAD) eq "1"}]
+set rtl_store [expr {[info exists ::env(VTA_RTL_STORE)] && $::env(VTA_RTL_STORE) eq "1"}]
+set dma_maxout [expr {[info exists ::env(VTA_DMA_MAXOUT)] && $::env(VTA_DMA_MAXOUT) ne "" ? $::env(VTA_DMA_MAXOUT) : 16}]
+puts "RTL load $rtl_load, RTL store $rtl_store, bursts in flight $dma_maxout"
 if { $TARGET ne "zcu102" } {
   puts "this script supports TARGET zcu102 only"
   return 1
@@ -117,6 +122,9 @@ foreach stage {fetch load compute store} {
 if {$systolic} {
   set rtl_dir $::env(VTA_SA_RTL)
   add_files -norecurse [list $rtl_dir/sa_pe.v $rtl_dir/sa_array.v $rtl_dir/sa_ctrl.v $rtl_dir/sa_rmw.v $rtl_dir/sa_dw.v $rtl_dir/gemm_sa.v $rtl_dir/gemm_sa_bd.v]
+  #### JO added (2026-12-01, docs/evta_dma.md): Makefile DMA=1 / 2 -> RTL load / load + store of every EVTA
+  if {$::rtl_load} { add_files -norecurse [list $rtl_dir/load_dma.v $rtl_dir/load_dma_bd.v] }
+  if {$::rtl_store} { add_files -norecurse [list $rtl_dir/store_dma.v $rtl_dir/store_dma_bd.v] }
   update_compile_order -fileset sources_1
 }
 
@@ -258,13 +266,24 @@ proc add_evta {i} {
   set p $AXI_PROT_BITS
   set fetch   [ create_bd_cell -type ip -vlnv xilinx.com:hls:fetch:1.0 fetch_$i ]
   set_property -dict [ list CONFIG.C_M_AXI_INS_PORT_CACHE_VALUE $c CONFIG.C_M_AXI_INS_PORT_PROT_VALUE $p ] $fetch
+  #### JO changed (2026-12-01, docs/evta_dma.md): the RTL load / store (same interface names as the HLS IPs)
+  if {$::rtl_load} {
+    set load [ create_bd_cell -type module -reference load_dma_bd load_$i ]
+    set_property -dict [ list CONFIG.AXI_CACHE [expr 0b$c] CONFIG.AXI_PROT [expr 0b$p] CONFIG.MAX_OUT $::dma_maxout ] $load
+  } else {
   set load    [ create_bd_cell -type ip -vlnv xilinx.com:hls:load:1.0 load_$i ]
   set_property -dict [ list CONFIG.C_M_AXI_DATA_PORT_CACHE_VALUE $c CONFIG.C_M_AXI_DATA_PORT_PROT_VALUE $p ] $load
+  }
   set compute [ create_bd_cell -type ip -vlnv xilinx.com:hls:compute:1.0 compute_$i ]
   set_property -dict [ list CONFIG.C_M_AXI_DATA_PORT_CACHE_VALUE $c CONFIG.C_M_AXI_DATA_PORT_PROT_VALUE $p \
                             CONFIG.C_M_AXI_UOP_PORT_CACHE_VALUE $c CONFIG.C_M_AXI_UOP_PORT_PROT_VALUE $p ] $compute
+  if {$::rtl_store} {
+    set store [ create_bd_cell -type module -reference store_dma_bd store_$i ]
+    set_property -dict [ list CONFIG.AXI_CACHE [expr 0b$c] CONFIG.AXI_PROT [expr 0b$p] CONFIG.MAX_OUT $::dma_maxout ] $store
+  } else {
   set store   [ create_bd_cell -type ip -vlnv xilinx.com:hls:store:1.0 store_$i ]
   set_property -dict [ list CONFIG.C_M_AXI_DATA_PORT_CACHE_VALUE $c CONFIG.C_M_AXI_DATA_PORT_PROT_VALUE $p ] $store
+  }
   #### JO added (2026-10-28, systolic Phase D): gemm_sa_<i> and acc_mem_<i> (both in pb_evta_<i> by their names)
   if {$systolic} {
     set sa_dw [expr {int(round(log($OUT_MEM_DEPTH) / log(2)))}]
@@ -486,11 +505,14 @@ proc add_evta {i} {
                          compute_$i $COMPUTE_BASE_ADDR store_$i $STORE_BASE_ADDR] {
     set addr [format "0x%08X" [expr {$base + $i * $evta_addr_stride}]]
     create_bd_addr_seg -range $IP_REG_MAP_RANGE -offset $addr [get_bd_addr_spaces processing_system/Data] \
-      [get_bd_addr_segs $s/s_axi_CONTROL_BUS/Reg] SEG_${s}_Reg
+      [lindex [get_bd_addr_segs $s/s_axi_CONTROL_BUS/*] 0] SEG_${s}_Reg
   }
   set gp [expr {2 + $i}]
-  foreach sp [list fetch_$i/Data_m_axi_ins_port load_$i/Data_m_axi_data_port compute_$i/Data_m_axi_uop_port \
-                   compute_$i/Data_m_axi_data_port store_$i/Data_m_axi_data_port] {
+  #### JO changed (2026-12-01): an RTL module's address space is named after its interface
+  set load_sp [expr {$::rtl_load ? "load_$i/m_axi_data_port" : "load_$i/Data_m_axi_data_port"}]
+  set store_sp [expr {$::rtl_store ? "store_$i/m_axi_data_port" : "store_$i/Data_m_axi_data_port"}]
+  foreach sp [list fetch_$i/Data_m_axi_ins_port $load_sp compute_$i/Data_m_axi_uop_port \
+                   compute_$i/Data_m_axi_data_port $store_sp] {
     create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces $sp] \
       [get_bd_addr_segs processing_system/SAXIGP${gp}/HP${i}_DDR_LOW] SEG_HP${i}_DDR_LOW
   }

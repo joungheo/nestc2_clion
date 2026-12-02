@@ -93,7 +93,16 @@ $(error DWU=1 needs SYSTOLIC=1 (the unit is in gemm_sa))
 endif
 #IP_NAME := $(CONF)_$(NUM_EVTA)evta$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(SYSTOLIC)),_sa)$(if $(filter 1,$(ALUX)),_alux$(if $(filter 1,$(ALUX_STEP1)),1))$(if $(filter 1,$(ALUX_NOIMM)),_ni)$(if $(filter 1,$(ALUMUL)),_amul)$(if $(filter 1,$(ALUBC)),_bc)
 IP_NAME := $(CONF)_$(NUM_EVTA)evta$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(SYSTOLIC)),_sa)$(if $(filter 1,$(ALUX)),_alux$(if $(filter 1,$(ALUX_STEP1)),1))$(if $(filter 1,$(ALUX_NOIMM)),_ni)$(if $(filter 1,$(ALUMUL)),_amul)$(if $(filter 1,$(ALUBC)),_bc)$(if $(filter 1,$(DWU)),_dw)
-BUILD_NAME := $(IP_NAME)$(if $(FREQ),_$(FREQ)mhz)$(if $(BUILD_TAG),_$(BUILD_TAG))
+#### JO added (2026-12-01, docs/evta_dma.md): DMA=1 -> the RTL load module of vta-hw-zcu102-systolic (rtl/load_dma.v) in every
+#### EVTA, DMA=2 -> also the RTL store (rtl/store_dma.v); "_dma" / "_dma2" in the Vivado build name (the HLS IPs are the same)
+DMA ?= 0
+ifneq ($(filter 10 20,$(DMA)$(SYSTOLIC)),)
+$(error DMA=1/2 needs SYSTOLIC=1)
+endif
+#BUILD_NAME := $(IP_NAME)$(if $(FREQ),_$(FREQ)mhz)$(if $(BUILD_TAG),_$(BUILD_TAG))
+BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(FREQ),_$(FREQ)mhz)$(if $(BUILD_TAG),_$(BUILD_TAG))
+export VTA_RTL_LOAD := $(if $(filter 1 2,$(DMA)),1,0)
+export VTA_RTL_STORE := $(if $(filter 2,$(DMA)),1,0)
 export VTA_SYSTOLIC := $(SYSTOLIC)
 export VTA_ALUX := $(ALUX)
 export VTA_ALUX_NOIMM := $(ALUX_NOIMM)

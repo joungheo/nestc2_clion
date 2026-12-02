@@ -2,7 +2,8 @@
 
 <style>table { border-collapse: collapse; } th, td { border: 1px solid #888; padding: 3px 6px; }</style>
 
-EVTA의 load 모듈을 HLS에서 RTL로 바꿔, DMA 행 사이의 기다림을 없앤다. 명령 형식, token, SRAM 내용은 그대로라 vtalib과 컴파일러는 바뀌지 않는다.
+EVTA의 load / store 모듈을 HLS에서 RTL로 바꿔, DMA 행 사이의 기다림을 없앤다. 명령 형식, token, SRAM / DRAM 내용은 그대로라 vtalib과 컴파일러는 바뀌지 않는다.
+§7은 vtalib의 uop LOAD 합치기, §8은 EVTA 4개 bitstream과 HP 포트 QoS다. 코드 설명: [evta_dma_code_review.md](evta_dma_code_review.md).
 
 ## 1. 왜
 
@@ -160,11 +161,56 @@ PERF=1 ROWB=256 ROWS=256 LAT=100 vta-hw-zcu102-systolic/hardware/xilinx/rtl/tb/r
 | DeiT-tiny | 36.82 → 35.23 | 36.14 → 34.39 | −1.75 |
 
 - HLS bitstream에서도 줄지만 `_dma2`에서 더 준다. load / store가 덜 막히니 compute 모듈 안의 기다림이 그대로 드러나 있었기 때문이다.
+- **multi4** (기본 bitstream `..._4evta_sa_amul_dw_400mhz_hp304_rq.bin`, PC cross build `build_pc_m4_sysuop`, 4 copy lockstep, 2번 번갈아 잼): fps는 4 copy 합.
+
+| 모델 | 끔<br>fps | 켬<br>fps | 변화<br>% |
+|---|---|---|---|
+| Resnet18 | 174.7 | 175.7 | +0.6 |
+| Resnet50 | 62.8 | 63.5 | +1.1 |
+| Resnet50Tv | 63.0 | 63.9 | +1.4 |
+| VGG16 CIFAR-10 | 511.6 | 514.4 | +0.5 |
+| MobileNetV2Tf | 297.4 | **303.9** | +2.2 |
+| DeiT-tiny | 45.2 | 46.0 | +1.8 |
+
+  - 결과: 4 copy의 conv dump 전체의 hash 묶음이 켬 / 끔에서 같다(6개 모델). multi4에서는 `EVTA_DUMP_CONV`의 번호를 4 copy가 같이 세서 파일 이름과 내용의 짝이 실행마다 바뀐다. 이름별로 비교하면 같은 실행 파일끼리도 다르게 나온다(Resnet50Tv 212개 중 112개).
 - acc(bias) LOAD는 아직 그대로다(Resnet50 0.41, MobileNetV2Tf 0.43, DeiT 0.37 ms).
 
-## 8. 남은 것
+## 8. EVTA 4개 (multi4 `_dma2`)와 HP 포트 QoS (2026-12-01 / 02)
+
+- **bitstream:** `vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_amul_dw_dma2_396mhz_hp333_rq.bin`. multi4 `_amul_dw`에 EVTA마다 RTL load / store(`make bin ... DMA=2`).
+  - 400 MHz는 y219 흐름(다시 배선, 배선 뒤 최적화)까지 WNS −0.024 ns였다. 배치 · 배선은 그대로 두고 PLL 배수만 바꿔(`mmcm_set.tcl rso_mdma2.dcp mm_mdma2 11.875`) 395.8 MHz, WNS +0.002 ns. HP 포트는 333 MHz.
+  - LUT 179.1k, BRAM 568, DSP 1412. 보드 보관: `bit/evta_multi4_amul_dw_dma2_396MHz_261201/`. **multi4 기본(`SYS_BIN`)은 12-02부터 이것이다.**
+- **문제:** 4 copy를 같이 돌리면 VGG16만 `_amul_dw`보다 느렸다(514 → 484 fps). 1 copy는 7.04 → 4.93 ms로 빨랐다.
+- **원인:** DDR controller의 포트 몫이다.
+  - ZynqMP DDR controller는 포트 3(HP0), 4(HP1과 HP2가 같이 씀), 5(HP3)를 돌아가며 받는다. 보드의 설정은 세 포트가 같다(`PCFGR` 0x200f, AFI QoS 모두 7).
+  - DDR이 꽉 차면 EVTA 0과 3은 포트 하나씩, EVTA 1과 2는 포트 하나의 절반씩을 받는다.
+  - RTL load는 burst를 16개까지 미리 보내므로, VGG16의 weight가 큰 층(run 하나에 1.1–2.3 MB)에서 EVTA마다 약 3 GB/s를 요구한다. 그 층에서 EVTA 1과 2의 run이 EVTA 0과 3의 2배까지 걸렸다(run 8: 758 / 1526 / 1579 / 763 us, `EVTA_REPLAY_LOG=2`).
+  - lockstep을 끄고 돌려도 4 copy는 8.2 ms였다. 남은 run이 가장 늦은 copy를 기다리기 때문이다.
+  - HLS load(`_amul_dw`)는 요구가 작아 차이가 4 %였다.
+  - 2 copy로 확인했다(`MULTI_MASK`, 1장 ms): EVTA 0 + 3은 4.96(1 copy와 같음), EVTA 1 + 2는 5.56. `_amul_dw`는 7.08 / 7.32.
+- **고친 것:** vtalib-zcu102-systolic `lib/zcu102/pynq_driver.cc` `SetAfiQos`. EVTA를 열 때 HP 포트 AFI(AFIFM2–5)의 읽기 / 쓰기 QoS를 쓴다.
+  - EVTA 3개 이상인 bitstream에서는 HP0 / HP3 = 0, HP1 / HP2 = 7, 그 밖에는 7, 7, 7, 7(부팅 때 값)이다.
+  - QoS 0–3은 DDR controller의 낮은 우선순위 줄(LPR)로 간다(`PCFGQOS0` 경계 3). 7은 정해진 시간을 넘게 기다리면 높은 우선순위가 되는 줄(VPR)로 간다.
+  - `EVTA_AFI_QOS=<hp0>,<hp1>,<hp2>,<hp3>`이면 그 값을 쓰고, `EVTA_AFI_QOS=keep`이면 레지스터를 건드리지 않는다.
+  - 레지스터는 프로세스가 끝나도 남는다. 그래서 새 vtalib 실행 파일은 모두 자기 bitstream에 맞는 값을 쓴다.
+- **보드:** PC cross build `build_pc_m4_sysuop`(새 vtalib). 4 copy lockstep, fps는 4 copy 합. 다른 사용자의 작업이 겹친 회차를 빼고 깨끗한 2번의 평균이다.
+  - conv dump의 hash 묶음은 6개 모델 모두 `_amul_dw`와 같다.
+
+| 모델 | `_amul_dw`<br>fps | `_dma2`<br>QoS 전<br>fps | `_dma2`<br>QoS 후<br>fps | `_amul_dw` 대비<br>% |
+|---|---|---|---|---|
+| Resnet18 | 175.7 | 182.4 | 182.9 | +4.1 |
+| Resnet50 | 63.6 | 69.8 | 69.7 | +9.5 |
+| Resnet50Tv | 64.0 | 70.1 | 70.1 | +9.5 |
+| VGG16 CIFAR-10 | 527.0 | 483.6 | **590.0** | **+11.9** |
+| MobileNetV2Tf | 305.9 | 331.6 | **340.4** | +11.3 |
+| DeiT-tiny | 46.3 | 46.0 | 46.4 | +0.1 |
+
+- `_amul_dw` 열도 새 vtalib(QoS 0, 7, 7, 0)으로 잰 값이다. QoS 전의 VGG16은 514 fps였다.
+- 1 copy는 QoS와 상관없다(VGG16 4.93 ms 그대로).
+
+## 9. 남은 것
 
 - DeiT가 느려진 원인 확인(MAX_OUT 4 / 8, compute LOAD 우선).
 - compute 모듈의 uop / bias LOAD도 RTL로.
 - `BANK_REG=1`(SRAM bank마다 레지스터 한 단, `VTA_DMA_BANKREG=1`): 원래 전략으로 빌드했지만 compute 안 net 10개의 배선 충돌로 실패했다. 기본은 꺼짐.
-- EVTA 4개 bitstream에 넣기.
+- multi4: EVTA 2를 HPC 포트(DDR 포트 1 / 2, CCI 경유)로 옮기면 포트 4의 공유 자체가 없어진다(bitstream 다시 빌드).

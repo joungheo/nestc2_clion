@@ -15,6 +15,7 @@
 #include <string>
 #include <ctime>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace vta {
@@ -274,6 +275,7 @@ class CommandQueue {
 
     //#### JO added (2026-11-01): EVTA_STORE_SENTINEL=1 fills the DRAM the STOREs of this run write with 0xA5 first
     StoreSentinelFill();
+    XclipEmu(insn_queue_.data(), insn_queue_.count());   //#### JO added (2026-12-01)
     if (PreRunAt() == 0) PreRunWait();
     //printf("[Synchronize] device run. device=%p", device_);
     int timeout = VTADeviceRun(
@@ -917,6 +919,7 @@ class CommandQueue {
       double ta = ct ? CallTimeNow() : 0;
       if (seg_hook_ && s == 0) seg_hook_(seg_hook_ctx_, g.tag);
       double th = ct ? CallTimeNow() : 0;
+      XclipEmu(g.insn, g.count);   //#### JO added (2026-12-01)
       VTADeviceRunStart(device_, g.insn_phy, g.count);
       double ts = ct ? CallTimeNow() : 0;
       if (seg_hook_ && s + 1 < r.segs.size()) seg_hook_(seg_hook_ctx_, r.segs[s + 1].tag);
@@ -1155,6 +1158,60 @@ class CommandQueue {
     *first = (uint64_t)m.dram_base * eb;
     *last = *first + ((uint64_t)(m.y_size ? m.y_size - 1 : 0) * m.x_stride + m.x_size) * eb;
   }
+  //#### JO added (2026-12-01, docs/evta_fusion_gemm_design.md §2): EVTA_XCLIP_EMU=1 emulates the pixel-packing GEMM, whose x
+  //#### (inp) operand is -127..127: before each run every byte -128 in the DRAM rows of its inp LOADs becomes -127 (through
+  //#### /dev/mem, after the flushes; accuracy runs only, slow). The weights are not touched. An inp LOAD that reads what a
+  //#### STORE of the same run writes is not covered (counted, EVTA_XCLIP_EMU=2 prints the count per run).
+  void XclipEmu(const void *insns, uint32_t n) {
+    static const int on = getenv("EVTA_XCLIP_EMU") ? atoi(getenv("EVTA_XCLIP_EMU")) : 0;
+    if (!on) return;
+    const VTAMemInsn *in = reinterpret_cast<const VTAMemInsn *>(insns);
+    uint64_t lo = ~0ull, hi = 0, f, l, slo = ~0ull, shi = 0;
+    for (uint32_t i = 0; i < n; i++) {
+      if (!in[i].x_size || !in[i].y_size) continue;
+      if (in[i].opcode == VTA_OPCODE_LOAD && in[i].memory_type == VTA_MEM_ID_INP) {
+        MemSpan(in[i], &f, &l); lo = std::min(lo, f); hi = std::max(hi, l);
+      } else if (in[i].opcode == VTA_OPCODE_STORE) {
+        MemSpan(in[i], &f, &l); slo = std::min(slo, f); shi = std::max(shi, l);
+      }
+    }
+    if (hi <= lo) return;
+    if (xclip_fd_ < 0) xclip_fd_ = open("/dev/mem", O_RDWR | O_SYNC);
+    CHECK(xclip_fd_ >= 0) << "EVTA_XCLIP_EMU: /dev/mem";
+    uint64_t pg = getpagesize(), base = lo & ~(pg - 1), len = hi - base;
+    void *mp = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, xclip_fd_, base);
+    CHECK(mp != MAP_FAILED) << "EVTA_XCLIP_EMU: mmap " << len;
+    volatile uint64_t *m = static_cast<volatile uint64_t *>(mp);
+    std::unordered_set<uint64_t> done;
+    uint64_t fixed = 0, after_store = 0, words = 0, nonzero = 0, minv = 0;
+    int8_t mn = 127;
+    for (uint32_t i = 0; i < n; i++) {
+      if (in[i].opcode != VTA_OPCODE_LOAD || in[i].memory_type != VTA_MEM_ID_INP || !in[i].x_size) continue;
+      MemSpan(in[i], &f, &l);
+      if (shi > slo && f < shi && l > slo) after_store++;
+      for (uint32_t y = 0; y < in[i].y_size; y++) {
+        uint64_t r = f + (uint64_t)y * in[i].x_stride * VTA_INP_ELEM_BYTES;
+        if (!done.insert(r * 65536 + in[i].x_size).second) continue;
+        for (uint64_t a = (r - base) / 8, e = a + (uint64_t)in[i].x_size * VTA_INP_ELEM_BYTES / 8; a < e; a++) {
+          uint64_t v = m[a], w = v;
+          words++;
+          if (v) nonzero++;
+          for (int b = 0; b < 64; b += 8) {
+            int8_t c = (int8_t)((w >> b) & 0xff);
+            if (c < mn) mn = c;
+            if (c == -127) minv++;
+            if (((w >> b) & 0xff) == 0x80) w = (w & ~(0xffull << b)) | (0x81ull << b);
+          }
+          if (w != v) { m[a] = w; fixed++; }
+        }
+      }
+    }
+    munmap(mp, len);
+    if (on >= 2) printf("EVTA_XCLIP_EMU: %u insns, %llu words fixed, %llu inp LOADs after a STORE of the run, words %llu nonzero %llu min %d n(-127) %llu\n", n,
+                        (unsigned long long)fixed, (unsigned long long)after_store, (unsigned long long)words,
+                        (unsigned long long)nonzero, mn, (unsigned long long)minv);
+  }
+  int xclip_fd_{-1};
   void StoreSentinelFill() {
     if (sent_map_) munmap(const_cast<uint64_t*>(sent_map_), sent_len_);
     sent_map_ = nullptr;
