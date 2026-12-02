@@ -5,11 +5,15 @@
 // gemm_sa_mx are constant per instruction and not carried with the uops).  Final acc and out equal, done / tokens too.
 // #### JO changed (2026-12-01, docs/evta_fusion_gemm_design.md §10): KS, WKO and c1 (only array 0) random per instruction in
 // the uop; inp has bytes -128, which gemm_sa_mx (XCLIP) takes as -127: the reference reads a copy with -128 -> -127.
+// #### JO changed (2026-12-02, docs/evta_fusion_gemm_design.md §11): DW = 1: both with the depthwise window unit (DWU 1) and
+// about one instruction in four a depthwise window instruction (dw bit, rows of consecutive src with the emit bit from the
+// third step of a row, the last step an emit; single steps, c1, no pair; the window carries across instructions as in both).
 // plusargs: +seed=<n> +gap=<0..99>.   usage: rtl/tb/run_gemm_sa_mx.sh [seeds] (CA=<1|2|4>)
 `timescale 1ns / 1ps
 module tb_gemm_sa_mx;
   parameter CA = 2;
   parameter XC = 1;   // gemm_sa_mx XCLIP (0: the test must fail)
+  parameter DW1 = 0;  // #### JO added (2026-12-02): DWU 1 and depthwise window instructions
   localparam N = 16, DW = 12, SW = 12, WW = 11, L_RD = 2;
   localparam NI = 256, NWB = 16, NA = 512, NINSN = 16, MAXU = 16384, NB = 2 * CA;
 
@@ -79,7 +83,7 @@ module tb_gemm_sa_mx;
     assign p_wgt_data[128*g +: 128] = p_wgt_p[g][L_RD-1];
   end endgenerate
 
-  gemm_sa #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(0)) ref_sa (
+  gemm_sa #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(DW1)) ref_sa (
     .clk(clk), .rstn(rstn), .s_uop_tdata(r_d), .s_uop_tvalid(r_v), .s_uop_tready(r_r),
     .m_done_tdata(r_dd), .m_done_tvalid(r_dv), .m_done_tready(1'b1),
     .m_g2l_tvalid(r_g2l), .m_g2l_tready(1'b1), .m_g2s_tvalid(r_g2s), .m_g2s_tready(1'b1),
@@ -89,7 +93,7 @@ module tb_gemm_sa_mx;
     .acc_wr_en(r_acc_wr_en), .acc_wr_addr(r_acc_wr_addr), .acc_wr_data(r_acc_wr_data),
     .out_wr_en(r_out_wr_en), .out_wr_addr(r_out_wr_addr), .out_wr_data(r_out_wr_data), .busy(r_busy));
 
-  gemm_sa_mx #(.PX(1), .CA(CA), .XCLIP(XC), .N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD)) dut (
+  gemm_sa_mx #(.PX(1), .CA(CA), .XCLIP(XC), .DWU(DW1), .N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD)) dut (
     .clk(clk), .rstn(rstn), .s_uop_tdata(p_d), .s_uop_tvalid(p_v), .s_uop_tready(p_r),
     .m_done_tdata(p_dd), .m_done_tvalid(p_dv), .m_done_tready(1'b1),
     .m_g2l_tvalid(p_g2l), .m_g2l_tready(1'b1), .m_g2s_tvalid(p_g2s), .m_g2s_tready(1'b1),
@@ -100,8 +104,9 @@ module tb_gemm_sa_mx;
     .out_wr_en(p_out_wr_en), .out_wr_addr(p_out_wr_addr), .out_wr_data(p_out_wr_data), .busy(p_busy));
 
   // ---------------- program ----------------
-  integer seed0, seed, gap, k, i, n, L, w, rs, bi, dst, src, pr, nl, b, jj, ii, KS, WKO, nx, xi, c1, ncx;
+  integer seed0, seed, gap, k, i, n, L, w, rs, bi, dst, src, pr, nl, b, jj, ii, KS, WKO, nx, xi, c1, ncx, dwi, ndw, em, rl;
   reg [23:0] rq;
+  reg [1:0] tk2;
   function integer rnd(input integer lo, input integer hi);
     rnd = lo + ($unsigned($random(seed)) % (hi - lo + 1));
   endfunction
@@ -136,10 +141,31 @@ module tb_gemm_sa_mx;
       if (k >= NA - 16 && k % NB != 0) acc_init[k] = acc_init[k - k % NB];   // bias rows: NB copies (vtalib biasRep4, 2026-12-02)
       r_acc[k] = acc_init[k]; p_acc[k] = acc_init[k]; r_out[k] = 0; p_out[k] = 0;
     end
-    nru = 0; npu = 0; nl = 0; ncx = 0;
+    nru = 0; npu = 0; nl = 0; ncx = 0; ndw = 0;
     for (n = 0; n < NINSN; n = n + 1) begin
       KS = 2 + NB * rnd(1, 4); WKO = rnd(1, 3); c1 = (rnd(0, 3) == 0); ncx = ncx + c1;
       w  = rnd(0, NWB - 1 - (CA - 1) * WKO);
+      dwi = DW1 && (rnd(0, 3) == 0);              // depthwise window instruction
+      if (dwi) begin
+        ndw = ndw + 1; c1 = 1;
+        rq = 0;
+        if (rnd(0, 1)) begin rq[0] = 1; rq[2:1] = rnd(0, 2); rq[7:3] = rnd(0, 12); rq[15:8] = rnd(-128, -1); rq[23:16] = rnd(0, 127); end
+        L = 0;
+        for (b = rnd(1, 3); b > 0; b = b - 1) begin   // rows: rl steps over consecutive src, emits from the third
+          rl = rnd(3, 12); src = rnd(0, NI - 1 - rl); dst = rnd(0, NA - 18 - rl);
+          for (k = 0; k < rl; k = k + 1) begin
+            em = k >= 2 && (k == rl - 1 || rnd(0, 3) != 0);
+            tk2 = (b == 1 && k == rl - 1) ? rnd(0, 3) : 0;
+            pu[npu] = {WKO[WW-1:0], KS[DW-1:0], 1'b1, 1'b0, em[0], 1'b1, rq, 1'b0,
+                       tk2, L == 0, b == 1 && k == rl - 1, 1'b0, w[WW-1:0],
+                       src[SW-1:0] + k[SW-1:0], dst[DW-1:0] + k[DW-1:0]};
+            ru[nru] = pu[npu][67:0];
+            npu = npu + 1; nru = nru + 1; L = L + 1;
+          end
+        end
+        nl = nl + 1;
+        continue;
+      end
       rs = (rnd(0, 3) == 0);                      // reset instruction
       bi = rs && rnd(0, 1);                       // bias reset
       rq = 0;
@@ -200,9 +226,9 @@ module tb_gemm_sa_mx;
         if (bad_out <= 3) $display("out[%0d] px %h ref %h", k, p_out[k], r_out[k]);
       end
     end
-    $display("RESULT %0s CA %0d c1 insns %0d seed %0d: acc_wrong %0d out_wrong %0d | uops ref %0d mx %0d, cycles ref %0d mx %0d | done %0d/%0d tokens g2l %0d/%0d g2s %0d/%0d",
+    $display("RESULT %0s CA %0d c1 insns %0d dw insns %0d seed %0d: acc_wrong %0d out_wrong %0d | uops ref %0d mx %0d, cycles ref %0d mx %0d | done %0d/%0d tokens g2l %0d/%0d g2s %0d/%0d",
       (bad_acc == 0 && bad_out == 0 && r_done == p_done && r_ng2l == p_ng2l && r_ng2s == p_ng2s) ? "PASS" : "FAIL",
-      CA, ncx, seed0, bad_acc, bad_out, nru, npu, cr1 - cr0 + 1, cpx1 - cpx0 + 1, p_done, r_done, p_ng2l, r_ng2l, p_ng2s, r_ng2s);
+      CA, ncx, ndw, seed0, bad_acc, bad_out, nru, npu, cr1 - cr0 + 1, cpx1 - cpx0 + 1, p_done, r_done, p_ng2l, r_ng2l, p_ng2s, r_ng2s);
     $finish;
   end
 endmodule

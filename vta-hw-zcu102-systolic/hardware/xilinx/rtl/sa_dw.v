@@ -11,7 +11,8 @@
 `timescale 1ns / 1ps
 module sa_dw #(
   parameter N = 16,
-  parameter PW = 20
+  parameter PW = 20,
+  parameter D = 29                   // #### JO added (2026-12-02): a+4 -> a+4+D; 30 in gemm_sa_mx (sa_array_px is one cycle longer)
 ) (
   input  wire              clk,
   input  wire              rst,
@@ -52,7 +53,6 @@ module sa_dw #(
   endgenerate
 
   // ---------------- products (a+3), sums (a+4) ----------------
-  localparam D = 29;                 // a+4 -> a+33
   reg  signed [15:0] p0 [0:N-1];
   reg  signed [15:0] p1 [0:N-1];
   reg  signed [15:0] p2 [0:N-1];

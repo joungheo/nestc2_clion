@@ -91,11 +91,12 @@ endif
 #### 2026-12-01: DMA=2 -> also the RTL store module (rtl/store_dma.v, VTA_RTL_STORE), "_dma2"
 DMA ?= 0
 #### JO added (2026-12-01, docs/evta_fusion_gemm_design.md §10): GEMM=p2c2 -> gemm_sa_mx (two pixels per DSP x two arrays, 4 x the
-#### MACs), the HLS compute with VTA_SA_MX ("_p2c2" in the IP name); needs SYSTOLIC=1, DMA=2, no DWU
+#### MACs), the HLS compute with VTA_SA_MX ("_p2c2" in the IP name); needs SYSTOLIC=1, DMA=2
+#### 2026-12-02: DWU=1 allowed (sa_dw beside array 0 of gemm_sa_mx, docs/evta_fusion_gemm_design.md §11)
 GEMM ?=
 ifeq ($(GEMM),p2c2)
-ifneq ($(SYSTOLIC)$(DMA)$(DWU),120)
-$(error GEMM=p2c2 needs SYSTOLIC=1 DMA=2 DWU=0)
+ifneq ($(SYSTOLIC)$(DMA),12)
+$(error GEMM=p2c2 needs SYSTOLIC=1 DMA=2)
 endif
 endif
 ifneq ($(filter 10 20,$(DMA)$(SYSTOLIC)),)

@@ -21,6 +21,12 @@
 
 ---
 
+### 2026-12-02 ubuntu2 — `_amul_dw_p2c2` bitstream 391.7 MHz(DWU + GEMM 4배), vtalib-systolic depthwise uop 픽셀 순서, 2-clock GEMM OOC
+- **바뀐 것:** vtalib-systolic `VTABundle.cpp` `gemmMxnRow`: `_p2c2`에서 큰 tile의 depthwise uop를 픽셀 순서로(픽셀 쌍이 됨; `EVTA_MXN_ROW=0` = 옛 순서). MobileNetV2Tf 12.37 ms(`_alux3_p2c2`, 전 13.51). RTL `gemm_sa_mx.v` `DWU`, `sa_dw.v` `D`, `vta.cc`, Makefile `GEMM=p2c2 DWU=1`. 새 `rtl/syn/ooc_gemm_2clk.*`. [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §10.7, §11, [evta_gemm_2clk.md](evta_gemm_2clk.md).
+- **다른 쪽이 할 일:**
+  - `실행 파일 다시 빌드`: systolic vtalib을 쓰는 build dir(`_p2c2` bitstream에서만 동작이 바뀐다).
+  - `bitstream`: 보드 `bit/evta_single_amul_dw_p2c2_dma2_392MHz_261202/`, `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_p2c2_dma2_392mhz_rq.bin`(기본 아님, `BIN=`). Resnet18 11.05, Resnet50 38.38, MobileNetV2Tf 11.08 ms, DeiT 74.53 ms(ALU 확장 없음).
+
 ### 2026-12-02 ubuntu2 — GEMM 4배(`GEMM=p2c2`) single bitstream 333 MHz, vtalib-systolic 픽셀 쌍 / bias 4벌, 코드 리뷰 문서 2개
 - **바뀐 것:** HLS `vta.cc` `VTA_SA_MX`, RTL `gemm_sa_mx.v` / `sa_ctrl_px.v` / `sa_rmw.v`(`BFWD`) / 새 `sa_mem_mx.v`, `gemm_sa_mx_bd.v`, Makefile `GEMM=p2c2`, `vivado.tcl`. vtalib-systolic: `uop_kernel.h` `PairPixels`(uop bit 62), `VTABundle.cpp` `evtaP2c2` / `biasRep4` / KS % 4 == 2, `cmd_queue.h` `XclipEmu`(`EVTA_XCLIP_EMU`). 이름에 `_p2c2`가 없는 bitstream에서는 동작이 그대로다(uop의 쓰지 않는 bit를 0으로 채운 것만 다름). 설계와 빌드 기록 [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §10, 코드 [evta_p2c2_code_review.md](evta_p2c2_code_review.md), [evta_dma_code_review.md](evta_dma_code_review.md).
 - **다른 쪽이 할 일:**

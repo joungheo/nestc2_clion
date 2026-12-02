@@ -285,7 +285,10 @@ if {$systolic} {
   if {$sa_mx} {
   #### JO added (2026-12-01): gemm_sa_mx_bd; uop = VTA_SA_UOP_B + 34 + DW + WW bits (vta.h VTA_SA_MX), TDATA in bytes
   set gemm_sa_0 [ create_bd_cell -type module -reference gemm_sa_mx_bd gemm_sa_0 ]
-  set_property -dict [ list CONFIG.DW $sa_dw CONFIG.SW $sa_sw CONFIG.WW $sa_ww CONFIG.CA 2 CONFIG.LS 2 \
+  #### JO changed (2026-12-02): + CONFIG.DWU (Makefile DWU=1 with GEMM=p2c2; the uop already has the dw / emit bits)
+  set sa_mx_dwu [expr {[info exists ::env(VTA_DWU)] && $::env(VTA_DWU) eq "1" ? 1 : 0}]
+  puts "gemm_sa_mx depthwise window unit (DWU) $sa_mx_dwu"
+  set_property -dict [ list CONFIG.DW $sa_dw CONFIG.SW $sa_sw CONFIG.WW $sa_ww CONFIG.CA 2 CONFIG.LS 2 CONFIG.DWU $sa_mx_dwu \
     CONFIG.UB [expr {(($sa_dw + $sa_sw + $sa_ww + 34 + $sa_dw + $sa_ww + 7) / 8) * 8}] ] $gemm_sa_0
   connect_bd_intf_net [get_bd_intf_pins compute_0/acc_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/hls_acc_a]
   connect_bd_intf_net [get_bd_intf_pins compute_0/acc_mem_V_PORTB] [get_bd_intf_pins gemm_sa_0/hls_acc_b]

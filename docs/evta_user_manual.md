@@ -258,7 +258,7 @@ make bin SYSTOLIC=1 ALUX=3 FREQ=400 JOBS=4 IMPL_STRATEGY=Performance_ExplorePost
 | `DMA=1` / `DMA=2` | 0 | systolic: load(`1`, `_dma`) / load와 store(`2`, `_dma2`)를 RTL DMA 모듈로(`rtl/load_dma.v`, `store_dma.v`; HLS IP는 같음). single, multi4. [evta_dma.md](evta_dma.md) |
 | 환경 `VTA_DMA_MAXOUT` | 16 | RTL load / store의 날아가는 burst 수 |
 | 환경 `VTA_FENCE_EDGE=1` | 0 | single: 결함 행 fence의 맨 윗줄 SLICE Y218에 logic을 놓지 않는다. `DMA=2`는 이것 없이 배선이 실패했다 |
-| `GEMM=p2c2` | 없음 | single systolic: GEMM 4배(`gemm_sa_mx`, 픽셀 2 × 배열 2, `_p2c2`). `SYSTOLIC=1 DMA=2 DWU=0`이 필요. [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §10 |
+| `GEMM=p2c2` | 없음 | single systolic: GEMM 4배(`gemm_sa_mx`, 픽셀 2 × 배열 2, `_p2c2`). `SYSTOLIC=1 DMA=2`가 필요. `DWU=1`이면 DWU를 배열 0 옆에(`_amul_dw_p2c2`, 2026-12-02). [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §10, §11 |
 | `FREQ=<MHz>` | copy 기본값 | EVTA PLL 클럭(dir 이름에 `_<FREQ>mhz`) |
 | 환경 `VTA_HP_FREQ` | 333 | 333 MHz보다 높게 빌드할 때 HP 포트 쪽 클럭(`hp_pll`). PS8 HP 포트는 333 MHz가 한계다 |
 | `PROFILE=1` | 0 | compute 카운터와 AXI perf monitor(`_prof`). 보드에서는 vtalib `-DNESTC_EVTA_PROFILE_AXI_MONITOR=ON`과 같이 쓴다 |
@@ -318,7 +318,7 @@ sudo cp /home/xilinx/JO/npuprg/bit/<목적>_<YYMMDD>/vtahw_<dir>.bin /lib/firmwa
   - 이름 조각(`_amul`, `_amul_bc`, `_rq2`, `_hp322` …)의 뜻: [evta_isa_ext.md](evta_isa_ext.md) §5 "bitstream 이름 읽는 법".
 - **RTL DMA (2026-11-30 ~ 12-02, [evta_dma.md](evta_dma.md)):** single `..._sa_alux3_dma_400mhz_rq.bin`(load만), `..._sa_alux3_dma2_400mhz_rq.bin`(load + store; Resnet50 59.29 → 54.75 ms).
   single 기본은 아직 `_alux3`다. multi4는 2026-12-02부터 `..._4evta_sa_amul_dw_dma2_396mhz_hp333_rq.bin`이 기본이다(395.8 MHz, HP 333 MHz; vtalib-systolic의 HP 포트 QoS와 짝, §8).
-- **GEMM 4배 (2026-12-02, [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §10):** single `..._sa_alux3_p2c2_dma2_333mhz_rq.bin`. Resnet18 22.92 → 12.24 ms, DeiT 34.42 → 39.00 ms. 기본은 아니다(`BIN=`).
+- **GEMM 4배 (2026-12-02, [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §10):** single `..._sa_alux3_p2c2_dma2_333mhz_rq.bin`. Resnet18 22.92 → 12.24 ms, DeiT 34.42 → 39.00 ms. 기본은 아니다(`BIN=`). DWU + `_amul` 판 `..._sa_amul_dw_p2c2_dma2_392mhz_rq.bin`(391.7 MHz, §11): Resnet18 11.05, MobileNetV2Tf 11.08 ms, DeiT는 ALU 확장이 없어 74.5 ms.
 - **최종판은 아니다.** 다음 판의 후보(RQ ALU 연산, multi4 ALU 확장, KV260)가 있다.
 - **짝이 되는 vtalib:** `_alux3`의 기능은 `vtalib-zcu102-systolic` commit `8191320`(11-15) 뒤로 빌드한 실행 파일만 쓴다. 보드의 `build_sys` / `build_multievtax4_sys`는 11-26에 다시 빌드했다(`38e3da6`).
 - 판마다 날짜, 클럭, 더한 기능, WNS, 지금 소스와의 관계: [evta_isa_ext.md](evta_isa_ext.md) §5.1.
@@ -966,6 +966,7 @@ diff -r /tmp/dumpA /tmp/dumpB && echo same; sudo rm -rf /tmp/dumpA /tmp/dumpB   
 | `EVTA_RUN_TIMEOUT_MS` | 5000 | run 하나가 이 시간을 넘으면 모든 EVTA 상태와 명령을 `/tmp/evta_hang_*`에 남기고 exit 5. `0`은 무제한 |
 | `EVTA_NO_BIT_CHECK=1` | 0 | 올라간 bitstream의 EVTA 수 검사를 건너뛴다(위험: EVTA 수가 모자라면 SError) |
 | `EVTA_P2C2=0\|1` | bitstream 이름(`_p2c2`) | systolic: GEMM 4배 bitstream용 uop(픽셀 쌍 bit 62, KS % 4 == 2, bias 4벌). 그 bitstream에서 `0`이면 bias reset 결과가 틀린다 |
+| `EVTA_MXN_ROW=0\|1` | 1 | systolic `_p2c2`: 큰 tile의 depthwise(stride 1) uop를 픽셀 순서로 내어 픽셀 쌍을 짓게 한다. `0` = 옛 순서. [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §10.7 |
 | `EVTA_XCLIP_EMU=1` / `2` | 0 | systolic: run마다 inp LOAD가 읽는 DRAM의 −128을 −127로(GEMM 4배의 x 제한 흉내, 정확도 측정용, 느림). `2`는 run마다 센 수를 출력 |
 | `EVTA_UOP_MERGE=0` | 1 | systolic: 이어지는 uop LOAD를 앞 LOAD에 합치는 것을 끔([evta_dma.md](evta_dma.md) §7) |
 | `EVTA_AFI_QOS=<hp0>,<hp1>,<hp2>,<hp3>` / `keep` | EVTA 3개 이상: 0,7,7,0, 그 밖: 7,7,7,7 | HP 포트 AFI의 읽기 / 쓰기 QoS(vtalib-systolic). HP1 / HP2가 DDR 포트를 같이 써서 multi4에서 EVTA 1 / 2가 굶는 것을 막는다([evta_dma.md](evta_dma.md) §8). `keep`은 레지스터를 건드리지 않는다 |

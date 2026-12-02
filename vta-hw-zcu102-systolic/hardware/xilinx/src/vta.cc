@@ -410,6 +410,9 @@ bool gemm_sa_issue(
   //#### A uop with bit VTA_UOP_PAIR is a pixel pair (vtalib: the second pixel is dst + 1, src + 1, the same wgt).
   bool cpair = insn.iter_out >= 2 && (insn.iter_out & 1) == 0 && (insn.dst_factor_out & 3) == 2 &&
                (insn.reset_reg ? (!insn.bias_reset || insn.src_factor_out == 4) : insn.src_factor_out == 0);
+#ifdef VTA_DWU
+  cpair = cpair && !insn.dw_win;   //#### JO added (2026-12-02): a depthwise window step is a single step of array 0 (sa_dw)
+#endif
   int ostep = cpair ? 2 : 1;
   acc_idx_T dst_offset_out = 0;
   inp_idx_T src_offset_out = 0;
@@ -449,6 +452,11 @@ bool gemm_sa_issue(
         u[VTA_SA_C1] = !cpair;
         u.range(VTA_SA_KS + VTA_LOG_ACC_BUFF_DEPTH - 1, VTA_SA_KS) = cpair ? (acc_idx_T) insn.dst_factor_out : (acc_idx_T) 0;
         u.range(VTA_SA_WKO + VTA_LOG_WGT_BUFF_DEPTH - 1, VTA_SA_WKO) = cpair ? (wgt_idx_T) insn.wgt_factor_out : (wgt_idx_T) 0;
+#ifdef VTA_DWU
+        //#### JO added (2026-12-02, docs/evta_fusion_gemm_design.md §11): the depthwise window bits as without VTA_SA_MX
+        u[VTA_SA_DW] = insn.dw_win;
+        u[VTA_SA_DW + 1] = uop[VTA_UOP_DW_EMIT];
+#endif
         gemm_uop.write(u);
       }
       dst_offset_in += insn.dst_factor_in;
@@ -535,6 +543,11 @@ void gemm_sa_csim(
       wgt_idx_T wi = u.range(VTA_SA_UOP_B - 1, VTA_LOG_ACC_BUFF_DEPTH + VTA_LOG_INP_BUFF_DEPTH);
       inp_T x[VTA_BATCH][VTA_BLOCK_IN];
       read_tensor<bus_T, inp_T, inp_idx_T, VTA_BUS_WIDTH, VTA_INP_WIDTH, VTA_BATCH, VTA_BLOCK_IN>(si, inp_mem, x);
+#ifdef VTA_SA_MX
+      //#### JO added (2026-12-02): gemm_sa_mx gives sa_dw the clipped inp (XCLIP), as its arrays
+      if (!(getenv("VTA_SA_NOXCLIP") && atoi(getenv("VTA_SA_NOXCLIP")) != 0))
+        for (int j = 0; j < VTA_BLOCK_IN; j++) if (x[0][j] == -128) x[0][j] = -127;
+#endif
       for (int j = 0; j < VTA_BLOCK_IN; j++) { win[0][j] = win[1][j]; win[1][j] = win[2][j]; win[2][j] = x[0][j]; }
       if (u[VTA_SA_DW + 1]) {
         wgt_T w[VTA_BLOCK_OUT][VTA_BLOCK_IN];

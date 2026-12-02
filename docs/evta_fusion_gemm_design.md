@@ -3,7 +3,7 @@
 <style>table { border-collapse: collapse; } th, td { border: 1px solid #888; padding: 3px 6px; }</style>
 
 GEMM을 4배로 키우는 것과 여러 층을 on-chip에서 이어 돌리는 것(층 묶기)을 한 설계로 정한다. §1–§9는 무엇을 고르고 어떤 순서로 만들지 정한 설계안이다.
-§10은 B(GEMM 4배를 single EVTA에)를 실제로 만든 기록이다. 2026-12-02에 333 MHz bitstream이 보드에서 통과했다(Resnet18 1장 22.92 → 12.24 ms, §10.5). 코드 설명은 [evta_p2c2_code_review.md](evta_p2c2_code_review.md)에 있다.
+§10은 B(GEMM 4배를 single EVTA에)를 실제로 만든 기록이다. 2026-12-02에 333 MHz bitstream이 보드에서 통과했다(Resnet18 1장 22.92 → 12.24 ms, §10.5). §11은 DWU와 `_amul`을 함께 넣은 391.7 MHz 판이다(Resnet18 11.05, MobileNetV2Tf 11.08 ms). 코드 설명은 [evta_p2c2_code_review.md](evta_p2c2_code_review.md)에 있다.
 
 ## 0. 목표와의 관계
 
@@ -311,3 +311,76 @@ vtalib-zcu102-systolic/tests/fusion_plan.py --rule group --move free --pc 1x1,2x
 - 클럭: 400 MHz는 HLS compute 경로의 혼잡이 막는다. compute의 loop / tensor 경로에 레지스터를 넣거나, 결함 행 위쪽까지 쓰는 multi4식 Y219 흐름이 필요하다.
 - multi4: EVTA마다 배열 2벌은 LUT가 모자라다(§2). 픽셀 packing만(EVTA당 LUT 약 +6k) 넣는 것을 본다.
 - 층 묶기(§9)는 GEMM이 커진 지금 더 큰 몫이다.
+
+### 10.7 depthwise uop를 픽셀 순서로 (vtalib, 2026-12-02)
+
+- **문제:** depthwise 3×3의 tile이 크면(KH · th · tw > `GEMM_UOP_BUFF_DEPTH` / 4 = 2,048) vtalib가 옛 순서 `gemmop_mxn_old`를 쓴다. 그 순서는 uop 안에서 한 픽셀의 tap(ky, kx)을 먼저 돈다. 그래서 이어지는 두 uop가 dst + 1 / src + 1이 아니고, `PairPixels`가 짝을 하나도 짓지 못했다. depthwise는 src 간격이 입력 tile이라 채널 쌍도 안 된다(§10.2). 결국 배열 0의 픽셀 하나로만 돌았다.
+- **고침:** `VTABundle.cpp` `gemmMxnRow`. 바깥 loop = kernel(dst + outKF, src + in_kernel_factor, wgt + KH·KW), 안쪽 loop = tile 행(dst + tile_w, src + stride_h · in_tile_w), uop = ky × kx × x. 이어지는 uop가 x + 1이라 짝이 된다.
+- **조건:** `_p2c2` bitstream, depthwise(`in_kernel_factor_ > 0`), stride 1, tile 폭 2 이상, KH · KW · tw ≤ 2,048. VGG16의 큰 tile 3×3 conv에도 켰더니 0.3–2 % 느려져서 depthwise만으로 좁혔다. `EVTA_MXN_ROW=0`이면 옛 순서다.
+- **결과** (B = `_alux3_p2c2_dma2` 333 MHz, `run_prof.sh -n 25` 2번 평균): 7개 모델 conv dump가 옛 순서와 모두 같다. MobileNetV2Tf 13.51 → 12.37 ms, MobileNetV2 13.48 → 12.36 ms. 나머지 모델은 그대로다.
+
+## 11. `_amul_dw_p2c2_dma2`: DWU + GEMM 4배, 391.7 MHz (2026-12-02)
+
+multi4에서 쓰는 가벼운 ALU(`_amul`: ALU 확장 없이 MUL immediate만)와 depthwise 창 장치(DWU)에 GEMM 4배를 넣었다. `_alux3`의 ALU 확장은 HLS compute를 크게 만들어 §10.4에서 333 MHz에 머물렀다. `_amul`은 HLS compute가 절반쯤이라(MobileNetV2Tf HLS 추정 LUT 44.6k / FF 28.5k, `_alux3_p2c2`는 87.2k / 116.1k) 클럭을 더 올릴 수 있다고 봤다.
+
+### 11.1 바꾼 것
+
+| 파일 | 한 일 |
+|---|---|
+| `rtl/sa_dw.v` | 지연 D를 parameter로(기본 29, `gemm_sa`). `gemm_sa_mx`에서는 `sa_array_px`가 한 cycle 길어 30 |
+| `rtl/gemm_sa_mx.v` | `parameter DWU`. DWU는 배열 0 옆에 둔다. dw 창 명령(`tdw`)이면 배열 0의 첫 줄 대신 DWU의 줄을 쓴다. DWU 명령은 c1(배열 하나), 짝 없음. x는 XCLIP을 거친 inp |
+| `gen_gemm_sa_mx_bd.py`, `gemm_sa_mx_bd.v` | `DWU`를 wrapper까지 |
+| `scripts/vivado.tcl`, `Makefile` | `VTA_DWU`를 `CONFIG.DWU`로. `GEMM=p2c2`에 `DWU=1`을 허용 |
+| `src/vta.cc` | MX 경로: dw 창 명령은 채널 쌍을 짓지 않는다. uop에 `VTA_SA_DW`(창 명령), `+1`(emit)을 싣는다. C simulation의 dw 경로도 −128 → −127 |
+| `rtl/tb/tb_gemm_sa_mx.sv`, `run_gemm_sa_mx.sh` | `DW1`(`DWU=1`): 명령 약 1/4을 dw 창 명령으로. 참조 `gemm_sa`와 비교 |
+
+- 시험: mx testbench `DWU=0 / 1` seed 1–8 PASS. HLS C simulation은 시험마다 참조의 clip 규칙(dwu 참조는 clip 없음, mx 참조는 clip)에 따라 다르게 나오고, 그 차이는 예상과 같다.
+
+### 11.2 빌드
+
+- 미리 추정: `_amul_dw`(multi4) 396 MHz, `_alux3_dw` 387.5 MHz, `_alux3_p2c2` 333 MHz. 333을 막은 것은 ALU 확장이 큰 HLS compute의 배선이었다. `_amul`이면 380–400 MHz가 될 것으로 봤다.
+- `make ip` 한 번, `make bin` 두 전략 동시(`FREQ=400`, `VTA_FENCE_EDGE=1`):
+
+| 빌드 | 구현 전략 | 400 MHz WNS<br>ns | 그 다음 |
+|---|---|---|---|
+| n400 | Performance_NetDelay_high | −0.050 | 쓰지 않음 |
+| s400 | Congestion_SpreadLogic_high | −0.042 | 가장 나쁜 경로: HLS compute → acc XPM WEBWE |
+| **s392** | s400의 routed dcp에 PLL만 11.75 / 3 × 100 | **+0.011** (WHS +0.006) | **보드 검증** |
+
+- 자원: LUT 65.5k(24 %), BRAM 255, DSP 606. `_alux3_p2c2`(LUT 90.1k, DSP 556)보다 LUT가 25k 적다. DSP +50은 DWU의 곱셈기다.
+
+### 11.3 보드 결과
+
+- **bitstream:** `vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_p2c2_dma2_392mhz_rq.bin`(보드 `/lib/firmware`, 보관 `bit/evta_single_amul_dw_p2c2_dma2_392MHz_261202/`).
+- **byte:** golden 13 PASS. 6개 CNN의 conv dump가 `_alux3_dma2` + `EVTA_XCLIP_EMU=1`과 모두 같다. DeiT는 295개 중 54개가 다르다. ALU 확장이 없어 layer norm / softmax / GELU 표가 CPU 경로로 가기 때문이다(`_alux3_dma2`에서 `EVTA_ALUX=0`으로 돌리면 295개 모두 같다).
+
+| 구성 | 클럭당 op<br>(MAC) | 클럭<br>MHz | peak<br>GOPS |
+|---|---|---|---|
+| A `_alux3_dma2` | 512 (256) | 400 | 204.8 |
+| B `_alux3_p2c2_dma2` | 2,048 (1,024) | 333.3 | 682.7 |
+| **C `_amul_dw_p2c2_dma2`** | 2,048 (1,024) | 391.7 | 802.2 |
+| D `_alux3_dw` (DMA 없음) | 512 (256) | 387.5 | 198.4 |
+
+- **1장 시간** (EVTA 1개, CPU thread 1개, `_pcsysuop`, `run_prof.sh -n 25`, A–D를 2번 번갈아 잰 평균; vtalib는 §10.7 포함):
+
+| 모델 | A<br>ms | B<br>ms | C<br>ms | D<br>ms | C − B<br>% | C<br>fps | C<br>GOPS | C 가동률<br>% | top-1 %<br>int8, x 제한 |
+|---|---|---|---|---|---|---|---|---|---|
+| Resnet18 | 22.93 | 12.24 | **11.05** | 24.37 | −9.7 | 90.5 | 334.8 | 41.7 | 55.67 |
+| Resnet50 | 58.24 | 42.35 | **38.38** | 64.68 | −9.4 | 26.1 | 213.1 | 26.6 | 52.92 |
+| Resnet50Tv | 62.14 | 46.37 | **42.39** | 68.57 | −8.6 | 23.6 | 192.9 | 24.0 | – |
+| VGG16 CIFAR-10 | 6.27 | 5.05 | **4.96** | 8.11 | −1.8 | 201.6 | 127.0 | 15.8 | 86.41 |
+| MobileNetV2 | 13.23 | 12.36 | **11.09** | 12.73 | −10.3 | 90.2 | 59.3 | 7.4 | 56.28 |
+| MobileNetV2Tf | 13.23 | 12.37 | **11.08** | 12.74 | −10.4 | 90.3 | 59.4 | 7.4 | 68.98 |
+| DeiT-tiny | 34.35 | 38.99 | 74.53 | 35.90 | +91.2 | 13.4 | 29.3 | 3.6 | – |
+
+- GOPS = 1장 GOP(Resnet18 3.700, Resnet50 8.178, VGG16 0.630, MobileNetV2 0.658, DeiT 2.182) × fps. 가동률 = GOPS / 802.2.
+- top-1: CNN은 출력 byte가 §10.1의 x 제한 측정과 같아 그 값이다. DeiT는 C의 출력이 다르고 재지 않았다.
+- **CNN은 모두 지금까지 가장 빠르다.** 클럭이 333 → 391.7 MHz(+17.5 %)로 오른 만큼은 아니고 9–10 %다. DMA, ALU, CPU 시간이 클럭을 따라 줄지 않는 몫이 있다.
+- **MobileNetV2는 DWU 덕을 함께 본다.** depthwise가 DWU로 가고 1×1 conv가 GEMM 4배로 간다.
+- **DeiT는 ALU 확장이 없어 두 배 느리다.** DeiT를 돌릴 판이 아니다. DeiT는 A(`_alux3_dma2`)가 가장 빠르다.
+- D가 느린 것은 DMA(RTL load / store)가 없어서다. 같은 DWU라도 A보다 Resnet / VGG가 느리다.
+
+### 11.4 남은 것
+
+- multi4에 p2c2: C의 설정(`_amul`, DWU, `DMA=2`)을 EVTA 4개에. EVTA마다 LUT가 `_amul_dw_dma2`보다 약 +20k 늘어나므로 들어가는지 먼저 본다.
+- GEMM 클럭을 밖과 나누기(2-clock): [evta_gemm_2clk.md](evta_gemm_2clk.md). 픽셀 / 채널 쌍이 필요 없는 방법이다.

@@ -234,7 +234,32 @@ struct gemmop_mxn {
 #else
 #define INP_BUFF_DEPTH 4096
 #endif
+static bool evtaP2c2();
+//#### JO added (2026-12-02, docs/evta_fusion_gemm_design.md §10.7): the old order's consecutive uops are a tile row apart
+//#### (dst + tile_w), so a GEMM=p2c2 bitstream pairs none of them (MobileNetV2Tf: the stride-1 depthwise convs, 1.41 of
+//#### 3.6 ms GEMM steps). Row order: it_out = kernelIdx (dst + outKF, src + in_kernel_factor, wgt + KH KW), it_in = the
+//#### tile rows (dst + tile_w, src + stride_h in_tile_w), uops = ky x kx x x (KH KW tile_w), x innermost: stride 1 gives
+//#### dst + 1, src + 1, the same wgt (PairPixels). Same steps, each dst still summed once per (ky, kx). Only on "_p2c2"
+//#### (else the order before) and only depthwise (in_kernel_factor_ > 0): VGG16's large-tile 3 x 3 convs were 0.3-2 %
+//#### slower with it (weight runs of tile_w / 2 steps). EVTA_MXN_ROW=0 turns it off.
+static bool gemmMxnRow(const struct gemmop_mxn *ctx) {
+  static const bool on = [] { const char *e = getenv("EVTA_MXN_ROW"); return !e || atoi(e) != 0; }();
+  return on && evtaP2c2() && ctx->in_kernel_factor_ > 0 && ctx->stride_w_ == 1 && ctx->tile_size_w_ >= 2 &&
+         ctx->kernel_h_ * ctx->kernel_w_ * ctx->tile_size_w_ <= GEMM_UOP_BUFF_DEPTH / 4;
+}
 static int gemmop_mxn_old(struct gemmop_mxn *ctx, VTACommandHandle cmdh) {
+  if (gemmMxnRow(ctx)) {
+    VTAUopLoopBegin(cmdh, ctx->n_kernel_, ctx->outKF(), ctx->in_kernel_factor_, ctx->kernel_w_ * ctx->kernel_h_);
+    VTAUopLoopBegin(cmdh, ctx->tile_size_h_, ctx->tile_size_w_, ctx->stride_h_ * ctx->in_tile_size_w_, 0);
+    for (uint32_t dy = 0; dy < ctx->kernel_h_; dy++)
+      for (uint32_t dx = 0; dx < ctx->kernel_w_; dx++)
+        for (uint32_t x = 0; x < ctx->tile_size_w_; x++)
+          VTAUopPush(cmdh, 0, 0, ctx->output_base_addr_ + x, ctx->input_base_addr_ + dy * ctx->in_tile_size_w_ + dx + x,
+                     ctx->weight_base_addr_ + dy * ctx->kernel_w_ + dx, 0, 0, 0);
+    VTAUopLoopEnd(cmdh);
+    VTAUopLoopEnd(cmdh);
+    return 0;
+  }
   VTAUopLoopBegin(cmdh, ctx->tile_size_w_, 1, ctx->stride_w_, 0);
   VTAUopLoopBegin(cmdh, ctx->kernel_w_, 0, 1, 1);
 

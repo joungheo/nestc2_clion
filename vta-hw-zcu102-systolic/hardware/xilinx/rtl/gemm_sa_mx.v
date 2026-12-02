@@ -17,7 +17,10 @@
 // inp: P banks (PX 1 as gemm_sa_px), shared by the arrays (fan-out).
 // Weights: the arrays are filled from the same 16 wgt banks one cycle apart (array j reads bank k in cycle g + k + j at
 // w + j WKO; a bank is read CA times per fill of >= 17 cycles), so the first latch waits CA - 1 more cycles (sa_ctrl FX).
-// No depthwise unit (DWU 0).
+// #### JO changed (2026-12-02, docs/evta_fusion_gemm_design.md §11): DWU = 1 adds sa_dw (the depthwise window unit of
+// gemm_sa, docs/evta_dw_unit.md) beside array 0: a dw step is a single step of array 0 (vtalib: no pair bit; HLS: c1), sa_dw
+// gets pixel 0 of the clipped inp (the same x as the arrays: EVTA_XCLIP_EMU covers it), array 0's weight fill (go) and the
+// dw flag, and its row replaces array 0 pixel 0 for steps with tag dw (one cycle later than in gemm_sa: D 30).
 // #### JO changed (2026-12-01, docs/evta_fusion_gemm_design.md §10): KS, WKO and a c1 bit come with every uop (they were
 // ports, constant over a program): uop = {wko, ks, c1, pair, emit, dw, rq, bias, g2s, g2l, first, last, reset, wgt, src, dst};
 // c1 = 1: only array 0 writes (an instruction whose iter_out does not pair). KS / c1 ride on the tag to the crossbar, WKO
@@ -32,6 +35,7 @@ module gemm_sa_mx #(
   parameter L_RD = 2,
   parameter PW = 20,
   parameter XCLIP = 1,
+  parameter DWU = 0,
   parameter UW = DW + SW + WW + 33 + 1 + DW + WW,
   parameter P = PX + 1,
   parameter NB = P * CA,
@@ -93,7 +97,7 @@ module gemm_sa_mx #(
 
   generate
     if (PX) begin : g_cpx
-      sa_ctrl_px #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(0), .FX(CA - 1), .XT(DW + 1), .XF(WW)) ctrl (
+      sa_ctrl_px #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(DWU), .FX(CA - 1), .XT(DW + 1), .XF(WW)) ctrl (
         .clk(clk), .rst(rst),
         .s_uop_tdata(s_uop_tdata), .s_uop_tvalid(s_uop_tvalid), .s_uop_tready(s_uop_tready),
         .inp_en(inp_en), .inp_addr(inp_addr), .arr_swap(swap), .wgt_en(w_en0), .wgt_addr(w_addr0),
@@ -157,6 +161,19 @@ module gemm_sa_mx #(
     end
   endgenerate
 
+  // ---------------- depthwise window unit (DWU 1): its row replaces array 0 pixel 0 on dw steps ----------------
+  wire [P*PW*N-1:0] arow0;
+  generate
+    if (DWU) begin : g_dw
+      wire [PW*N-1:0] drow;
+      sa_dw #(.N(N), .PW(PW), .D(30)) dwu (
+        .clk(clk), .rst(rst), .x_in(xin[8*N-1:0]), .f_in(flag), .dv(dv), .go(go), .wd(wgt_data), .row_out(drow));
+      assign arow0 = {arow[0][P*PW*N-1:PW*N], tdw ? drow : arow[0][PW*N-1:0]};
+    end else begin : g_nodw
+      assign arow0 = arow[0];
+    end
+  endgenerate
+
   // ---------------- (j, i) -> bank crossbar ----------------
   // entry of (j, i): td + j KS + i; with KS % NB == P its bank is (td + j P + i) % NB, so bank b takes m = (b - td) % NB,
   // j = m / P, i = m % P
@@ -179,7 +196,7 @@ module gemm_sa_mx #(
   generate
     for (b = 0; b < NB; b = b + 1) begin : bank
       wire [LB-1:0] m = b - td[LB-1:0];    // NB >= 2
-      wire [PW*N-1:0] row_b = arow[m / P][PW*N*(m % P) +: PW*N];
+      wire [PW*N-1:0] row_b = (m / P == 0) ? arow0[PW*N*(m % P) +: PW*N] : arow[m / P][PW*N*(m % P) +: PW*N];
       wire [DW-1:0] eb = e[m], sb = es[m];
       wire vb = tv && sv[m];             // tv first: td (so m) is X when no tag is valid
       // one register stage after the crossbar (OOC 2026-11-29: tag -> td + j KS + i -> bank select -> acc address was the
