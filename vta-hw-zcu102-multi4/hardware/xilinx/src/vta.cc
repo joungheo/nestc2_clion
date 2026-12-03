@@ -393,13 +393,82 @@ inline out_T requant_p(acc_T v, out_T o, bool en, ap_uint<2> rnd, ap_uint<5> shi
 bool gemm_sa_issue(
   insn_T insn_raw,
   uop_T uop_mem[VTA_UOP_BUFF_DEPTH],
-  hls::stream<sa_uop_T> &gemm_uop) {
+  hls::stream<sa_step_T> &gemm_uop) {
   VTAGenericInsn ginsn = *((VTAGenericInsn *) &insn_raw);
 #pragma HLS INLINE
 
   VTAGemInsn insn = *((VTAGemInsn *) &insn_raw);
   bool any = insn.iter_out != 0 && insn.iter_in != 0 && insn.uop_end > insn.uop_bgn;
 
+#ifdef VTA_SA_MX
+  //#### JO added (2026-12-01, docs/evta_fusion_gemm_design.md §10): gemm_sa_mx. Two iter_out iterations go as one step (array 0
+  //#### and array 1, dst + KS, wgt + WKO, the same inp) when the instruction allows it: an even iter_out, KS = dst_factor_out
+  //#### with KS % 4 == 2 (the four acc entries of a pixel pair in four banks), the same src (src_factor_out 0), or for a bias
+  //#### reset src_factor_out 4 (vtalib biasRep4: the bias of a block 4 times in a row, one copy per bank; array j reads
+  //#### src + 4 j, both pixels the same entry, each bank its own copy: 2026-12-02, was src + 2 j + i from the dst bank, then
+  //#### src + j through a read crossbar that did not meet 300 MHz); else c1 (array 0 only, step by step).
+  //#### A uop with bit VTA_UOP_PAIR is a pixel pair (vtalib: the second pixel is dst + 1, src + 1, the same wgt).
+  bool cpair = insn.iter_out >= 2 && (insn.iter_out & 1) == 0 && (insn.dst_factor_out & 3) == 2 &&
+               (insn.reset_reg ? (!insn.bias_reset || insn.src_factor_out == 4) : insn.src_factor_out == 0);
+#ifdef VTA_DWU
+  cpair = cpair && !insn.dw_win;   //#### JO added (2026-12-02): a depthwise window step is a single step of array 0 (sa_dw)
+#endif
+  int ostep = cpair ? 2 : 1;
+  acc_idx_T dst_offset_out = 0;
+  inp_idx_T src_offset_out = 0;
+  wgt_idx_T wgt_offset_out = 0;
+  MX_OUT_LOOP: for (int it_out = 0; it_out < insn.iter_out; it_out += ostep) {
+    acc_idx_T dst_offset_in = dst_offset_out;
+    inp_idx_T src_offset_in = src_offset_out;
+    wgt_idx_T wgt_offset_in = wgt_offset_out;
+    MX_IN_LOOP: for (int it_in = 0; it_in < insn.iter_in; it_in++) {
+      MX_UOP: for (int upc = insn.uop_bgn; upc < insn.uop_end; upc++) {
+#pragma HLS PIPELINE II = 1
+        //#### JO changed (2026-12-02): the pixel pair is uop bit VTA_UOP_PAIR (set by vtalib) instead of comparing the next uop:
+        //#### that made the next uop address depend on the uop read in the same cycle (-2.46 ns, uop_mem -> uop_mem address)
+        uop_T uop = uop_mem[upc];
+        acc_idx_T dst_idx = uop.range(VTA_UOP_GEM_0_1, VTA_UOP_GEM_0_0) + dst_offset_in;
+        inp_idx_T src_idx = uop.range(VTA_UOP_GEM_1_1, VTA_UOP_GEM_1_0) + src_offset_in;
+        wgt_idx_T wgt_idx = uop.range(VTA_UOP_GEM_2_1, VTA_UOP_GEM_2_0) + wgt_offset_in;
+        bool pp = uop[VTA_UOP_PAIR];
+        bool last = it_out + ostep >= insn.iter_out && it_in == insn.iter_in - 1 && upc == insn.uop_end - 1;
+        bool first = it_out == 0 && it_in == 0 && upc == insn.uop_bgn;
+        sa_step_T u = 0;
+        u.range(VTA_LOG_ACC_BUFF_DEPTH - 1, 0) = dst_idx;
+        u.range(VTA_LOG_ACC_BUFF_DEPTH + VTA_LOG_INP_BUFF_DEPTH - 1, VTA_LOG_ACC_BUFF_DEPTH) = src_idx;
+        u.range(VTA_SA_UOP_B - 1, VTA_LOG_ACC_BUFF_DEPTH + VTA_LOG_INP_BUFF_DEPTH) = wgt_idx;
+        u[VTA_SA_UOP_B] = insn.reset_reg;
+        u[VTA_SA_UOP_B + 1] = last;
+        u[VTA_SA_UOP_B + 2] = first;
+        u[VTA_SA_UOP_B + 3] = last && ginsn.push_prev_dep;
+        u[VTA_SA_UOP_B + 4] = last && ginsn.push_next_dep;
+        u[VTA_SA_UOP_B + 5] = insn.reset_reg && insn.bias_reset;
+        u[VTA_SA_RQ] = insn.rq_en;
+        u.range(VTA_SA_RQ + 2, VTA_SA_RQ + 1) = insn.rq_round;
+        u.range(VTA_SA_RQ + 7, VTA_SA_RQ + 3) = insn.rq_shift;
+        u.range(VTA_SA_RQ + 15, VTA_SA_RQ + 8) = (ap_uint<8>) insn.rq_lo;
+        u.range(VTA_SA_RQ + 23, VTA_SA_RQ + 16) = (ap_uint<8>) insn.rq_hi;
+        u[VTA_SA_PAIR] = pp;
+        u[VTA_SA_C1] = !cpair;
+        u.range(VTA_SA_KS + VTA_LOG_ACC_BUFF_DEPTH - 1, VTA_SA_KS) = cpair ? (acc_idx_T) insn.dst_factor_out : (acc_idx_T) 0;
+        u.range(VTA_SA_WKO + VTA_LOG_WGT_BUFF_DEPTH - 1, VTA_SA_WKO) = cpair ? (wgt_idx_T) insn.wgt_factor_out : (wgt_idx_T) 0;
+#ifdef VTA_DWU
+        //#### JO added (2026-12-02, docs/evta_fusion_gemm_design.md §11): the depthwise window bits as without VTA_SA_MX
+        u[VTA_SA_DW] = insn.dw_win;
+        u[VTA_SA_DW + 1] = uop[VTA_UOP_DW_EMIT];
+#endif
+        gemm_uop.write(u);
+      }
+      dst_offset_in += insn.dst_factor_in;
+      src_offset_in += insn.src_factor_in;
+      wgt_offset_in += insn.wgt_factor_in;
+    }
+    dst_offset_out += cpair ? (acc_idx_T) (insn.dst_factor_out * 2) : (acc_idx_T) insn.dst_factor_out;
+    src_offset_out += cpair ? (inp_idx_T) (insn.src_factor_out * 2) : (inp_idx_T) insn.src_factor_out;
+    wgt_offset_out += cpair ? (wgt_idx_T) (insn.wgt_factor_out * 2) : (wgt_idx_T) insn.wgt_factor_out;
+  }
+  return any;
+#else
   acc_idx_T dst_offset_out = 0;
   inp_idx_T src_offset_out = 0;
   wgt_idx_T wgt_offset_out = 0;
@@ -416,7 +485,7 @@ bool gemm_sa_issue(
         wgt_idx_T wgt_idx = uop.range(VTA_UOP_GEM_2_1, VTA_UOP_GEM_2_0) + wgt_offset_in;
         bool last = it_out == insn.iter_out - 1 && it_in == insn.iter_in - 1 && upc == insn.uop_end - 1;
         bool first = it_out == 0 && it_in == 0 && upc == insn.uop_bgn;
-        sa_uop_T u;
+        sa_step_T u;
         u.range(VTA_LOG_ACC_BUFF_DEPTH - 1, 0) = dst_idx;
         u.range(VTA_LOG_ACC_BUFF_DEPTH + VTA_LOG_INP_BUFF_DEPTH - 1, VTA_LOG_ACC_BUFF_DEPTH) = src_idx;
         u.range(VTA_SA_UOP_B - 1, VTA_LOG_ACC_BUFF_DEPTH + VTA_LOG_INP_BUFF_DEPTH) = wgt_idx;
@@ -448,12 +517,54 @@ bool gemm_sa_issue(
     wgt_offset_out += insn.wgt_factor_out;
   }
   return any;
+#endif
 }
+
+#ifdef VTA_GEMM_2CLK
+//#### JO added (2026-12-03, docs/evta_gemm_2clk.md §6): Makefile GEMM=2clk. The GEMM instruction goes to gemm_2clk as it is
+//#### (rtl/sa_uexp.v expands the uop loops on the GEMM clock, as gemm_sa_issue above); sa_uop_T in vta.h. Returns false
+//#### (nothing sent) if the instruction has no step, as gemm_sa_issue.
+bool gemm_2clk_issue(insn_T insn_raw, hls::stream<sa_uop_T> &gemm_uop) {
+#pragma HLS INLINE
+  VTAGenericInsn ginsn = *((VTAGenericInsn *) &insn_raw);
+  VTAGemInsn insn = *((VTAGemInsn *) &insn_raw);
+  bool any = insn.iter_out != 0 && insn.iter_in != 0 && insn.uop_end > insn.uop_bgn;
+  sa_uop_T w = 0;
+  //#### JO fixed (2026-12-03, board): field by field. The instruction is uint64_t bit-fields, so a field that would cross a 64-bit
+  //#### word starts in the next one (dst_factor_out at bit 64, wgt_factor_in at 128); one slice of bits 8 .. 132 was wrong there
+  int p = 0;
+  w.range(p + VTA_LOG_UOP_BUFF_DEPTH - 1, p) = insn.uop_bgn;       p += VTA_LOG_UOP_BUFF_DEPTH;
+  w.range(p + VTA_LOG_UOP_BUFF_DEPTH, p) = insn.uop_end;           p += VTA_LOG_UOP_BUFF_DEPTH + 1;
+  w.range(p + VTA_LOOP_ITER_WIDTH - 1, p) = insn.iter_out;         p += VTA_LOOP_ITER_WIDTH;
+  w.range(p + VTA_LOOP_ITER_WIDTH - 1, p) = insn.iter_in;          p += VTA_LOOP_ITER_WIDTH;
+  w.range(p + VTA_LOG_ACC_BUFF_DEPTH - 1, p) = insn.dst_factor_out; p += VTA_LOG_ACC_BUFF_DEPTH;
+  w.range(p + VTA_LOG_ACC_BUFF_DEPTH - 1, p) = insn.dst_factor_in;  p += VTA_LOG_ACC_BUFF_DEPTH;
+  w.range(p + VTA_LOG_INP_BUFF_DEPTH - 1, p) = insn.src_factor_out; p += VTA_LOG_INP_BUFF_DEPTH;
+  w.range(p + VTA_LOG_INP_BUFF_DEPTH - 1, p) = insn.src_factor_in;  p += VTA_LOG_INP_BUFF_DEPTH;
+  w.range(p + VTA_LOG_WGT_BUFF_DEPTH - 1, p) = insn.wgt_factor_out; p += VTA_LOG_WGT_BUFF_DEPTH;
+  w.range(p + VTA_LOG_WGT_BUFF_DEPTH - 1, p) = insn.wgt_factor_in;
+  const int B = VTA_SA_INSN_LOOPS;
+  w[B] = insn.reset_reg;
+  w[B + 1] = insn.bias_reset;
+  w[B + 2] = insn.rq_en;
+  w.range(B + 4, B + 3) = insn.rq_round;
+  w.range(B + 9, B + 5) = insn.rq_shift;
+  w.range(B + 17, B + 10) = (ap_uint<8>) insn.rq_lo;
+  w.range(B + 25, B + 18) = (ap_uint<8>) insn.rq_hi;
+#ifdef VTA_DWU
+  w[B + 26] = insn.dw_win;
+#endif
+  w[B + 27] = ginsn.push_prev_dep;   // g2l, pushed by gemm_sa with the last step
+  w[B + 28] = ginsn.push_next_dep;   // g2s
+  if (any) gemm_uop.write(w);
+  return any;
+}
+#endif
 
 #ifndef __SYNTHESIS__
 //#### JO added: C model of gemm_sa for C simulation: the arithmetic of gemm() for each streamed step, a done per last
 void gemm_sa_csim(
-  hls::stream<sa_uop_T> &gemm_uop,
+  hls::stream<sa_step_T> &gemm_uop,
   hls::stream<bool> &gemm_done,
   bus_T acc_mem[VTA_ACC_BUFF_DEPTH][ACC_MAT_AXI_RATIO],
   bus_T inp_mem[VTA_INP_BUFF_DEPTH][INP_MAT_AXI_RATIO],
@@ -465,7 +576,7 @@ void gemm_sa_csim(
   static inp_T win[3][VTA_BLOCK_IN];   //#### JO added (2026-11-24): the depthwise window (docs/evta_dw_unit.md 3)
 #endif
   while (!gemm_uop.empty()) {
-    sa_uop_T u = gemm_uop.read();
+    sa_step_T u = gemm_uop.read();
 #ifdef VTA_DWU
     if (u[VTA_SA_DW]) {
       acc_idx_T d = u.range(VTA_LOG_ACC_BUFF_DEPTH - 1, 0);
@@ -473,6 +584,11 @@ void gemm_sa_csim(
       wgt_idx_T wi = u.range(VTA_SA_UOP_B - 1, VTA_LOG_ACC_BUFF_DEPTH + VTA_LOG_INP_BUFF_DEPTH);
       inp_T x[VTA_BATCH][VTA_BLOCK_IN];
       read_tensor<bus_T, inp_T, inp_idx_T, VTA_BUS_WIDTH, VTA_INP_WIDTH, VTA_BATCH, VTA_BLOCK_IN>(si, inp_mem, x);
+#ifdef VTA_SA_MX
+      //#### JO added (2026-12-02): gemm_sa_mx gives sa_dw the clipped inp (XCLIP), as its arrays
+      if (!(getenv("VTA_SA_NOXCLIP") && atoi(getenv("VTA_SA_NOXCLIP")) != 0))
+        for (int j = 0; j < VTA_BLOCK_IN; j++) if (x[0][j] == -128) x[0][j] = -127;
+#endif
       for (int j = 0; j < VTA_BLOCK_IN; j++) { win[0][j] = win[1][j]; win[1][j] = win[2][j]; win[2][j] = x[0][j]; }
       if (u[VTA_SA_DW + 1]) {
         wgt_T w[VTA_BLOCK_OUT][VTA_BLOCK_IN];
@@ -497,9 +613,27 @@ void gemm_sa_csim(
       continue;
     }
 #endif
+#ifdef VTA_SA_MX
+    //#### JO added (2026-12-01): a gemm_sa_mx step = arrays j < (c1 ? 1 : 2) x pixels i < (pair ? 2 : 1), as single steps
+    int nj = u[VTA_SA_C1] ? 1 : 2, ni = u[VTA_SA_PAIR] ? 2 : 1;
+    static long nst[4] = {0, 0, 0, 0};   // C sim statistics: steps by (pair, c2)
+    static bool reg = false;
+    if (!reg) { reg = true; atexit([]() { if (getenv("VTA_SA_STAT")) printf("gemm_sa_mx steps: single %ld, pair %ld, 2 arrays %ld, both %ld\n", nst[0], nst[1], nst[2], nst[3]); }); }
+    nst[(ni == 2) + 2 * (nj == 2)]++;
+    for (int jj = 0; jj < nj; jj++)
+    for (int ii = 0; ii < ni; ii++) {
+    bool bias_ = u[VTA_SA_UOP_B + 5];
+    acc_idx_T dst_idx = (acc_idx_T) u.range(VTA_LOG_ACC_BUFF_DEPTH - 1, 0) +
+                        (acc_idx_T) (jj * (int) u.range(VTA_SA_KS + VTA_LOG_ACC_BUFF_DEPTH - 1, VTA_SA_KS) + ii);
+    inp_idx_T src_idx = (inp_idx_T) u.range(VTA_LOG_ACC_BUFF_DEPTH + VTA_LOG_INP_BUFF_DEPTH - 1, VTA_LOG_ACC_BUFF_DEPTH) +
+                        (inp_idx_T) (bias_ ? 4 * jj : ii);   //#### JO: 4 jj (2026-12-02, biasRep4)
+    wgt_idx_T wgt_idx = (wgt_idx_T) u.range(VTA_SA_UOP_B - 1, VTA_LOG_ACC_BUFF_DEPTH + VTA_LOG_INP_BUFF_DEPTH) +
+                        (wgt_idx_T) (jj * (int) u.range(VTA_SA_WKO + VTA_LOG_WGT_BUFF_DEPTH - 1, VTA_SA_WKO));
+#else
     acc_idx_T dst_idx = u.range(VTA_LOG_ACC_BUFF_DEPTH - 1, 0);
     inp_idx_T src_idx = u.range(VTA_LOG_ACC_BUFF_DEPTH + VTA_LOG_INP_BUFF_DEPTH - 1, VTA_LOG_ACC_BUFF_DEPTH);
     wgt_idx_T wgt_idx = u.range(VTA_SA_UOP_B - 1, VTA_LOG_ACC_BUFF_DEPTH + VTA_LOG_INP_BUFF_DEPTH);
+#endif
     bool reset = u[VTA_SA_UOP_B];
     bool bias = u[VTA_SA_UOP_B + 5];   //#### JO added (2026-11-04): acc[dst] = acc[src], as sa_rmw.v
     //#### JO added (2026-11-04): requantize of the out writes
@@ -512,6 +646,10 @@ void gemm_sa_csim(
     read_tensor<bus_T, wgt_T, wgt_idx_T, VTA_BUS_WIDTH, VTA_WGT_WIDTH, VTA_BLOCK_OUT, VTA_BLOCK_IN>(wgt_idx, wgt_mem, w_tensor);
     inp_T i_tensor[VTA_BATCH][VTA_BLOCK_IN];
     read_tensor<bus_T, inp_T, inp_idx_T, VTA_BUS_WIDTH, VTA_INP_WIDTH, VTA_BATCH, VTA_BLOCK_IN>(src_idx, inp_mem, i_tensor);
+#ifdef VTA_SA_MX
+    static const bool noclip = getenv("VTA_SA_NOXCLIP") && atoi(getenv("VTA_SA_NOXCLIP")) != 0;   // C sim only: the reference GEMM tests do not clip
+    if (!noclip) for (int ic = 0; ic < VTA_BLOCK_IN; ic++) if (i_tensor[0][ic] == -128) i_tensor[0][ic] = -127;   // XCLIP (packed DSP)
+#endif
     acc_T a_tensor[VTA_BATCH][VTA_BLOCK_OUT];
     //read_tensor<bus_T, acc_T, acc_idx_T, VTA_BUS_WIDTH, VTA_ACC_WIDTH, VTA_BATCH, VTA_BLOCK_OUT>(dst_idx, acc_mem, a_tensor);
     read_tensor<bus_T, acc_T, acc_idx_T, VTA_BUS_WIDTH, VTA_ACC_WIDTH, VTA_BATCH, VTA_BLOCK_OUT>(bias ? (acc_idx_T) src_idx : dst_idx,
@@ -535,6 +673,9 @@ void gemm_sa_csim(
     }
     write_tensor<bus_T, acc_T, acc_idx_T, VTA_BUS_WIDTH, VTA_ACC_WIDTH, VTA_BATCH, VTA_BLOCK_OUT>(dst_idx, a_tensor, acc_mem);
     write_tensor<bus_T, out_T, acc_idx_T, VTA_BUS_WIDTH, VTA_OUT_WIDTH, VTA_BATCH, VTA_BLOCK_OUT>(dst_idx, o_tensor, out_mem);
+#ifdef VTA_SA_MX
+    }
+#endif
     if (u[VTA_SA_UOP_B + 3]) g2l_dep_queue.write(1);
     if (u[VTA_SA_UOP_B + 4]) g2s_dep_queue.write(1);
     if (u[VTA_SA_UOP_B + 1]) gemm_done.write(1);
@@ -1096,6 +1237,9 @@ void compute(
   hls::stream<sa_uop_T> &gemm_uop,
   hls::stream<bool> &gemm_done
 #endif
+#ifdef VTA_GEMM_2CLK
+  , uop_T uop_ext[VTA_UOP_BUFF_DEPTH]
+#endif
 #ifdef VTA_HW_PROFILE
   , uint32_t &load_count,
   uint32_t &gemm_count,
@@ -1148,6 +1292,10 @@ PRAGMA_HLS(HLS INTERFACE s_axilite port = done bundle = CONTROL_BUS offset = VTA
 #pragma HLS INTERFACE axis port = gemm_uop
 #pragma HLS INTERFACE axis port = gemm_done
 #pragma HLS RESOURCE variable = acc_mem core = RAM_T2P_BRAM latency = 2
+#ifdef VTA_GEMM_2CLK
+#pragma HLS INTERFACE bram port = uop_ext
+#pragma HLS RESOURCE variable = uop_ext core = RAM_1P
+#endif
 #pragma HLS ARRAY_RESHAPE variable = acc_mem complete dim=2
 #pragma HLS DEPENDENCE variable = acc_mem inter false
   static ap_uint<16> sa_out = 0;         // GEMM instructions in gemm_sa
@@ -1170,9 +1318,15 @@ PRAGMA_HLS(HLS INTERFACE s_axilite port = done bundle = CONTROL_BUS offset = VTA
     s2g_dep_queue.read();
   }
   // everything but GEMM and a token-free uop LOAD waits for gemm_sa (acc/out access, token order)
+  //#### JO changed (2026-12-03, VTA_GEMM_2CLK): a uop LOAD waits too: gemm_2clk reads the uops of an instruction while it
+  //#### expands it, after compute has sent it
+#ifdef VTA_GEMM_2CLK
+  if (insn.generic.opcode != VTA_OPCODE_GEMM) {
+#else
   if (insn.generic.opcode != VTA_OPCODE_GEMM &&
       !(insn.generic.opcode == VTA_OPCODE_LOAD && insn.mem.memory_type == VTA_MEM_ID_UOP &&
         !insn.generic.push_prev_dep && !insn.generic.push_next_dep)) {
+#endif
     SA_DRAIN: while (sa_out != 0) SA_RETIRE();
   }
 #else
@@ -1218,6 +1372,13 @@ PRAGMA_HLS(HLS INTERFACE s_axilite port = done bundle = CONTROL_BUS offset = VTA
       memcpy(&uop_mem[sram_idx],
              (const uop_T*) &uops[dram_idx],
              insn.mem.x_size * sizeof(uop_T));
+#ifdef VTA_GEMM_2CLK
+      //#### JO added (2026-12-03): the same uops into gemm_2clk's uop memory
+      UOP_EXT: for (int i = 0; i < insn.mem.x_size; i++) {
+#pragma HLS PIPELINE II = 1
+        uop_ext[(uop_idx_T) (sram_idx + i)] = uop_mem[(uop_idx_T) (sram_idx + i)];
+      }
+#endif
     } else if (insn.mem.memory_type == VTA_MEM_ID_ACC) {
       // Perform data transfer from DRAM
       load_pad_2d<bus_T, ACC_MAT_AXI_RATIO, VTA_ACC_ELEM_BYTES>(
@@ -1235,6 +1396,43 @@ PRAGMA_HLS(HLS INTERFACE s_axilite port = done bundle = CONTROL_BUS offset = VTA
     }
   } else if (insn.generic.opcode == VTA_OPCODE_GEMM) {
 #ifdef VTA_SYSTOLIC
+#ifdef VTA_GEMM_2CLK
+    if (gemm_2clk_issue(raw_copy, gemm_uop)) {
+      sa_out++; sa_deferred = true;   // its pushes ride on the last step
+    }
+#ifndef __SYNTHESIS__
+    // C simulation: decode the word sent as rtl/sa_uexp.v does, expand it from uop_ext (what gemm_2clk reads), run the C model
+    //#### JO changed (2026-12-03): from the sent word, not raw_copy (the slice bug of gemm_2clk_issue passed C simulation)
+    {
+      hls::stream<sa_step_T> steps;
+      if (!gemm_uop.empty()) {
+        sa_uop_T w = gemm_uop.read();
+        insn_T r = 0;
+        VTAGemInsn &d = *((VTAGemInsn *) &r);
+        int p = 0;
+        d.opcode = VTA_OPCODE_GEMM;
+        d.uop_bgn = w.range(p + VTA_LOG_UOP_BUFF_DEPTH - 1, p);         p += VTA_LOG_UOP_BUFF_DEPTH;
+        d.uop_end = w.range(p + VTA_LOG_UOP_BUFF_DEPTH, p);             p += VTA_LOG_UOP_BUFF_DEPTH + 1;
+        d.iter_out = w.range(p + VTA_LOOP_ITER_WIDTH - 1, p);           p += VTA_LOOP_ITER_WIDTH;
+        d.iter_in = w.range(p + VTA_LOOP_ITER_WIDTH - 1, p);            p += VTA_LOOP_ITER_WIDTH;
+        d.dst_factor_out = w.range(p + VTA_LOG_ACC_BUFF_DEPTH - 1, p);  p += VTA_LOG_ACC_BUFF_DEPTH;
+        d.dst_factor_in = w.range(p + VTA_LOG_ACC_BUFF_DEPTH - 1, p);   p += VTA_LOG_ACC_BUFF_DEPTH;
+        d.src_factor_out = w.range(p + VTA_LOG_INP_BUFF_DEPTH - 1, p);  p += VTA_LOG_INP_BUFF_DEPTH;
+        d.src_factor_in = w.range(p + VTA_LOG_INP_BUFF_DEPTH - 1, p);   p += VTA_LOG_INP_BUFF_DEPTH;
+        d.wgt_factor_out = w.range(p + VTA_LOG_WGT_BUFF_DEPTH - 1, p);  p += VTA_LOG_WGT_BUFF_DEPTH;
+        d.wgt_factor_in = w.range(p + VTA_LOG_WGT_BUFF_DEPTH - 1, p);
+        const int B = VTA_SA_INSN_LOOPS;
+        d.reset_reg = w[B]; d.bias_reset = w[B + 1]; d.rq_en = w[B + 2];
+        d.rq_round = w.range(B + 4, B + 3); d.rq_shift = w.range(B + 9, B + 5);
+        d.rq_lo = (ap_int<8>) w.range(B + 17, B + 10); d.rq_hi = (ap_int<8>) w.range(B + 25, B + 18);
+        d.dw_win = w[B + 26]; d.push_prev_dep = w[B + 27]; d.push_next_dep = w[B + 28];
+        gemm_sa_issue(r, uop_ext, steps);
+      }
+      gemm_sa_csim(steps, gemm_done, acc_mem, inp_mem, wgt_mem, out_mem, g2l_dep_queue, g2s_dep_queue);
+      while (sa_out != 0) SA_RETIRE();
+    }
+#endif
+#else
     if (gemm_sa_issue(raw_copy, uop_mem, gemm_uop)) {
       sa_out++; sa_deferred = true;   // its pushes ride on the last step
     }
@@ -1242,6 +1440,7 @@ PRAGMA_HLS(HLS INTERFACE s_axilite port = done bundle = CONTROL_BUS offset = VTA
     // C simulation: the C model runs the steps (and pushes the tokens) now
     gemm_sa_csim(gemm_uop, gemm_done, acc_mem, inp_mem, wgt_mem, out_mem, g2l_dep_queue, g2s_dep_queue);
     while (sa_out != 0) SA_RETIRE();
+#endif
 #endif
 #else
     gemm(raw_copy, uop_mem, acc_mem, inp_mem, wgt_mem, out_mem);
@@ -1395,7 +1594,12 @@ void vta(
   static bus_T acc_mem[VTA_ACC_BUFF_DEPTH][ACC_MAT_AXI_RATIO];
   hls::stream<sa_uop_T> gemm_uop;
   hls::stream<bool> gemm_done;
+#ifdef VTA_GEMM_2CLK
+  static uop_T uop_ext[VTA_UOP_BUFF_DEPTH];   //#### JO added (2026-12-03): gemm_2clk's uop memory
+#define SA_ARGS , acc_mem, gemm_uop, gemm_done, uop_ext
+#else
 #define SA_ARGS , acc_mem, gemm_uop, gemm_done
+#endif
 #else
 #define SA_ARGS
 #endif

@@ -41,7 +41,9 @@ module sa_dw #(
   generate
     for (j = 0; j < N; j = j + 1) begin : wb
       (* keep = "true" *) reg fr, dr, gr;
-      reg [7:0]  xr;
+      // #### JO changed (2026-12-02, docs/evta_gemm_2clk.md §3): keep xr in the fabric. Without it synthesis took xr into the
+      // product DSP's A register and the inp BRAM output went straight to the DSP (fo 24, -0.076 ns at 640 MHz OOC)
+      (* keep = "true" *) reg [7:0]  xr;
       reg [23:0] wr;
       always @(posedge clk) begin
         fr <= f_in; dr <= dv; gr <= gc[j]; xr <= x_in[8*j +: 8]; wr <= wd[128*j +: 24];

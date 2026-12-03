@@ -258,7 +258,9 @@ make bin SYSTOLIC=1 ALUX=3 FREQ=400 JOBS=4 IMPL_STRATEGY=Performance_ExplorePost
 | `DMA=1` / `DMA=2` | 0 | systolic: load(`1`, `_dma`) / load와 store(`2`, `_dma2`)를 RTL DMA 모듈로(`rtl/load_dma.v`, `store_dma.v`; HLS IP는 같음). single, multi4. [evta_dma.md](evta_dma.md) |
 | 환경 `VTA_DMA_MAXOUT` | 16 | RTL load / store의 날아가는 burst 수 |
 | 환경 `VTA_FENCE_EDGE=1` | 0 | single: 결함 행 fence의 맨 윗줄 SLICE Y218에 logic을 놓지 않는다. `DMA=2`는 이것 없이 배선이 실패했다 |
+| 환경 `VTA_EVTA_LO=<n>`, `VTA_HP_MAP=<hp>,<hp>,..` | 2, i | multi4 tree: 결함 행 아래 EVTA 수, EVTA별 HP 포트(multi3 p2c2: 1, `0,1,3`; 2026-12-03, [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §12) |
 | `GEMM=p2c2` | 없음 | single systolic: GEMM 4배(`gemm_sa_mx`, 픽셀 2 × 배열 2, `_p2c2`). `SYSTOLIC=1 DMA=2`가 필요. `DWU=1`이면 DWU를 배열 0 옆에(`_amul_dw_p2c2`, 2026-12-02). [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §10, §11 |
+| `GEMM=2clk` | 없음 | single systolic: `gemm_sa` + uop 펼치기(`sa_uexp`)를 따로 2 × `FREQ` 클럭에(`gemm_2clk`, `_2clk`). `SYSTOLIC=1`과 `FREQ`가 필요. bitstream은 MMCM 배수를 낮춰 맞춘다(`build/g2clk/mmcm_auto.tcl`). [evta_gemm_2clk.md](evta_gemm_2clk.md) §6 |
 | `FREQ=<MHz>` | copy 기본값 | EVTA PLL 클럭(dir 이름에 `_<FREQ>mhz`) |
 | 환경 `VTA_HP_FREQ` | 333 | 333 MHz보다 높게 빌드할 때 HP 포트 쪽 클럭(`hp_pll`). PS8 HP 포트는 333 MHz가 한계다 |
 | `PROFILE=1` | 0 | compute 카운터와 AXI perf monitor(`_prof`). 보드에서는 vtalib `-DNESTC_EVTA_PROFILE_AXI_MONITOR=ON`과 같이 쓴다 |
@@ -332,6 +334,8 @@ sudo cp /home/xilinx/JO/npuprg/bit/<목적>_<YYMMDD>/vtahw_<dir>.bin /lib/firmwa
 | `sim/run_csim.sh PROG=1 [rows] [seed]` | layer norm / softmax ALU 프로그램을 HLS ALU 위에서, bundle CPU 함수와 비교 | |
 | `sim/run_cosim.sh [seeds] [insns]` | `compute()`의 C/RTL co-simulation(vivado_hls, 컨테이너). 결과 `build/hardware/xilinx/cosim_alux/cosim.log` | 수십 분 |
 | `rtl/tb/run_xsim.sh <vector dir>` | systolic RTL 단위 시험([evta_systolic_design.md](evta_systolic_design.md)) | |
+| `rtl/tb/run_sa_uexp.sh [seeds]`, `run_gemm_2clk.sh [seeds]` (`B N GAP RSTALL`) | `sa_uexp` / `gemm_2clk`를 clk_s 하나짜리 참조와 비교(2026-12-02 / 03) | [evta_gemm_2clk.md](evta_gemm_2clk.md) §4–5 |
+| `rtl/tb/run_g2sys.sh [seeds]` (`NG=<GEMM 수 또는 rec_*.txt>`) | HLS가 만든 compute RTL + `gemm_2clk_bd`를 C 모델(`sim/g2sys_gen.cc`)과 비교. vtalib `EVTA_REPLAY_DUMP` 파일도 재생 | §6 |
 | `rtl/tb/run_sa_array.sh [seeds]` | DSP 묶기 실험(2026-11-28): 배열만 xsim, `sa_array` / `sa_array_pk`(출력 채널 2개) / `sa_array_px`(픽셀 2개, x는 −127..127)을 참조값과 비교. `MODES=0 1 2` | |
 | `rtl/tb/run_gemm_sa_px.sh [seeds]` | `gemm_sa_px`(픽셀 2개, inp / acc / out 짝·홀 bank, RMW 2개, uop pair bit 67)를 같은 무작위 프로그램의 `gemm_sa`와 비교. `GAP=` | |
 | `vivado -mode batch -source rtl/syn/ooc_array.tcl -tclargs <0\|1\|2> 2.5 <out>` / `ooc_gemm.tcl -tclargs <ports\|mem> <0\|1> 2.5 <out>` | 배열만 / GEMM unit의 OOC 배치·배선(Y219 아래). `mem`은 BRAM과 HLS port mux 포함(`ooc_gemm_mem.v`) | |

@@ -70,6 +70,12 @@ puts "RTL store module (store_dma) $rtl_store"
 set sa_mx [expr {[info exists ::env(VTA_SA_MX)] && $::env(VTA_SA_MX) eq "1"}]
 puts "GEMM gemm_sa_mx (p2c2) $sa_mx"
 if {$sa_mx && !($rtl_load && $rtl_store)} { puts "ERROR: GEMM=p2c2 needs DMA=2"; exit 1 }
+#### JO added (2026-12-03, docs/evta_gemm_2clk.md §6): Makefile GEMM=2clk (env VTA_GEMM_2CLK) -> gemm_2clk_bd (gemm_sa + sa_uexp + uop
+#### memory) on clk_f = 2 x the EVTA clock, the second output of pll_clk (one MMCM, edges aligned); the BRAM ports on the GEMM side
+#### (acc both, out A, inp / wgt B) on clk_f; multicycle 2 between the two clocks (gemm_2clk.v: pe)
+set g2clk [expr {[info exists ::env(VTA_GEMM_2CLK)] && $::env(VTA_GEMM_2CLK) eq "1"}]
+puts "GEMM on its own clock (gemm_2clk) $g2clk"
+if {$g2clk && $sa_mx} { puts "ERROR: GEMM=2clk is for gemm_sa (not p2c2)"; exit 1 }
 #### JO added (2026-12-01): VTA_DMA_MAXOUT=<n> -> bursts in flight of the RTL load / store (default 16)
 set dma_maxout [expr {[info exists ::env(VTA_DMA_MAXOUT)] && $::env(VTA_DMA_MAXOUT) ne "" ? $::env(VTA_DMA_MAXOUT) : 16}]
 puts "RTL DMA bursts in flight $dma_maxout"
@@ -141,6 +147,7 @@ if {$systolic} {
   set rtl_dir [file normalize [file join [file dirname [info script]] .. rtl]]
   add_files -norecurse [list $rtl_dir/sa_pe.v $rtl_dir/sa_array.v $rtl_dir/sa_ctrl.v $rtl_dir/sa_rmw.v $rtl_dir/sa_dw.v $rtl_dir/gemm_sa.v $rtl_dir/gemm_sa_bd.v]
   if {$rtl_load} { add_files -norecurse [list $rtl_dir/load_dma.v $rtl_dir/load_dma_bd.v] }
+  if {$g2clk} { add_files -norecurse [list $rtl_dir/sa_uexp.v $rtl_dir/gemm_2clk.v $rtl_dir/gemm_2clk_bd.v] }
   if {$rtl_store} { add_files -norecurse [list $rtl_dir/store_dma.v $rtl_dir/store_dma_bd.v] }
   if {$sa_mx} { add_files -norecurse [list $rtl_dir/sa_pe_px.v $rtl_dir/sa_array_px.v $rtl_dir/sa_ctrl_px.v $rtl_dir/gemm_sa_mx.v \
                                            $rtl_dir/sa_mem_mx.v $rtl_dir/gemm_sa_mx_bd.v] }
@@ -204,6 +211,11 @@ set_property -dict [ list \
   CONFIG.CLKOUT1_REQUESTED_OUT_FREQ $clock_freq \
   CONFIG.USE_RESET {false} \
 ] $pll_clk
+#### JO added (2026-12-03): GEMM=2clk -> clk_out2 = 2 x clk_out1 (the GEMM clock)
+if {$g2clk} {
+  set_property -dict [ list CONFIG.CLKOUT2_USED {true} CONFIG.CLKOUT2_REQUESTED_OUT_FREQ [expr {2 * $clock_freq}] ] $pll_clk
+  puts "GEMM clock [expr {2 * $clock_freq}] MHz"
+}
 #### JO changed (2026-10-23): no MMCM reset (was CONFIG.RESET_PORT resetn / RESET_TYPE ACTIVE_LOW on
 #### pl_resetn0): a pl_resetn0 pulse stopped the EVTA clock, so the 333 MHz proc_sys_reset never reset the
 #### HLS blocks and FIFOs (ILA _ila2/_ila3). Now both proc_sys_resets reset with their clocks running.
@@ -298,6 +310,25 @@ if {$systolic} {
   connect_bd_intf_net [get_bd_intf_pins load_0/inp_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/ld_inp]
   connect_bd_intf_net [get_bd_intf_pins store_0/out_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/st_out]
   set_property CONFIG.RD_LAT 2 $store_0
+  } elseif {$g2clk} {
+  #### JO added (2026-12-03): gemm_2clk_bd; the instruction (vta.h VTA_SA_INSN_WIDTH) in whole bytes
+  set sa_dwu [expr {[info exists ::env(VTA_DWU)] && $::env(VTA_DWU) eq "1" ? 1 : 0}]
+  puts "gemm_2clk depthwise window unit (DWU) $sa_dwu"
+  set sa_iw [expr {2 * 13 + 1 + 2 * 14 + 2 * ($sa_dw + $sa_sw + $sa_ww) + 29}]
+  set_property -dict [ list CONFIG.DW $sa_dw CONFIG.SW $sa_sw CONFIG.WW $sa_ww CONFIG.DWU $sa_dwu \
+    CONFIG.UB [expr {(($sa_iw + 7) / 8) * 8}] ] [ create_bd_cell -type module -reference gemm_2clk_bd gemm_sa_0 ]
+  set gemm_sa_0 [get_bd_cells gemm_sa_0]
+  set acc_mem [ create_bd_cell -type ip -vlnv xilinx.com:ip:blk_mem_gen:8.4 acc_mem ]
+  [ init_bram_property $acc_mem 512 $out_mem_depth true ]
+  set_property CONFIG.Register_PortA_Output_of_Memory_Primitives {true} $acc_mem
+  connect_bd_intf_net [get_bd_intf_pins gemm_sa_0/mem_acc_a] [get_bd_intf_pins acc_mem/BRAM_PORTA]
+  connect_bd_intf_net [get_bd_intf_pins gemm_sa_0/mem_acc_b] [get_bd_intf_pins acc_mem/BRAM_PORTB]
+  connect_bd_intf_net [get_bd_intf_pins compute_0/acc_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/hls_acc_a]
+  connect_bd_intf_net [get_bd_intf_pins compute_0/acc_mem_V_PORTB] [get_bd_intf_pins gemm_sa_0/hls_acc_b]
+  connect_bd_intf_net [get_bd_intf_pins compute_0/out_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/hls_out]
+  connect_bd_intf_net [get_bd_intf_pins compute_0/uop_ext_V_PORTA] [get_bd_intf_pins gemm_sa_0/hls_uop]
+  connect_bd_intf_net [get_bd_intf_pins compute_0/gemm_uop_V_V] [get_bd_intf_pins gemm_sa_0/s_uop]
+  connect_bd_intf_net [get_bd_intf_pins gemm_sa_0/m_done] [get_bd_intf_pins compute_0/gemm_done_V]
   } else {
   set gemm_sa_0 [ create_bd_cell -type module -reference gemm_sa_bd gemm_sa_0 ]
   #### JO changed (2026-11-04, bias reset): uop + 1 bit (bias), was
@@ -350,6 +381,10 @@ for {set i 0} {$i < ($sa_mx ? 0 : $inp_part)} {incr i} {
   # Create instance: inp_mem, and set properties
   set inp_mem [ create_bd_cell -type ip -vlnv xilinx.com:ip:blk_mem_gen:8.4 inp_mem_${i} ]
   [ init_bram_property $inp_mem $inp_mem_width $inp_mem_depth [expr {$mem_oreg ? "true" : "false"}] ]
+  #### JO added (2026-12-03, board): GEMM=2clk -> the two ports of inp_mem are on different clocks: blk_mem_gen must not assume
+  #### synchronous clocks (Assume_Synchronous_Clk true = RAMB CLOCK_DOMAINS COMMON; the first 2clk bitstreams computed wrong
+  #### GEMM results, different from run to run)
+  if {$g2clk} { set_property CONFIG.Assume_Synchronous_Clk {false} $inp_mem }
   # If module has more than 1 mem port, the naming convention changes
   if {$inp_part > 1} {
     set porta [get_bd_intf_pins load_0/inp_mem_${i}_V_PORTA]
@@ -373,6 +408,10 @@ for {set i 0} {$i < $wgt_part} {incr i} {
   # Create instance: wgt_mem, and set properties
   set wgt_mem [ create_bd_cell -type ip -vlnv xilinx.com:ip:blk_mem_gen:8.4 wgt_mem_${i} ]
   [ init_bram_property $wgt_mem $wgt_mem_width $wgt_mem_depth [expr {$mem_oreg ? "true" : "false"}] ]
+  #### JO added (2026-12-03, board): GEMM=2clk -> the two ports of wgt_mem are on different clocks: blk_mem_gen must not assume
+  #### synchronous clocks (Assume_Synchronous_Clk true = RAMB CLOCK_DOMAINS COMMON; the first 2clk bitstreams computed wrong
+  #### GEMM results, different from run to run)
+  if {$g2clk} { set_property CONFIG.Assume_Synchronous_Clk {false} $wgt_mem }
   # If module has more than 1 mem port, the naming convention changes
   if {$wgt_part > 1} {
     set porta [get_bd_intf_pins load_0/wgt_mem_${i}_V_PORTA]
@@ -400,6 +439,10 @@ for {set i 0} {$i < ($sa_mx ? 0 : $out_part)} {incr i} {
   # Create instance: out_mem, and set properties
   set out_mem [ create_bd_cell -type ip -vlnv xilinx.com:ip:blk_mem_gen:8.4 out_mem_${i} ]
   [ init_bram_property $out_mem $out_mem_width $out_mem_depth ]
+  #### JO added (2026-12-03, board): GEMM=2clk -> the two ports of out_mem are on different clocks: blk_mem_gen must not assume
+  #### synchronous clocks (Assume_Synchronous_Clk true = RAMB CLOCK_DOMAINS COMMON; the first 2clk bitstreams computed wrong
+  #### GEMM results, different from run to run)
+  if {$g2clk} { set_property CONFIG.Assume_Synchronous_Clk {false} $out_mem }
   # If module has more than 1 mem port, the naming convention changes
   if {$out_part > 1} {
     set porta [get_bd_intf_pins compute_0/out_mem_${i}_V_PORTA]
@@ -610,6 +653,7 @@ if {!$hp_split} {
 if {$systolic} {
   connect_bd_net -net processing_system_clk [get_bd_pins gemm_sa_0/clk]
   connect_bd_net -net proc_sys_reset_peripheral_aresetn [get_bd_pins gemm_sa_0/rstn]
+  if {$g2clk} { connect_bd_net -net gemm_clk [get_bd_pins pll_clk/clk_out2] [get_bd_pins gemm_sa_0/clk_f] }
 }
 #### JO changed: the PS register port (M_AXI_HPM0) and the crossbar's slave side run on the PS clock
 #### (pl_clk0, 100 MHz); at 333 MHz the paths into PS8 MAXIGP0* missed timing (-0.039 ns). The crossbar
@@ -744,6 +788,31 @@ if {![info exists ::env(VTA_RESET_MC)] || $::env(VTA_RESET_MC) ne "0"} {
   add_files -fileset constrs_1 $mc_xdc
   set_property used_in_synthesis false [get_files $mc_xdc]
   puts "reset multicycle: $mc_xdc"
+}
+#### JO added (2026-12-03, docs/evta_gemm_2clk.md §6): GEMM=2clk: the paths between the EVTA clock and the GEMM clock have two GEMM
+#### clock cycles (gemm_2clk.v: the clk side is taken / changed only on pe edges; rtl/syn/ooc_gemm_2clk_sync.tcl), except the phase
+#### sampler xs_ts -> ph1 (one cycle). The clocks are pll_clk's two outputs.
+if {$g2clk} {
+  set g2_xdc $proj_path/$proj_name.srcs/constrs_1/new/gemm_2clk.xdc
+  set f [open $g2_xdc w]
+  puts $f {set cs [get_clocks -of_objects [get_pins -hier -filter {NAME =~ vta_i/pll_clk/*/CLKOUT0 && REF_PIN_NAME == CLKOUT0}]]}
+  puts $f {set cf [get_clocks -of_objects [get_pins -hier -filter {NAME =~ vta_i/pll_clk/*/CLKOUT1 && REF_PIN_NAME == CLKOUT1}]]}
+  puts $f {set_multicycle_path 2 -setup -end -from $cs -to $cf}
+  puts $f {set_multicycle_path 1 -hold -end -from $cs -to $cf}
+  puts $f {set_multicycle_path 2 -setup -start -from $cf -to $cs}
+  puts $f {set_multicycle_path 1 -hold -start -from $cf -to $cs}
+  puts $f {set_multicycle_path 1 -setup -end -from [get_cells -hier -filter {NAME =~ vta_i/gemm_sa_0/*xs_ts_reg*}] -to [get_cells -hier -filter {NAME =~ vta_i/gemm_sa_0/*ph1_reg*}]}
+  puts $f {set_multicycle_path 0 -hold -end -from [get_cells -hier -filter {NAME =~ vta_i/gemm_sa_0/*xs_ts_reg*}] -to [get_cells -hier -filter {NAME =~ vta_i/gemm_sa_0/*ph1_reg*}]}
+  #### JO added (2026-12-03): the handshake registers xs_dv / xs_lv / xs_sv / xs_irdy (clk_f, changed only on pe edges) reach clk_f cells
+  #### again through the HLS ready / valid logic (xs_dv -> compute gemm_done TREADY -> dc: -0.196 ns as a 1-cycle path); those cells use
+  #### them only with pe: 2 cycles
+  puts $f {set xs [get_cells -hier -filter {NAME =~ vta_i/gemm_sa_0/*/xs_dv_reg* || NAME =~ vta_i/gemm_sa_0/*/xs_lv_reg* || NAME =~ vta_i/gemm_sa_0/*/xs_sv_reg* || NAME =~ vta_i/gemm_sa_0/*/xs_irdy_reg*}]}
+  puts $f {set_multicycle_path 2 -setup -from $xs -to $cf}
+  puts $f {set_multicycle_path 1 -hold -from $xs -to $cf}
+  close $f
+  add_files -fileset constrs_1 $g2_xdc
+  set_property used_in_synthesis false [get_files $g2_xdc]
+  puts "gemm_2clk multicycle: $g2_xdc"
 }
 #### JO added (2026-10-23): fence for the lab ZCU102 (192.168.20.2), environment VTA_BRAM_FENCE (zcu102 only):
 ####   y219 (default): its PL has one defective configuration row (JTAG readback, hwtest/brambist/cfgdiff.py):

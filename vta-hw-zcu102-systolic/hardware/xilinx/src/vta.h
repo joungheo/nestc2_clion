@@ -75,7 +75,22 @@ typedef ap_uint<VTA_BUS_WIDTH> bus_T;
 #else
 #define VTA_SA_UOP_WIDTH (VTA_SA_UOP_B + 30)
 #endif
-typedef ap_uint<VTA_SA_UOP_WIDTH> sa_uop_T;
+//#### JO changed (2026-12-03, docs/evta_gemm_2clk.md §6): sa_step_T = one gemm_sa step (was sa_uop_T); sa_uop_T = what compute
+//#### sends on gemm_uop: a step, or with VTA_GEMM_2CLK (Makefile GEMM=2clk) one GEMM instruction for rtl/sa_uexp.v (the uop
+//#### loops are expanded in RTL on the GEMM clock): the fields (vta.cc gemm_2clk_issue) {wfi, wfo, sfi, sfo, dfi, dfo, iter_in,
+//#### iter_out, uop_end, uop_bgn} (uop_bgn in the low bits), then {g2s, g2l, dw, rq[23:0], bias_reset, reset}.
+typedef ap_uint<VTA_SA_UOP_WIDTH> sa_step_T;
+#ifdef VTA_GEMM_2CLK
+#ifdef VTA_SA_MX
+#error "VTA_GEMM_2CLK (GEMM=2clk) is for gemm_sa, not gemm_sa_mx"
+#endif
+#define VTA_SA_INSN_LOOPS (2 * VTA_LOG_UOP_BUFF_DEPTH + 1 + 2 * VTA_LOOP_ITER_WIDTH + 2 * VTA_LOG_ACC_BUFF_DEPTH + \
+                           2 * VTA_LOG_INP_BUFF_DEPTH + 2 * VTA_LOG_WGT_BUFF_DEPTH)
+#define VTA_SA_INSN_WIDTH (VTA_SA_INSN_LOOPS + 29)
+typedef ap_uint<VTA_SA_INSN_WIDTH> sa_uop_T;
+#else
+typedef sa_step_T sa_uop_T;
+#endif
 #endif
 
 /* \typedef uop_T Micro-op datatype*/
@@ -231,6 +246,10 @@ void compute(
   , bus_T acc_mem[VTA_ACC_BUFF_DEPTH][ACC_MAT_AXI_RATIO],
   hls::stream<sa_uop_T> &gemm_uop,
   hls::stream<bool> &gemm_done
+#endif
+//#### JO added (2026-12-03, VTA_GEMM_2CLK): the uop memory in gemm_2clk (rtl/gemm_2clk.v), written by every uop LOAD as uop_mem
+#ifdef VTA_GEMM_2CLK
+  , uop_T uop_ext[VTA_UOP_BUFF_DEPTH]
 #endif
 //#### JO added: profiling counters (CONTROL_BUS 0x50/0x60/0x70), only with -DVTA_HW_PROFILE
 #ifdef VTA_HW_PROFILE

@@ -78,6 +78,11 @@ if {[info exists ::env(VTA_DWU)] && $::env(VTA_DWU) eq "1"} {
 if {[info exists ::env(VTA_SA_MX)] && $::env(VTA_SA_MX) eq "1"} {
     append cflags " -DVTA_SA_MX"
 }
+#### JO added (2026-12-03, docs/evta_gemm_2clk.md §6): Makefile GEMM=2clk -> one GEMM instruction to gemm_2clk instead of the steps,
+#### the uop LOADs also into its uop memory (vta.cc VTA_GEMM_2CLK)
+if {[info exists ::env(VTA_GEMM_2CLK)] && $::env(VTA_GEMM_2CLK) eq "1"} {
+    append cflags " -DVTA_GEMM_2CLK"
+}
 #### JO added (2026-11-23): Makefile ALUX_STEP1=1 -> src/vta_alux1.cc (ALU extension step 1, the 11-14 source) instead of vta.cc
 set vta_src vta.cc
 if {[info exists ::env(VTA_ALUX_STEP1)] && $::env(VTA_ALUX_STEP1) eq "1"} {

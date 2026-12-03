@@ -99,6 +99,16 @@ DMA ?= 0
 ifneq ($(filter 10 20,$(DMA)$(SYSTOLIC)),)
 $(error DMA=1/2 needs SYSTOLIC=1)
 endif
+#### JO added (2026-12-03, as vta-hw-zcu102-systolic, docs/evta_fusion_gemm_design.md §12): GEMM=p2c2 -> gemm_sa_mx (two pixels per
+#### DSP x two arrays) in every EVTA, the HLS compute with VTA_SA_MX ("_p2c2" in the IP name); needs SYSTOLIC=1 DMA=2
+GEMM ?=
+ifeq ($(GEMM),p2c2)
+ifneq ($(SYSTOLIC)$(DMA),12)
+$(error GEMM=p2c2 needs SYSTOLIC=1 DMA=2)
+endif
+endif
+IP_NAME := $(IP_NAME)$(if $(filter p2c2,$(GEMM)),_p2c2)
+export VTA_SA_MX := $(if $(filter p2c2,$(GEMM)),1,0)
 #BUILD_NAME := $(IP_NAME)$(if $(FREQ),_$(FREQ)mhz)$(if $(BUILD_TAG),_$(BUILD_TAG))
 BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(FREQ),_$(FREQ)mhz)$(if $(BUILD_TAG),_$(BUILD_TAG))
 export VTA_RTL_LOAD := $(if $(filter 1 2,$(DMA)),1,0)

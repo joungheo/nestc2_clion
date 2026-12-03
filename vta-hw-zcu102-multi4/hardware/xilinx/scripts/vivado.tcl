@@ -89,6 +89,11 @@ set rtl_load [expr {[info exists ::env(VTA_RTL_LOAD)] && $::env(VTA_RTL_LOAD) eq
 set rtl_store [expr {[info exists ::env(VTA_RTL_STORE)] && $::env(VTA_RTL_STORE) eq "1"}]
 set dma_maxout [expr {[info exists ::env(VTA_DMA_MAXOUT)] && $::env(VTA_DMA_MAXOUT) ne "" ? $::env(VTA_DMA_MAXOUT) : 16}]
 puts "RTL load $rtl_load, RTL store $rtl_store, bursts in flight $dma_maxout"
+#### JO added (2026-12-03, as vta-hw-zcu102-systolic): Makefile GEMM=p2c2 (env VTA_SA_MX) -> gemm_sa_mx_bd per EVTA (inp / acc / out
+#### inside it as banks; the RTL load / store write / read them through ld_inp / st_out)
+set sa_mx [expr {[info exists ::env(VTA_SA_MX)] && $::env(VTA_SA_MX) eq "1"}]
+puts "GEMM gemm_sa_mx (p2c2) $sa_mx"
+if {$sa_mx && !($rtl_load && $rtl_store)} { puts "ERROR: GEMM=p2c2 needs DMA=2"; exit 1 }
 if { $TARGET ne "zcu102" } {
   puts "this script supports TARGET zcu102 only"
   return 1
@@ -125,6 +130,8 @@ if {$systolic} {
   #### JO added (2026-12-01, docs/evta_dma.md): Makefile DMA=1 / 2 -> RTL load / load + store of every EVTA
   if {$::rtl_load} { add_files -norecurse [list $rtl_dir/load_dma.v $rtl_dir/load_dma_bd.v] }
   if {$::rtl_store} { add_files -norecurse [list $rtl_dir/store_dma.v $rtl_dir/store_dma_bd.v] }
+  if {$::sa_mx} { add_files -norecurse [list $rtl_dir/sa_pe_px.v $rtl_dir/sa_array_px.v $rtl_dir/sa_ctrl_px.v $rtl_dir/gemm_sa_mx.v \
+                                             $rtl_dir/sa_mem_mx.v $rtl_dir/gemm_sa_mx_bd.v] }
   update_compile_order -fileset sources_1
 }
 
@@ -183,9 +190,18 @@ set ps_cfg [ list \
   CONFIG.PSU__USE__M_AXI_GP1 {0} \
   CONFIG.PSU__USE__M_AXI_GP2 {0} \
   CONFIG.PSU__USE__S_AXI_GP0 {0} ]
+#### JO added (2026-12-03, docs/evta_fusion_gemm_design.md §12): VTA_HP_MAP=<hp of EVTA 0>,<hp of EVTA 1>,... (default i): the PS
+#### HP port of each EVTA. HP1 and HP2 share DDR controller port 4 (docs/evta_dma.md §8), so 3 EVTAs take 0,1,3 (DDR ports 3, 4, 5)
+proc hp_of {i} {
+  if {[info exists ::env(VTA_HP_MAP)] && $::env(VTA_HP_MAP) ne ""} { return [lindex [split $::env(VTA_HP_MAP) ,] $i] }
+  return $i
+}
 for {set i 0} {$i < $num_evta} {incr i} {
   # S_AXI_GP2..5 = S_AXI_HP0..3_FPD
-  lappend ps_cfg CONFIG.PSU__USE__S_AXI_GP[expr {2 + $i}] {1} CONFIG.PSU__SAXIGP[expr {2 + $i}]__DATA_WIDTH {128}
+  #lappend ps_cfg CONFIG.PSU__USE__S_AXI_GP[expr {2 + $i}] {1} CONFIG.PSU__SAXIGP[expr {2 + $i}]__DATA_WIDTH {128}
+  set h [hp_of $i]
+  lappend ps_cfg CONFIG.PSU__USE__S_AXI_GP[expr {2 + $h}] {1} CONFIG.PSU__SAXIGP[expr {2 + $h}]__DATA_WIDTH {128}
+  puts "EVTA $i -> S_AXI_HP${h}_FPD"
 }
 set_property -dict $ps_cfg $processing_system
 
@@ -289,6 +305,24 @@ proc add_evta {i} {
     set sa_dw [expr {int(round(log($OUT_MEM_DEPTH) / log(2)))}]
     set sa_sw [expr {int(round(log($INP_MEM_DEPTH) / log(2)))}]
     set sa_ww [expr {int(round(log($WGT_MEM_DEPTH) / log(2)))}]
+    if {$::sa_mx} {
+    #### JO added (2026-12-03): gemm_sa_mx_bd as vta-hw-zcu102-systolic vivado.tcl (uop = VTA_SA_UOP_B + 34 + DW + WW bits)
+    set sa_dwu [expr {[info exists ::env(VTA_DWU)] && $::env(VTA_DWU) eq "1" ? 1 : 0}]
+    if {$i == 0} { puts "gemm_sa_mx depthwise window unit (DWU) $sa_dwu" }
+    set sa [ create_bd_cell -type module -reference gemm_sa_mx_bd gemm_sa_$i ]
+    set_property -dict [ list CONFIG.DW $sa_dw CONFIG.SW $sa_sw CONFIG.WW $sa_ww CONFIG.CA 2 CONFIG.LS 2 CONFIG.DWU $sa_dwu \
+      CONFIG.UB [expr {(($sa_dw + $sa_sw + $sa_ww + 34 + $sa_dw + $sa_ww + 7) / 8) * 8}] ] $sa
+    connect_bd_intf_net [get_bd_intf_pins compute_$i/acc_mem_V_PORTA] [get_bd_intf_pins gemm_sa_$i/hls_acc_a]
+    connect_bd_intf_net [get_bd_intf_pins compute_$i/acc_mem_V_PORTB] [get_bd_intf_pins gemm_sa_$i/hls_acc_b]
+    connect_bd_intf_net [get_bd_intf_pins compute_$i/out_mem_V_PORTA] [get_bd_intf_pins gemm_sa_$i/hls_out]
+    connect_bd_intf_net [get_bd_intf_pins compute_$i/gemm_uop_V_V] [get_bd_intf_pins gemm_sa_$i/s_uop]
+    connect_bd_intf_net [get_bd_intf_pins gemm_sa_$i/m_done] [get_bd_intf_pins compute_$i/gemm_done_V]
+    connect_bd_intf_net [get_bd_intf_pins compute_$i/g2l_dep_queue_V] [get_bd_intf_pins gemm_sa_$i/s_g2l]
+    connect_bd_intf_net [get_bd_intf_pins compute_$i/g2s_dep_queue_V] [get_bd_intf_pins gemm_sa_$i/s_g2s]
+    connect_bd_intf_net [get_bd_intf_pins load_$i/inp_mem_V_PORTA] [get_bd_intf_pins gemm_sa_$i/ld_inp]
+    connect_bd_intf_net [get_bd_intf_pins store_$i/out_mem_V_PORTA] [get_bd_intf_pins gemm_sa_$i/st_out]
+    set_property CONFIG.RD_LAT 2 $store
+    } else {
     set sa [ create_bd_cell -type module -reference gemm_sa_bd gemm_sa_$i ]
     #### JO changed (2026-11-04, bias reset): uop + 1 bit (bias), was
     #set_property -dict [ list CONFIG.DW $sa_dw CONFIG.SW $sa_sw CONFIG.WW $sa_ww \
@@ -311,6 +345,7 @@ proc add_evta {i} {
     connect_bd_intf_net [get_bd_intf_pins gemm_sa_$i/m_done] [get_bd_intf_pins compute_$i/gemm_done_V]
     connect_bd_intf_net [get_bd_intf_pins compute_$i/g2l_dep_queue_V] [get_bd_intf_pins gemm_sa_$i/s_g2l]
     connect_bd_intf_net [get_bd_intf_pins compute_$i/g2s_dep_queue_V] [get_bd_intf_pins gemm_sa_$i/s_g2s]
+    }
   }
 
   # command queues carry whole instructions (INSN_BYTES, 32 B for the 256-bit EVTA ISA); dependence queues 1 B
@@ -351,6 +386,8 @@ proc add_evta {i} {
       inp_mem $INP_MEM_BANKS $INP_MEM_WIDTH $INP_MEM_DEPTH load_$i    compute_$i \
       wgt_mem $WGT_MEM_BANKS $WGT_MEM_WIDTH $WGT_MEM_DEPTH load_$i    compute_$i \
       out_mem $OUT_MEM_BANKS $OUT_MEM_WIDTH $OUT_MEM_DEPTH compute_$i store_$i ] {
+    #### JO added (2026-12-03): with gemm_sa_mx inp and out are inside it
+    if {$::sa_mx && $mem ne "wgt_mem"} { continue }
     for {set k 0} {$k < $banks} {incr k} {
       set bram [ create_bd_cell -type ip -vlnv xilinx.com:ip:blk_mem_gen:8.4 ${mem}_${i}_$k ]
       set pin [expr {$banks > 1 ? "${mem}_${k}_V_PORTA" : "${mem}_V_PORTA"}]
@@ -441,7 +478,7 @@ proc add_evta {i} {
   set_property -dict [ list CONFIG.REG_AW {1} CONFIG.REG_AR {1} CONFIG.REG_W {1} CONFIG.REG_R {1} CONFIG.REG_B {1} ] $hps
   connect_bd_intf_net -intf_net smc_${i}_M00_AXI [get_bd_intf_pins smc_$i/M00_AXI] [get_bd_intf_pins hpslice$i/S_AXI]
   connect_bd_intf_net -intf_net hpslice${i}_M_AXI [get_bd_intf_pins hpslice$i/M_AXI] \
-    [get_bd_intf_pins processing_system/S_AXI_HP${i}_FPD]
+    [get_bd_intf_pins processing_system/S_AXI_HP[hp_of $i]_FPD]
   #### JO changed (2026-10-27): on the HP clock ($hp_clk = evta_clk without the split)
   connect_bd_net -net $hp_clk [get_bd_pins hpslice$i/aclk]
   connect_bd_net -net $hp_rstn [get_bd_pins hpslice$i/aresetn]
@@ -498,7 +535,7 @@ proc add_evta {i} {
   #### JO added (2026-11-23): VTA_DATA_XBAR: the clock converter's master side reset (HP domain)
   if {$::data_xbar && $hp_split} { connect_bd_net -net $hp_rstn [get_bd_pins smc_$i/aresetn1] }
   }
-  connect_bd_net -net $hp_clk [get_bd_pins processing_system/saxihp${i}_fpd_aclk]
+  connect_bd_net -net $hp_clk [get_bd_pins processing_system/saxihp[hp_of $i]_fpd_aclk]
 
   # address map: control registers of EVTA i, and the low 2 GB of DDR through HP<i>
   foreach {s base} [list fetch_$i $FETCH_BASE_ADDR load_$i $LOAD_BASE_ADDR \
@@ -507,14 +544,14 @@ proc add_evta {i} {
     create_bd_addr_seg -range $IP_REG_MAP_RANGE -offset $addr [get_bd_addr_spaces processing_system/Data] \
       [lindex [get_bd_addr_segs $s/s_axi_CONTROL_BUS/*] 0] SEG_${s}_Reg
   }
-  set gp [expr {2 + $i}]
+  set gp [expr {2 + [hp_of $i]}]
   #### JO changed (2026-12-01): an RTL module's address space is named after its interface
   set load_sp [expr {$::rtl_load ? "load_$i/m_axi_data_port" : "load_$i/Data_m_axi_data_port"}]
   set store_sp [expr {$::rtl_store ? "store_$i/m_axi_data_port" : "store_$i/Data_m_axi_data_port"}]
   foreach sp [list fetch_$i/Data_m_axi_ins_port $load_sp compute_$i/Data_m_axi_uop_port \
                    compute_$i/Data_m_axi_data_port $store_sp] {
     create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces $sp] \
-      [get_bd_addr_segs processing_system/SAXIGP${gp}/HP${i}_DDR_LOW] SEG_HP${i}_DDR_LOW
+      [get_bd_addr_segs processing_system/SAXIGP${gp}/HP[hp_of $i]_DDR_LOW] SEG_HP${i}_DDR_LOW
   }
 }
 
@@ -631,7 +668,10 @@ if {$bram_fence eq "split" || $bram_fence eq "y219"} {
   if {$bram_fence eq "split"} {
     for {set i 0} {$i < $num_evta} {incr i} {
       puts $f "create_pblock pb_evta_$i"
-      puts $f "resize_pblock \[get_pblocks pb_evta_$i\] -add {[expr {$i < 2 ? $fence_lo : $fence_hi}]}"
+      #### JO changed (2026-12-03): VTA_EVTA_LO = EVTAs below the row (default 2; GEMM=p2c2: 1, the PS leaves ~1044 DSPs below)
+      #puts $f "resize_pblock \[get_pblocks pb_evta_$i\] -add {[expr {$i < 2 ? $fence_lo : $fence_hi}]}"
+      set nlo [expr {[info exists ::env(VTA_EVTA_LO)] && $::env(VTA_EVTA_LO) ne "" ? $::env(VTA_EVTA_LO) : 2}]
+      puts $f "resize_pblock \[get_pblocks pb_evta_$i\] -add {[expr {$i < $nlo ? $fence_lo : $fence_hi}]}"
       puts $f "set_property PARENT pb_fence \[get_pblocks pb_evta_$i\]"
       puts $f "set_property CONTAIN_ROUTING true \[get_pblocks pb_evta_$i\]"
       puts $f "add_cells_to_pblock \[get_pblocks pb_evta_$i\] \[get_cells -regexp {vta_i/\[a-z_\]+_${i}(_\\d+)?}\]"

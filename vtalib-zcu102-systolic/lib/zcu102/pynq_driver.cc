@@ -224,7 +224,7 @@ static int CheckLoadedBitstream(int index) {
 //#### in turn, so with 4 EVTAs reading as fast as they can (the RTL load / store, _dma2) EVTA 1 and 2 got half of what EVTA 0
 //#### and 3 got (VGG16 multi4: their runs up to 2 x as long). QoS 0 on HP0 / HP3 maps them to the DDR controller's
 //#### low-priority reads / writes (PCFGQOS0 level 3), HP1 / HP2 keep 7 (variable priority: high once they waited past the
-//#### timeout): VGG16 multi4 _dma2 484 -> 590 images/s. Default: 0,7,7,0 on a bitstream with 3 or more EVTAs, else 7,7,7,7
+//#### timeout): VGG16 multi4 _dma2 484 -> 590 images/s. Default: 0,7,7,0 on a bitstream with 4 EVTAs, else 7,7,7,7
 //#### (the boot value). EVTA_AFI_QOS=<hp0>,<hp1>,<hp2>,<hp3> sets these instead, EVTA_AFI_QOS=keep leaves the registers.
 //#### Written once per process (the registers stay after it: every EVTA executable writes them).
 static void SetAfiQos(int nEvta) {
@@ -240,7 +240,9 @@ static void SetAfiQos(int nEvta) {
       }
     } else if (nEvta == 0) {
       return;   // EVTA_NO_BIT_CHECK: the EVTA count is not known
-    } else if (nEvta >= 3) {
+    } else if (nEvta >= 4) {
+      //#### JO changed (2026-12-03): 4 EVTAs only (was >= 3). A 3-EVTA bitstream (multi3 p2c2, vivado.tcl VTA_HP_MAP=0,1,3) uses
+      //#### HP0 / HP1 / HP3 = DDR ports 3 / 4 / 5, none shared: all 7
       q[0] = q[3] = 0;
     }
     for (int i = 0; i < 4; i++) {

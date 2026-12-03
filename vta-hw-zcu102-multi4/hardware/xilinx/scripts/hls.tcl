@@ -70,6 +70,10 @@ if {[info exists ::env(VTA_ALU_MUL)] && $::env(VTA_ALU_MUL) eq "1"} {
 if {[info exists ::env(VTA_ALU_BC)] && $::env(VTA_ALU_BC) eq "1"} {
     append cflags " -DVTA_ALU_BC"
 }
+#### JO added (2026-12-03, as vta-hw-zcu102-systolic): Makefile GEMM=p2c2 -> the gemm_sa_mx uops (vta.cc VTA_SA_MX)
+if {[info exists ::env(VTA_SA_MX)] && $::env(VTA_SA_MX) eq "1"} {
+    append cflags " -DVTA_SA_MX"
+}
 #### JO added (2026-11-25): Makefile DWU=1 -> the depthwise window mode bits on the gemm_sa uops (vta.cc VTA_DWU, "_dw")
 if {[info exists ::env(VTA_DWU)] && $::env(VTA_DWU) eq "1"} {
     append cflags " -DVTA_DWU"

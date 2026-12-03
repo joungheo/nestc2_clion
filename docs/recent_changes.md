@@ -21,6 +21,12 @@
 
 ---
 
+### 2026-12-03 ubuntu2 — 2-clock GEMM(`GEMM=2clk`) single bitstream 278 / 556 MHz, multi3 p2c2 379 MHz, vtalib-systolic AFI QoS
+- **바뀐 것:** 새 RTL `gemm_2clk.v`, `sa_uexp.v`, `gemm_2clk_bd.v`(생성기 `gen_gemm_2clk_bd.py`), `vta.cc` `VTA_GEMM_2CLK`, systolic Makefile / `hls.tcl` / `vivado.tcl` `GEMM=2clk`(BRAM 두 클럭, multicycle). multi4 tree: p2c2(`GEMM=p2c2`), `VTA_EVTA_LO`, `VTA_HP_MAP`. vtalib-systolic `pynq_driver.cc` `SetAfiQos`: 0,7,7,0은 EVTA 4개일 때만. 시험 `rtl/tb/run_g2sys.sh`, `run_gemm_2clk.sh`, `run_sa_uexp.sh`. [evta_gemm_2clk.md](evta_gemm_2clk.md) §3–7, [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §12.
+- **다른 쪽이 할 일:**
+  - `실행 파일 다시 빌드`: systolic vtalib을 쓰는 build dir(EVTA 3개 bitstream에서만 동작이 바뀐다; 옛 실행 파일은 `EVTA_AFI_QOS=7,7,7,7`).
+  - `bitstream`(둘 다 기본 아님, `BIN=`): `bit/evta_single_amul_dw_2clk_dma2_278MHz_261203/`, `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clk_dma2_278mhz_rq.bin`(Resnet18 18.76, Resnet50 49.60, MobileNetV2Tf 11.13 ms); `bit/evta_multi3_amul_p2c2_dma2_379MHz_261203/`, `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_15_18_17_3evta_sa_amul_p2c2_dma2_379mhz_hp333_rq.bin`(multi4 실행 파일을 `MULTI_MASK=7`로).
+
 ### 2026-12-02 ubuntu2 — `_amul_dw_p2c2` bitstream 391.7 MHz(DWU + GEMM 4배), vtalib-systolic depthwise uop 픽셀 순서, 2-clock GEMM OOC
 - **바뀐 것:** vtalib-systolic `VTABundle.cpp` `gemmMxnRow`: `_p2c2`에서 큰 tile의 depthwise uop를 픽셀 순서로(픽셀 쌍이 됨; `EVTA_MXN_ROW=0` = 옛 순서). MobileNetV2Tf 12.37 ms(`_alux3_p2c2`, 전 13.51). RTL `gemm_sa_mx.v` `DWU`, `sa_dw.v` `D`, `vta.cc`, Makefile `GEMM=p2c2 DWU=1`. 새 `rtl/syn/ooc_gemm_2clk.*`. [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §10.7, §11, [evta_gemm_2clk.md](evta_gemm_2clk.md).
 - **다른 쪽이 할 일:**

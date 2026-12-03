@@ -60,6 +60,9 @@ module sa_rmw #(
 
   // row pipeline: S1 r1.., S2 r2.., S3 r3.. (add), S4 s4 (acc write), W1 / W2 the sums written 1 / 2 cycles ago
   reg [PW*N-1:0] r1, r2, r3;
+  // #### JO changed (2026-12-02, docs/evta_gemm_2clk.md §5): a bias row is zeroed on S2 by a replicated copy of the bias
+  // flag (bz, = b1) instead of on S1 by tag_bias: tag_bias was one register on 320 reset pins (-0.060 ns at 600 MHz OOC)
+  (* max_fanout = 40 *) reg bz;
   reg            v1, v2, v3, v4, vw1;
   reg [DW-1:0]   d1, d2, d3, d4, dw1;
   reg [DW-1:0]   a1, a2;                     // address read (dst, or src for a bias row)
@@ -135,8 +138,9 @@ module sa_rmw #(
     f1 <= v3  && d3  == a2 && (BFWD || !b2);   f1z <= z3;
     b1 <= tag_bias; b2 <= b1;
     p3 <= pre;
-    r1 <= tag_bias ? {PW*N{1'b0}} : row; d1 <= tag_dst; a1 <= ra; z1 <= tag_reset && !tag_bias; l1 <= tag_last; k1 <= tag_tok;
-    r2 <= r1;  d2 <= d1;  a2 <= a1;  z2 <= z1;  l2 <= l1;  k2 <= k1;
+    bz <= tag_bias;
+    r1 <= row; d1 <= tag_dst; a1 <= ra; z1 <= tag_reset && !tag_bias; l1 <= tag_last; k1 <= tag_tok;
+    r2 <= bz ? {PW*N{1'b0}} : r1;  d2 <= d1;  a2 <= a1;  z2 <= z1;  l2 <= l1;  k2 <= k1;
     r3 <= r2;  d3 <= d2;             z3 <= z2;  l3 <= l2;  k3 <= k2;
     s4 <= sum; d4 <= d3;             z4 <= z3;  l4 <= l3;  k4 <= k3;
     sw1 <= s4; dw1 <= d4;            zw1 <= z4;

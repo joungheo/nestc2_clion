@@ -384,3 +384,23 @@ multi4에서 쓰는 가벼운 ALU(`_amul`: ALU 확장 없이 MUL immediate만)�
 
 - multi4에 p2c2: C의 설정(`_amul`, DWU, `DMA=2`)을 EVTA 4개에. EVTA마다 LUT가 `_amul_dw_dma2`보다 약 +20k 늘어나므로 들어가는지 먼저 본다.
 - GEMM 클럭을 밖과 나누기(2-clock): [evta_gemm_2clk.md](evta_gemm_2clk.md). 픽셀 / 채널 쌍이 필요 없는 방법이다.
+
+## 12. EVTA 여러 개에 p2c2: multi3 (2026-12-03)
+
+- 목적: p2c2(GEMM 4배)를 EVTA 여러 개에 넣으면 크기가 얼마나 되는지 보기.
+- **multi4는 들어가지 않는다.** p2c2 EVTA 하나가 DSP 558개(배열 512 + ALU 등)를 쓴다. 결함 행 Y219 아래 영역은 왼쪽 아래를 PS가 차지해 DSP가 약 1044개라 EVTA 2개(1116)가 들어가지 않는다(`place_d.tcl`: pblock DSP 사용률 초과로 배치 실패). EVTA 하나를 행 위아래로 나눌 수는 없다.
+- **multi3:** 아래 1개, 위(DSP 1440) 2개.
+  - multi4 `vivado.tcl`에 `VTA_EVTA_LO`(행 아래 EVTA 수, 기본 2)와 `VTA_HP_MAP`(EVTA별 HP 포트, 기본 i)를 더했다. HP1 / HP2는 DDR 포트 하나를 같이 쓰므로([evta_dma.md](evta_dma.md) §8) `0,1,3`으로 DDR 포트 3 / 4 / 5를 하나씩 쓴다.
+  - vtalib-systolic `SetAfiQos`: QoS 0,7,7,0 기본값을 EVTA 4개일 때만(전에는 3개 이상) 쓴다.
+  - multi4 tree에 p2c2: `src/vta.cc` / `vta.h`를 systolic 판으로, `include/vta/hw_spec.h`에 uop bit 62, Makefile `GEMM=p2c2`, `vivado.tcl` EVTA마다 `gemm_sa_mx_bd`.
+- 빌드: `VTA_CONTAIN=1 VTA_PLACE_DIRECTIVE=ExtraNetDelay_high m4_build.sh m3p2 NUM_EVTA=3 VTA_EVTA_LO=1 VTA_HP_MAP=0,1,3 SYSTOLIC=1 ALUMUL=1 DMA=2 GEMM=p2c2 FREQ=400 IMPL_STRATEGY=Performance_ExtraTimingOpt`. Y219 흐름 뒤 400 MHz WNS −0.133 ns, PLL 11.375 / 3 × 100 = **379.2 MHz WNS +0.003 ns**(HP 333 MHz).
+
+| 판 | EVTA | 클럭당 MAC | 클럭<br>MHz | peak<br>GOPS | LUT | BRAM | DSP |
+|---|---|---|---|---|---|---|---|
+| multi4 `_amul_dw_dma2` | 4 | 4 × 256 | 395.8 | 810.6 | 179.1k | 568 | 1412 |
+| **multi3 `_amul_p2c2_dma2`** | 3 | 3 × 1,024 | 379.2 | 2,329.9 | 188.7k | 546 | 1674 |
+
+- LUT는 EVTA 수가 하나 줄었는데도 약 +10k다(p2c2는 EVTA마다 약 +20k).
+- bitstream: `vtahw_zcu102_1x16_i8w8a32_16_15_18_17_3evta_sa_amul_p2c2_dma2_379mhz_hp333_rq.bin`(보드 `/lib/firmware`, 보관 `bit/evta_multi3_amul_p2c2_dma2_379MHz_261203/`).
+- 보드: multi4 실행 파일을 `MULTI_MASK`로 copy 하나씩(EVTA 0 / 1 / 2), `EVTA_AFI_QOS=7,7,7,7`. 7개 모델의 conv dump(Resnet18 20, Resnet50 / 50Tv 53, VGG16 13, MobileNetV2 / Tf 52, DeiT 76개; DeiT는 `EVTA_ALUX=0`과 비교)가 세 EVTA 모두 multi4 `_amul_dw_dma2` + `EVTA_XCLIP_EMU=1`과 같다. fps는 아직 재지 않았다.
+
