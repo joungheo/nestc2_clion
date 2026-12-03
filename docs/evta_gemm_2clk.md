@@ -2,10 +2,57 @@
 
 <style>table { border-collapse: collapse; } th, td { border: 1px solid #888; padding: 3px 6px; }</style>
 
+코드와 리뷰 메모: [evta_gemm_2clk_code_review.md](evta_gemm_2clk_code_review.md).
+
 목표:
 1. GEMM 하나의 처리량을 2배 가까이 올린다. 픽셀 쌍 / 채널 쌍(GEMM 4배, [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §10)은 짝을 지을 수 있는 명령에서만 빨라진다. 이 방법은 모든 명령이 빨라진다.
 2. 나머지 EVTA(HLS fetch / ALU, RTL load / store)는 지금 클럭(300–400 MHz)에 둔다.
 3. 결과 byte는 지금과 같다(ISA와 vtalib 그대로).
+
+## 0. 한눈에 (2026-12-03)
+
+- **무엇:** GEMM(`gemm_sa`)과 uop loop 펼치기(`sa_uexp`)를 EVTA 클럭의 2배 클럭(`clk_f`)에서 돌린다. fetch, HLS compute(ALU, bias LOAD), RTL load / store, AXI는 EVTA 클럭(`clk_s`)에 남는다.
+- **어디까지 왔나:** single `_amul_dw_2clk_dma2`가 보드에서 맞게 돈다(golden 13, 7개 모델 dump 1,267개가 같음). 600 MHz는 못 맞추고 **278.1 / 556.25 MHz**에서 맞췄다. GEMM이 많은 CNN은 `_alux3_dma2`(400 MHz)보다 14–18 % 빠르다. multi4에도 4개가 들어갔다: 262.5 / 525 MHz, 7개 모델 dump가 EVTA 4개 모두 같다(§8).
+
+```
+             clk_s (278 MHz)                         clk_f = 2 x clk_s (556 MHz)
+ fetch -> gemm_queue -> HLS compute --- GEMM 명령 154 bit ---> [pe] -> sa_uexp -> gemm_sa (systolic 16 x 16)
+                          |   ^      <-- done / g2l / g2s ---- [pe] <-     |  ^            |  ^
+                          |   |      --- uop LOAD (uop_ext) --> uop 메모리(A: clk_s, B: clk_f)
+                          |   +--- ALU / bias LOAD: acc 포트 --> [EN & pe] -> acc BRAM (A, B 모두 clk_f)
+                          +------- ALU 쓰기: out 포트 -------> [EN & pe] -> out BRAM A (clk_f) --B (clk_s)--> RTL store
+ RTL load --(A: clk_s)--> inp / wgt BRAM --(B: clk_f)--> gemm_sa
+```
+
+- BRAM은 포트마다 클럭이 따로라 그 자체가 클럭 경계다(inp / wgt / out). acc는 GEMM과 HLS ALU가 함께 쓰므로 두 포트를 `clk_f`에 두고, HLS 쪽 접근은 `pe`일 때만 통과시킨다(§5).
+- 클럭이 정수비(2배)이고 한 MMCM에서 나와 edge가 맞으므로 CDC FIFO 없이 multicycle 2로 timing을 잰다.
+
+| 판 | EVTA / GEMM 클럭<br>MHz | Resnet18<br>ms | Resnet50<br>ms | VGG16<br>ms | MobileNetV2Tf<br>ms | DeiT<br>ms |
+|---|---|---|---|---|---|---|
+| `_alux3_dma2` | 400 / 400 | 22.93 | 58.16 | 6.27 | 13.25 | 34.45 |
+| **`_amul_dw_2clk_dma2`** | **278.1 / 556.25** | **18.76** | **49.60** | **6.25** | **11.13** | 78.06 |
+
+- DeiT는 2clk 판에 ALU 확장(`_alux3`)을 넣지 않아 느리다(§7).
+
+### 0.1 두 클럭이 같이 도는 법
+
+- `pe`는 `clk_s` edge로 끝나는 `clk_f` cycle에서만 1이다. `clk_s`에서 toggle하는 `xs_ts`를 `clk_f`로 두 번 받아(`ph1`, `ph2`) 만든다.
+
+```
+clk_s   ___|‾‾‾‾‾‾‾|_______|‾‾‾‾‾‾‾|_______|‾‾‾
+clk_f   ___|‾‾‾|___|‾‾‾|___|‾‾‾|___|‾‾‾|___|‾‾‾
+pe      ‾‾‾‾‾‾‾‾‾‾‾|_______|‾‾‾‾‾‾‾|_______|‾‾‾    (clk_f cycle 두 개 중 clk_s edge로 끝나는 것)
+```
+
+| 방향 | 신호 | 규칙 | 제약 |
+|---|---|---|---|
+| clk_s → clk_f | 명령, HLS acc / out 포트, reset | `pe` edge에서만 받는다(EN = en & pe) | multicycle 2 |
+| clk_f → clk_s | 명령 ready, done / g2l / g2s valid, acc dout | `pe` edge에서만 바꾼다 | multicycle 2 |
+| clk_f → clk_f(clk_s 논리를 거쳐) | `xs_*` → HLS ready → 카운터 | `pe`일 때만 쓴다 | multicycle 2 |
+| clk_s → clk_f | `xs_ts` → `ph1` | 다음 `clk_f` edge에 받아야 한다 | 1 cycle |
+| BRAM 포트 사이 | inp / wgt / out | token이 순서를 지킨다 | `Assume_Synchronous_Clk = false` |
+
+- 정수비가 아니면(예: GEMM 556, 밖 400) `pe`를 쓸 수 없다. 그때는 명령 / done / token을 비동기 FIFO로 넘기고, acc를 HLS ALU와 나눠 쓰는 방법을 새로 찾아야 한다(§7).
 
 ## 1. 생각 (2026-12-02)
 
@@ -163,9 +210,68 @@
 - **MobileNetV2는 C(GEMM 4배)와 거의 같다.** 1×1 conv가 GEMM이고 depthwise가 DWU라서, 짝을 지을 수 없는 명령이 많은 모델에서는 클럭 2배가 GEMM 4배만큼 낫다.
 - **DeiT는 ALU 확장(`_alux3`)이 없어 2배 넘게 느리다.** C와 같은 까닭이다.
 
-## 7. 다음 순서
+## 7. ALU를 빠른 클럭 안으로 넣으면
 
-1. 600 MHz에 가깝게: `sa_dw` 창 → 곱, `sa_ctrl` FIFO 포인터 → LUT RAM WE에 레지스터. 밖(278 MHz)도 같이 오른다.
-2. 밖의 클럭을 GEMM의 절반이 아닌 다른 비율로(예: GEMM 556, 밖 370): pe를 정수비 아닌 경우로 넓히거나 비동기 FIFO.
-3. ALU 확장(`_alux3`)을 더해 DeiT도.
+- 지금 ALU(HLS compute의 `alu()`), bias LOAD, fetch, load / store는 `clk_s`(278 MHz)에 있다. 그래서 `_alux3_dma2`(400 MHz)보다 0.70배 느려졌다.
+- 각 모델의 시간을 "GEMM 클럭을 따르는 몫 g"와 "밖 클럭을 따르는 몫 r"로 나눴다. A(400 / 400)와 G(278 / 556)의 두 측정에서 T_A = g + r, T_G = g × 400/556.25 + r × 400/278.1을 풀었다.
+  - CPU 시간은 어느 클럭도 따르지 않는데 이 모델은 그것도 g와 r에 나눠 넣는다(약 6 : 4). 그래서 아래 예상은 대략이다.
+
+| 모델 | A<br>ms | G<br>ms | g<br>ms | r<br>ms | g 몫<br>% | 예상: 밖 400 / GEMM 556<br>ms | 예상: 모두 556<br>ms |
+|---|---|---|---|---|---|---|---|
+| Resnet18 | 22.93 | 18.76 | 19.77 | 3.16 | 86.2 | 17.38 | 16.49 |
+| Resnet50 | 58.16 | 49.60 | 47.35 | 10.81 | 81.4 | 44.86 | 41.82 |
+| Resnet50Tv | 62.15 | 53.27 | 50.22 | 11.93 | 80.8 | 48.04 | 44.69 |
+| VGG16 CIFAR-10 | 6.27 | 6.25 | 3.85 | 2.42 | 61.4 | 5.19 | 4.51 |
+| MobileNetV2 | 13.23 | 11.11 | 11.01 | 2.22 | 83.2 | 10.14 | 9.51 |
+| MobileNetV2Tf | 13.25 | 11.13 | 11.02 | 2.23 | 83.2 | 10.15 | 9.53 |
+
+- **밖을 400 MHz로 되돌리기만 해도**(GEMM 556, 비정수비) CNN이 G보다 7–17 % 더 빨라진다. VGG16이 가장 크다(밖의 DMA / ALU 몫이 커서).
+- **ALU까지 556 MHz로**(밖은 fetch, DMA만) 하면 그보다 5–13 % 더 나아질 수 있다. 다만 DMA는 HP 포트가 333 MHz까지라 실제 이득은 이보다 작다.
+
+| 방법 | 하는 일 | 어려움 |
+|---|---|---|
+| ① 밖을 400, GEMM 556(비정수비) | 명령 / done / token을 비동기 FIFO로, acc의 HLS 포트를 비동기로 | acc를 HLS ALU(`clk_s`)와 GEMM(`clk_f`)이 나눠 쓴다. 포트를 나누면(A: GEMM 읽기, B: GEMM 쓰기 + HLS) RMW가 깨진다. HLS acc 접근을 GEMM이 쉴 때만 받는 비동기 handshake가 필요하다 |
+| ② ALU를 RTL로 `clk_f`에 | `sa_rmw`처럼 acc 읽기-연산-쓰기 pipeline. HLS compute는 fetch / dispatch만 | ALU 기능이 많다: 기본 ADD / SHR / MIN / MAX / MUL + rq, 확장(`_alux3`)의 LUT, SQACC, RSUM 등. 556 MHz면 DSP(MUL) 앞뒤 register가 필요하다. 지금 HLS ALU도 400 MHz에서 겨우 맞았다(`evta_isa_ext.md` §8.13) |
+| ③ ALU만 HLS로 두고 HLS를 `clk_f`에 | – | HLS compute 전체가 556 MHz를 못 맞춘다(fetch / 명령 해독 / m_axi 포함) |
+
+- 결론: ①은 성능 이득이 크고 RTL만 바꾸면 되지만, acc 공유가 핵심 문제다. ②는 DeiT(ALU 확장)까지 생각하면 일이 크다. 먼저 ①, ALU는 ②로 기본 연산(MUL imm / ADD / SHR / MIN / MAX + rq)만 RTL로 옮기는 단계적 방법이 낫다.
+
+## 8. EVTA 4개에 넣기 (multi4, 2026-12-03)
+
+- multi4 tree에 `GEMM=2clk`를 넣었다(Makefile, `hls.tcl`, `vivado.tcl`: EVTA마다 `gemm_2clk_bd`, PLL 두 번째 출력 하나를 넷이 같이, 두 클럭 BRAM 비동기, `gemm_2clk.xdc`).
+- `VTA_CONTAIN=1 VTA_PLACE_DIRECTIVE=ExtraNetDelay_high m4_build.sh g2 SYSTOLIC=1 ALUMUL=1 DWU=1 DMA=2 GEMM=2clk FREQ=290 IMPL_STRATEGY=Performance_ExtraTimingOpt`, 그 뒤 Y219 흐름(row Y219에 PIP 있는 net 41 → 0).
+- 4개 모두 들어갔다: LUT 176.7k(65 %), FF 218.4k, BRAM 632 / 886, DSP 1328. multi4 `_amul_dw_dma2`보다 LUT가 조금 늘었을 뿐이다.
+
+| 단계 | EVTA / GEMM 클럭<br>MHz | WNS<br>ns | 가장 나쁜 경로 |
+|---|---|---|---|
+| 배선 후 | 290 / 580 | −0.391 | HP 레지스터 슬라이스 `hpslice2` → PS `SAXIGP4` (row Y219 건넘) |
+| | | −0.185 | `clk_f`: `gemm_sa_0` `sa_dw` 창 → 곱 |
+| MMCM DIV 1 × 10.5<br>(`build/g2clk/mmcm_auto_m4.tcl`) | **262.5 / 525** | **+0.008**<br>(WHS +0.008) | |
+
+- FREQ < 333이라 HP 포트가 따로 클럭(`hp_pll`)을 받지 않고 EVTA 클럭에 있다. 그래서 multi4 기본판(396 MHz, HP 333 MHz)보다 HP 경로가 EVTA 클럭을 붙잡는다. 다시 빌드한다면 `FREQ`를 333 이상으로 두어 HP를 떼거나, `hp_split`을 FREQ와 상관없이 켜야 한다.
+- bitstream: `vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_amul_dw_2clk_dma2_263mhz_rq.bin` (md5 577ed139), 보관 `bit/evta_multi4_amul_dw_2clk_dma2_263MHz_261203/`.
+- 보드: 7개 multi4 Dir `_pcsysuop`, copy i를 EVTA i에서(`MULTI_MASK` 1 2 4 8) 돌린 conv dump가 multi4 `_amul_dw_dma2` copy 0과 모두 같다(`build/g2clk/m4g2cmp.sh`; Resnet18 20, Resnet50 / Tv 53, VGG16 13, MobileNetV2 / Tf 52, DeiT 76 파일 × EVTA 4개, 다른 것 0). 그래서 top-1은 multi4 기본판과 같다.
+- 4개 동시 fps(`build/g2clk/m4perf.sh`, `-n 25`, 2판을 번갈아 2번): 다른 사용자가 보드에서 빌드(clang 1 core)와 EVTA 실행을 하고 있어 흔들림이 크다(같은 판 두 번이 최대 19 % 차이). 1회차 `_amul_dw_dma2` 값은 `docs/evta_dma.md` §8(VGG16 590, MobileNetV2Tf 340)과 맞는다.
+
+<style>table, th, td { border: 1px solid #999; border-collapse: collapse; }</style>
+
+| 모델 | GOP | 2clk 262.5 / 525<br>fps 1회 / 2회 | 기본 396 (HP 333)<br>fps 1회 / 2회 | 2clk<br>GOPS (평균) | 기본<br>GOPS (평균) |
+|---|---|---|---|---|---|
+| Resnet18 | 3.700 | 215.8 / 183.2 | 180.8 / 163.9 | 738 | 638 |
+| Resnet50 | 8.178 | 77.6 / 67.5 | 64.3 / 65.8 | 593 | 532 |
+| Resnet50Tv | 8.178 | 78.3 / 73.4 | 70.0 / 68.2 | 620 | 565 |
+| VGG16 | 0.630 | 500.8 / 588.7 | 593.0 / 480.4 | 343 | 338 |
+| MobileNetV2Tf | 0.658 | 324.4 / 295.7 | 340.5 / 282.2 | 204 | 205 |
+| DeiT | 2.182 | 34.3 / 34.4 | 46.4 / 33.5 | 75 | 87 |
+
+- op/clk: 둘 다 EVTA마다 256 MAC(512 op)/clk. 최대 성능 4개 합: 2clk 512 × 525 MHz × 4 = 1,075 GOPS, 기본판 512 × 395.8 × 4 = 811 GOPS.
+- 경향은 single(§6.4)과 같다: GEMM이 많은 Resnet은 2clk가 빠르고(약 +10–15 %), VGG16 / MobileNetV2Tf는 비슷, ALU가 많은 DeiT는 느리다(밖 클럭 262.5 < 396). 보드가 조용할 때 다시 재야 정확하다.
+- MultiEVTAMobileNetV2Test(`_pcsysuop`, 12-02 빌드)는 두 판 모두에서 534(신뢰도 0.0066, 25 wrong)로 틀린다. 같은 Dir의 `_sys` / `_pcsystimed` 실행파일은 282로 맞다: 하드웨어가 아니라 이 실행파일 문제다(따로 볼 것).
+
+## 9. 다음 순서
+
+0. multi4 2clk: HP 포트를 따로 클럭에(`hp_split`을 FREQ와 떼기) 두고 다시 빌드, 보드가 조용할 때 fps 다시 재기.
+1. 600 MHz에 가깝게: `sa_dw` 창 → 곱, `sa_ctrl` FIFO 포인터 → LUT RAM WE에 레지스터.
+2. 밖을 400 MHz로(§7 ①).
+3. ALU를 RTL로 `clk_f`에(§7 ②), 또는 ALU 확장(`_alux3`)을 더해 DeiT도.
 4. p2c2(GEMM 4배)와 합치기: DSP 최대 약 644 MHz라 p2c2 배열은 556 MHz가 어렵다.

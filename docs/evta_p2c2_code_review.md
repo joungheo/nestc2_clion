@@ -35,6 +35,9 @@ GEMM 한 step이 픽셀 2개 × 출력 채널 block 2개를 한다(지금의 4�
 | 4.4 | SRAM bank | RTL | `X/rtl/sa_mem_mx.v`, `gemm_sa_mx_bd.v` | – |
 | 5 | 빌드 | Make / Tcl | `X/Makefile`, `X/scripts/vivado.tcl`, `hls.tcl` | `GEMM=p2c2` |
 | 6 | 시험 | tb / C sim | `X/rtl/tb/tb_gemm_sa_mx*.sv`, `X/sim/mx_test.cc` | – |
+| 8.1 | DWU를 p2c2에 | RTL / HLS | `X/rtl/gemm_sa_mx.v` `DWU`, `sa_dw.v` `D`, `X/src/vta.cc` | `GEMM=p2c2 DWU=1` |
+| 8.2 | depthwise uop를 픽셀 순서로 | vtalib | `L/lib/Bundle/VTABundle.cpp` `gemmMxnRow` | `EVTA_MXN_ROW` |
+| 9 | EVTA 3개에 p2c2(multi3) | 빌드 / vtalib | multi4 tree `Makefile`, `vivado.tcl`; `L/lib/zcu102/pynq_driver.cc` `SetAfiQos` | `GEMM=p2c2`, `VTA_EVTA_LO`, `VTA_HP_MAP` |
 
 ## 1. ISA: 픽셀 쌍 uop bit (`hw_spec.h:545`, 두 벌)
 
@@ -261,3 +264,86 @@ static void *biasRep4(void *bias, uint32_t KN) {
 - **클럭 333 MHz.** 400 MHz는 HLS compute 경로의 배선 혼잡에 막힌다. ALU와 DMA도 같이 느려져 MobileNetV2 / DeiT에는 손해다.
 - **DWU가 없다.** depthwise 창 장치(`_dw`)와 같이 쓸 수 없다.
 - **PC simulator(vtalib)는 bias reset을 지원하지 않는다.** vtalib의 bias 배치는 보드에서만 확인된다.
+
+## 8. 2026-12-02 / 03에 더한 것 (`evta_fusion_gemm_design.md` §10.7, §11)
+
+### 8.1 DWU를 p2c2에 (`X/rtl/gemm_sa_mx.v:20–24`, `:164–175`; commit `1c60d52`)
+
+- **왜:** `_alux3_p2c2`는 depthwise를 GEMM의 대각 weight로 돌려 MobileNetV2가 느렸다. single `_alux3_dw`의 depthwise window unit(`sa_dw`)을 p2c2 옆에 붙인다.
+- **어떻게:** `sa_dw`를 배열 0 옆에 둔다. dw step은 배열 0의 단일 step이다(vtalib은 pair bit를 붙이지 않고, HLS는 `c1`). `sa_dw`는 배열과 같은 clip된 inp(x −127..127)의 픽셀 0을 받고, dw tag가 붙은 step에서는 그 줄이 배열 0 픽셀 0의 줄을 대신한다.
+
+```verilog
+if (DWU) begin : g_dw
+  wire [PW*N-1:0] drow;
+  sa_dw #(.N(N), .PW(PW), .D(30)) dwu (
+    .clk(clk), .rst(rst), .x_in(xin[8*N-1:0]), .f_in(flag), .dv(dv), .go(go), .wd(wgt_data), .row_out(drow));
+  assign arow0 = {arow[0][P*PW*N-1:PW*N], tdw ? drow : arow[0][PW*N-1:0]};
+end
+```
+- `sa_dw.v`의 지연 `D`를 parameter로 했다(`gemm_sa` 29, `gemm_sa_mx` 30: `sa_array_px`가 한 cycle 길다).
+- HLS(`X/src/vta.cc` MX 판): `cpair = cpair && !insn.dw_win;`(dw 명령은 채널 쌍을 만들지 않는다), dw / emit bit를 MX uop에도 싣는다.
+- **확인:** mx testbench `DW=1`(dw step을 섞은 무작위 명령, `gemm_sa` 참조) seed 1–2 PASS. 보드 `..._sa_amul_dw_p2c2_dma2_392mhz_rq.bin`: golden 13 PASS, 6개 CNN dump = `_alux3_dma2` + `EVTA_XCLIP_EMU=1`.
+- **위험:** dw 명령의 x도 −127..127로 clip된다. `EVTA_XCLIP_EMU`가 같은 일을 하므로 byte는 맞지만, x 제한이 없는 판과는 depthwise 결과도 다를 수 있다.
+
+### 8.2 depthwise uop를 픽셀 순서로 (`L/lib/Bundle/VTABundle.cpp:237–262` `gemmMxnRow`)
+
+- **왜:** 옛 순서에서는 이웃 uop가 tile 한 줄씩 떨어져 있어(dst + tile_w) `_p2c2`에서 depthwise uop가 하나도 쌍이 되지 않았다(MobileNetV2Tf의 stride 1 depthwise: GEMM step 3.6 ms 중 1.41 ms).
+- **어떻게:** `_p2c2`, depthwise(`in_kernel_factor_ > 0`), stride 1, tile 너비 2 이상일 때만 loop를 바꾼다. 바깥 loop = kernel, 안 loop = tile 줄, uop = ky × kx × x(x가 가장 안쪽). 이웃 uop가 dst + 1, src + 1, 같은 wgt라 `PairPixels`가 쌍으로 묶는다.
+
+```cpp
+VTAUopLoopBegin(cmdh, ctx->n_kernel_, ctx->outKF(), ctx->in_kernel_factor_, ctx->kernel_w_ * ctx->kernel_h_);
+VTAUopLoopBegin(cmdh, ctx->tile_size_h_, ctx->tile_size_w_, ctx->stride_h_ * ctx->in_tile_size_w_, 0);
+for (uint32_t dy = 0; dy < ctx->kernel_h_; dy++)
+  for (uint32_t dx = 0; dx < ctx->kernel_w_; dx++)
+    for (uint32_t x = 0; x < ctx->tile_size_w_; x++)
+      VTAUopPush(cmdh, 0, 0, ctx->output_base_addr_ + x, ctx->input_base_addr_ + dy * ctx->in_tile_size_w_ + dx + x,
+                 ctx->weight_base_addr_ + dy * ctx->kernel_w_ + dx, 0, 0, 0);
+```
+- 같은 step을 다른 순서로 낼 뿐이다. 각 dst는 (ky, kx)마다 한 번씩 더해진다.
+- **확인:** `_alux3_p2c2`에서 7개 모델 dump가 같다. MobileNetV2Tf 13.51 → 12.37 ms.
+- **위험:** uop 수가 KH × KW × tile_w라 `GEMM_UOP_BUFF_DEPTH / 4`를 넘으면 쓰지 않는다. 일반 conv(VGG16 3 × 3)에 쓰면 weight 묶음이 tile_w / 2 step으로 짧아져 0.3–2 % 느렸다. 그래서 depthwise만이다.
+
+## 9. EVTA 3개에 p2c2: multi3 (2026-12-03, `evta_fusion_gemm_design.md` §12)
+
+### 9.1 multi4 tree에 p2c2
+
+- `src/vta.cc` / `vta.h`를 systolic 판과 같게 했다(p2c2 부분이 빠진 사본이었다). `include/vta/hw_spec.h`에 `VTA_UOP_PAIR` 62.
+- Makefile `GEMM=p2c2`(`SYSTOLIC=1 DMA=2` 필요, IP 이름 `_p2c2`), `hls.tcl` `VTA_SA_MX`.
+- `vivado.tcl` `add_evta`: `$::sa_mx`이면 EVTA마다 `gemm_sa_mx_bd`. inp / out은 그 안에 있으므로 SRAM loop에서 `wgt_mem`만 만들고, RTL load / store를 `ld_inp` / `st_out`에 잇고, store `RD_LAT 2`.
+
+### 9.2 왜 4개가 아니고 3개인가
+
+- p2c2 EVTA 하나가 DSP 558개를 쓴다. 결함 행 Y219 아래 영역은 PS가 왼쪽 아래를 차지해 DSP가 약 1044개뿐이다(`pb_evta_0` 범위 `DSP48E2_X7Y0:X17Y85` + `X0Y72:X6Y85`). EVTA 2개(1116)가 들어가지 않아 `place_d.tcl`의 배치가 "DSP utilization in constrained region pb_evta_0 ... 826 %"로 멈췄다.
+- 위 영역(DSP 1440)에는 2개가 들어간다.
+
+### 9.3 `VTA_EVTA_LO`, `VTA_HP_MAP` (multi4 `vivado.tcl`)
+
+```tcl
+proc hp_of {i} {
+  if {[info exists ::env(VTA_HP_MAP)] && $::env(VTA_HP_MAP) ne ""} { return [lindex [split $::env(VTA_HP_MAP) ,] $i] }
+  return $i
+}
+...
+set nlo [expr {[info exists ::env(VTA_EVTA_LO)] && $::env(VTA_EVTA_LO) ne "" ? $::env(VTA_EVTA_LO) : 2}]
+puts $f "resize_pblock \[get_pblocks pb_evta_$i\] -add {[expr {$i < $nlo ? $fence_lo : $fence_hi}]}"
+```
+- `hp_of`는 PS 설정(`PSU__USE__S_AXI_GP<2+h>`), `hpslice`의 연결, HP 클럭 pin, 주소 공간(`SAXIGP<2+h>/HP<h>_DDR_LOW`)에 쓴다.
+- HP1과 HP2는 DDR controller 포트 4를 같이 쓰므로([evta_dma.md](evta_dma.md) §8) 3개는 `0,1,3`(DDR 포트 3 / 4 / 5)으로 둔다.
+- `m4_build.sh`의 make 변수로 주면 recipe 환경에 들어간다(GNU make는 명령 줄 변수를 export한다). 값에 빈칸이 있으면 docker `bash -c`에서 갈라지므로 쉼표로 구분한다.
+
+### 9.4 vtalib `SetAfiQos` (`L/lib/zcu102/pynq_driver.cc:243`)
+
+```cpp
+} else if (nEvta >= 4) {     // was nEvta >= 3
+  q[0] = q[3] = 0;
+}
+```
+- 0,7,7,0은 HP1 / HP2가 DDR 포트를 나눠 쓰는 4개일 때를 위한 것이다. EVTA 3개(HP0 / 1 / 3)는 포트가 다 다르므로 모두 7이다.
+- 12-03 전에 빌드한 실행 파일은 `EVTA_AFI_QOS=7,7,7,7`로 같은 효과를 낸다.
+
+### 9.5 확인과 한계
+
+- 빌드: 400 MHz Y219 흐름 뒤 −0.133 ns → PLL 379.2 MHz +0.003 ns. LUT 188.7k, BRAM 546, DSP 1674.
+- 보드: multi4 실행 파일을 `MULTI_MASK`로 한 copy씩(EVTA 0 / 1 / 2). 7개 모델 dump가 세 EVTA 모두 multi4 `_amul_dw_dma2` + `EVTA_XCLIP_EMU=1`과 같다(`build/g2clk/m3cmp.sh`).
+- 한계: fps는 아직 재지 않았다. vtalib이 EVTA 3개짜리 실행 파일(copy 3개 bundle)을 따로 만들지 않아, multi4 실행 파일을 `MULTI_MASK=7`로 돌린다. DWU는 넣지 않았다(LUT, 아래 영역의 DSP).
+

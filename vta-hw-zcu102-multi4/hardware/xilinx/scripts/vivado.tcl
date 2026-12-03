@@ -94,6 +94,11 @@ puts "RTL load $rtl_load, RTL store $rtl_store, bursts in flight $dma_maxout"
 set sa_mx [expr {[info exists ::env(VTA_SA_MX)] && $::env(VTA_SA_MX) eq "1"}]
 puts "GEMM gemm_sa_mx (p2c2) $sa_mx"
 if {$sa_mx && !($rtl_load && $rtl_store)} { puts "ERROR: GEMM=p2c2 needs DMA=2"; exit 1 }
+#### JO added (2026-12-03, as vta-hw-zcu102-systolic, docs/evta_gemm_2clk.md §8): Makefile GEMM=2clk -> gemm_2clk_bd per EVTA on clk_out2 of
+#### pll_clk (2 x the EVTA clock), acc / out A / inp, wgt B on that clock, the two-clock BRAMs not synchronous, gemm_2clk.xdc multicycles
+set g2clk [expr {[info exists ::env(VTA_GEMM_2CLK)] && $::env(VTA_GEMM_2CLK) eq "1"}]
+puts "GEMM on its own clock (gemm_2clk) $g2clk"
+if {$g2clk && $sa_mx} { puts "ERROR: GEMM=2clk is for gemm_sa (not p2c2)"; exit 1 }
 if { $TARGET ne "zcu102" } {
   puts "this script supports TARGET zcu102 only"
   return 1
@@ -130,6 +135,7 @@ if {$systolic} {
   #### JO added (2026-12-01, docs/evta_dma.md): Makefile DMA=1 / 2 -> RTL load / load + store of every EVTA
   if {$::rtl_load} { add_files -norecurse [list $rtl_dir/load_dma.v $rtl_dir/load_dma_bd.v] }
   if {$::rtl_store} { add_files -norecurse [list $rtl_dir/store_dma.v $rtl_dir/store_dma_bd.v] }
+  if {$::g2clk} { add_files -norecurse [list $rtl_dir/sa_uexp.v $rtl_dir/gemm_2clk.v $rtl_dir/gemm_2clk_bd.v] }
   if {$::sa_mx} { add_files -norecurse [list $rtl_dir/sa_pe_px.v $rtl_dir/sa_array_px.v $rtl_dir/sa_ctrl_px.v $rtl_dir/gemm_sa_mx.v \
                                              $rtl_dir/sa_mem_mx.v $rtl_dir/gemm_sa_mx_bd.v] }
   update_compile_order -fileset sources_1
@@ -212,6 +218,11 @@ set_property -dict [ list \
   CONFIG.CLKOUT1_REQUESTED_OUT_FREQ $pll_freq \
   CONFIG.USE_RESET {false} \
 ] $pll_clk
+#### JO added (2026-12-03): GEMM=2clk -> clk_out2 = 2 x clk_out1 (the GEMM clock of every EVTA)
+if {$g2clk} {
+  set_property -dict [ list CONFIG.CLKOUT2_USED {true} CONFIG.CLKOUT2_REQUESTED_OUT_FREQ [expr {2 * $pll_freq}] ] $pll_clk
+  puts "GEMM clock [expr {2 * $pll_freq}] MHz"
+}
 #### JO changed (2026-10-24, from vta-hw-zcu102-single): no MMCM reset (was CONFIG.RESET_PORT resetn / RESET_TYPE
 #### ACTIVE_LOW on pl_resetn0): a pl_resetn0 pulse stopped the EVTA clock, so proc_sys_reset never reset the HLS
 #### blocks and FIFOs (single, ILA _ila2/_ila3).
@@ -305,7 +316,26 @@ proc add_evta {i} {
     set sa_dw [expr {int(round(log($OUT_MEM_DEPTH) / log(2)))}]
     set sa_sw [expr {int(round(log($INP_MEM_DEPTH) / log(2)))}]
     set sa_ww [expr {int(round(log($WGT_MEM_DEPTH) / log(2)))}]
-    if {$::sa_mx} {
+    if {$::g2clk} {
+    #### JO added (2026-12-03): gemm_2clk_bd as vta-hw-zcu102-systolic vivado.tcl (the instruction in whole bytes, uop_ext port)
+    set sa_dwu [expr {[info exists ::env(VTA_DWU)] && $::env(VTA_DWU) eq "1" ? 1 : 0}]
+    if {$i == 0} { puts "gemm_2clk depthwise window unit (DWU) $sa_dwu" }
+    set sa_iw [expr {2 * 13 + 1 + 2 * 14 + 2 * ($sa_dw + $sa_sw + $sa_ww) + 29}]
+    set sa [ create_bd_cell -type module -reference gemm_2clk_bd gemm_sa_$i ]
+    set_property -dict [ list CONFIG.DW $sa_dw CONFIG.SW $sa_sw CONFIG.WW $sa_ww CONFIG.DWU $sa_dwu \
+      CONFIG.UB [expr {(($sa_iw + 7) / 8) * 8}] ] $sa
+    set acc [ create_bd_cell -type ip -vlnv xilinx.com:ip:blk_mem_gen:8.4 acc_mem_$i ]
+    init_bram_property $acc 512 $OUT_MEM_DEPTH true true
+    connect_bd_intf_net [get_bd_intf_pins gemm_sa_$i/mem_acc_a] [get_bd_intf_pins acc_mem_$i/BRAM_PORTA]
+    connect_bd_intf_net [get_bd_intf_pins gemm_sa_$i/mem_acc_b] [get_bd_intf_pins acc_mem_$i/BRAM_PORTB]
+    connect_bd_intf_net [get_bd_intf_pins compute_$i/acc_mem_V_PORTA] [get_bd_intf_pins gemm_sa_$i/hls_acc_a]
+    connect_bd_intf_net [get_bd_intf_pins compute_$i/acc_mem_V_PORTB] [get_bd_intf_pins gemm_sa_$i/hls_acc_b]
+    connect_bd_intf_net [get_bd_intf_pins compute_$i/uop_ext_V_PORTA] [get_bd_intf_pins gemm_sa_$i/hls_uop]
+    connect_bd_intf_net [get_bd_intf_pins compute_$i/gemm_uop_V_V] [get_bd_intf_pins gemm_sa_$i/s_uop]
+    connect_bd_intf_net [get_bd_intf_pins gemm_sa_$i/m_done] [get_bd_intf_pins compute_$i/gemm_done_V]
+    connect_bd_intf_net [get_bd_intf_pins compute_$i/g2l_dep_queue_V] [get_bd_intf_pins gemm_sa_$i/s_g2l]
+    connect_bd_intf_net [get_bd_intf_pins compute_$i/g2s_dep_queue_V] [get_bd_intf_pins gemm_sa_$i/s_g2s]
+    } elseif {$::sa_mx} {
     #### JO added (2026-12-03): gemm_sa_mx_bd as vta-hw-zcu102-systolic vivado.tcl (uop = VTA_SA_UOP_B + 34 + DW + WW bits)
     set sa_dwu [expr {[info exists ::env(VTA_DWU)] && $::env(VTA_DWU) eq "1" ? 1 : 0}]
     if {$i == 0} { puts "gemm_sa_mx depthwise window unit (DWU) $sa_dwu" }
@@ -403,6 +433,8 @@ proc add_evta {i} {
         set pa [get_bd_intf_pins gemm_sa_$i/mem_out]
       }
       init_bram_property $bram $width $depth $regb
+      #### JO added (2026-12-03): GEMM=2clk -> port B (inp / wgt) or A (out) on the GEMM clock: not synchronous (docs/evta_gemm_2clk.md §6.2)
+      if {$::g2clk} { set_property CONFIG.Assume_Synchronous_Clk {false} $bram }
       connect_bd_intf_net [get_bd_intf_pins $bram/BRAM_PORTA] $pa
       connect_bd_intf_net [get_bd_intf_pins $bram/BRAM_PORTB] $pb
     }
@@ -505,6 +537,7 @@ proc add_evta {i} {
   }
   if {$systolic} {
     connect_bd_net -net evta_clk [get_bd_pins gemm_sa_$i/clk]
+    if {$::g2clk} { connect_bd_net -net gemm_clk [get_bd_pins pll_clk/clk_out2] [get_bd_pins gemm_sa_$i/clk_f] }
     connect_bd_net -net evta_rstn_$i [get_bd_pins gemm_sa_$i/rstn]
   }
   foreach q {load_queue gemm_queue store_queue l2g_queue g2l_queue g2s_queue s2g_queue} {
@@ -639,6 +672,29 @@ if {![info exists ::env(VTA_RESET_MC)] || $::env(VTA_RESET_MC) ne "0"} {
   add_files -fileset constrs_1 $mc_xdc
   set_property used_in_synthesis false [get_files $mc_xdc]
   puts "reset multicycle: $mc_xdc"
+}
+#### JO added (2026-12-03, as vta-hw-zcu102-systolic): GEMM=2clk multicycles between the EVTA clock and the GEMM clock (gemm_2clk.v pe),
+#### except the phase samplers xs_ts -> ph1 (1 cycle); the handshake registers xs_* -> GEMM clock cells also 2 cycles
+if {$g2clk} {
+  set g2_xdc $proj_path/$proj_name.srcs/constrs_1/new/gemm_2clk.xdc
+  set f [open $g2_xdc w]
+  puts $f {set cs [get_clocks -of_objects [get_pins -hier -filter {NAME =~ vta_i/pll_clk/*/CLKOUT0 && REF_PIN_NAME == CLKOUT0}]]}
+  puts $f {set cf [get_clocks -of_objects [get_pins -hier -filter {NAME =~ vta_i/pll_clk/*/CLKOUT1 && REF_PIN_NAME == CLKOUT1}]]}
+  puts $f {set_multicycle_path 2 -setup -end -from $cs -to $cf}
+  puts $f {set_multicycle_path 1 -hold -end -from $cs -to $cf}
+  puts $f {set_multicycle_path 2 -setup -start -from $cf -to $cs}
+  puts $f {set_multicycle_path 1 -hold -start -from $cf -to $cs}
+  puts $f {set ts [get_cells -hier -filter {NAME =~ vta_i/gemm_sa_*/*xs_ts_reg*}]}
+  puts $f {set p1 [get_cells -hier -filter {NAME =~ vta_i/gemm_sa_*/*ph1_reg*}]}
+  puts $f {set_multicycle_path 1 -setup -end -from $ts -to $p1}
+  puts $f {set_multicycle_path 0 -hold -end -from $ts -to $p1}
+  puts $f {set xs [get_cells -hier -filter {NAME =~ vta_i/gemm_sa_*/*/xs_dv_reg* || NAME =~ vta_i/gemm_sa_*/*/xs_lv_reg* || NAME =~ vta_i/gemm_sa_*/*/xs_sv_reg* || NAME =~ vta_i/gemm_sa_*/*/xs_irdy_reg*}]}
+  puts $f {set_multicycle_path 2 -setup -from $xs -to $cf}
+  puts $f {set_multicycle_path 1 -hold -from $xs -to $cf}
+  close $f
+  add_files -fileset constrs_1 $g2_xdc
+  set_property used_in_synthesis false [get_files $g2_xdc]
+  puts "gemm_2clk multicycle: $g2_xdc"
 }
 #### JO added (2026-10-24): fence for the lab ZCU102 (192.168.20.2), environment VTA_BRAM_FENCE. Its PL has one
 #### defective configuration row (vta-hw-zcu102-single, JTAG readback, hwtest/brambist/cfgdiff.py): clock-region

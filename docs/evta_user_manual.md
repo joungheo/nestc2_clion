@@ -354,6 +354,7 @@ sudo cp /home/xilinx/JO/npuprg/bit/<목적>_<YYMMDD>/vtahw_<dir>.bin /lib/firmwa
 - **기록:** `make bin`(네 하드웨어 트리)이 HLS / Vivado 시작 때 소스 commit을 적고(`src_hls.txt`, `src_vivado.txt`, 고친 파일은 `.diff`),
   `.bin` 옆에 `<이름>.build_info.txt`(commit, `VTA_*` make 변수, WNS / WHS, 클럭, 자원)를 쓴다. 보관 dir에는 `build_info.txt`로 둔다.
   배선 뒤 단계가 있으면 `utils/hwver/build_info.sh write <최종 .bin> --timing ... --step "..."`, 보드 시험 뒤 `build_info.sh add <info> test|role|exe "..."`.
+  보관 dir의 README: `python3 utils/hwver/bit_readme.py bit/<dir> --title ... --what ... --base ... --use ... --test ... --doc ...`(사람 부분은 처음 한 번, 파일 / md5 / 이름 풀이 / build_info / WNS / 자원은 돌릴 때마다 새로).
 - **tag:** 기본 판의 소스 commit에 `hw-<종류>-<기능>-<날짜>`(`git tag -l 'hw-*' -n1`, ubun은 `git fetch --tags`).
 - **예전 판 돌리기:**
   1. 대부분: 최신 실행 파일에 `BIN=<예전 판>`(vtalib가 판 이름으로 기능을 고른다).

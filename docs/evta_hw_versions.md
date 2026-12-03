@@ -41,7 +41,7 @@
 | 무엇 | 어디에 | 누가 쓰나 |
 |---|---|---|
 | bitstream의 소스 commit, 고치지 않고 빌드한 파일(diff), make 변수, WNS / WHS, 클럭, 자원 | `build_info.txt`: `make bin`이 export dir에 `<이름>.build_info.txt`로, 보관 dir에는 `build_info.txt`로 | `utils/hwver/build_info.sh`(Makefile이 부른다, 2026-11-27부터) |
-| 사람이 읽는 요약 | 보관 dir의 `README.md` | 사람 |
+| 사람이 읽는 요약 + 기계가 모은 사실 | 보관 dir의 `README.md`: 위는 바뀐 것 / 이전 판 / 쓰는 법 / 보드 확인 / 문서, 아래 `bit_readme` 표시 사이는 파일과 md5, 이름 풀이, `build_info.txt` 요약, WNS, 자원 | 사람 + `utils/hwver/bit_readme.py`(2026-12-03; 그 전 dir에도 모두 돌렸다. README가 없던 옛 dir 14개는 문서에서 채웠다) |
 | 기본 판의 소스 | git tag `hw-<종류>-<기능>-<날짜>` | 사람(§3) |
 | 실행 파일이 어느 vtalib commit인가 | 실행 파일 안 `NESTC_BUILD` 문자열(`run_prof.sh`, `bininfo.sh`가 출력) | `build_stamp.cmake`(2026-11-24부터) |
 | bundle이 어느 컴파일러 commit인가 | bundle `.cpp`의 `// model-compiler:` 줄 | model-compiler |
@@ -62,6 +62,9 @@
 utils/hwver/build_info.sh write <최종 .bin> --src <hls dir>/src_hls.txt --src <vivado dir>/src_vivado.txt \
     --timing <마지막 timing.rpt> --util <util.rpt> --step "<단계 1과 WNS>" --step "<단계 2와 WNS>" --out <dir>/build_info.txt
 # 보드 보관 dir에 .bin / .bit / 보고서 / build_info.txt / README.md를 둔다 (bit/evta_<종류>_<기능>_<MHz>MHz_<yymmdd>/)
+# README.md는 utils/hwver/bit_readme.py로 만든다 (2026-12-03): 위 다섯 줄은 처음 한 번 인자로, 아래 사실은 다시 돌릴 때마다 새로 쓴다
+python3 utils/hwver/bit_readme.py bit/<dir> --title "<한 줄 요약>" --what "<이전 판 대비 바뀐 것, make 명령, 클럭 조정>" \
+    --base "<이전 판 dir>" --use "<vtalib / 실행 파일 / 환경 변수>" --test "<보드 확인, 성능>" --doc "<자세한 문서 §>"
 # 보드 시험이나 쓰임이 정해지면 줄을 더한다 (key: 날짜 내용)
 utils/hwver/build_info.sh add bit/<dir>/build_info.txt test "probes 40/40, EVTA_RES_CHECK 7 models 0 differ"
 utils/hwver/build_info.sh add bit/<dir>/build_info.txt role "SYS_BIN of hw_multievtax4 since 2026-11-26"
@@ -87,6 +90,7 @@ utils/hwver/build_info.sh add bit/<dir>/build_info.txt exe  "exe_sets/<set>: <�
 | `16_16_19_18_sa_amul_dw_p2c2_dma2_392mhz_rq.bin` | f0251da5 | `hw-single-amdw-p2c2-392-261202` (12-02 커밋) | `ALUMUL=1 DWU=1 GEMM=p2c2 DMA=2`, `Congestion_SpreadLogic_high` 400 → PLL 391.7 MHz, +0.011 | 12-02 p2c2 커밋 이후 | CNN이 가장 빠른 시험판(`BIN=`; DeiT는 느림) | `bit/evta_single_amul_dw_p2c2_dma2_392MHz_261202/` |
 | `16_16_19_18_sa_amul_dw_2clk_dma2_278mhz_rq.bin` | cfba01c0 | (12-03 커밋) | `ALUMUL=1 DWU=1 GEMM=2clk DMA=2 FREQ=290`, `Performance_ExplorePostRoutePhysOpt` → MMCM 11.125: EVTA 278.1 / GEMM 556.25 MHz, +0.006 | 12-03 커밋 이후 | 2-clock GEMM 시험판(`BIN=`) | `bit/evta_single_amul_dw_2clk_dma2_278MHz_261203/` |
 | `16_15_18_17_3evta_sa_amul_p2c2_dma2_379mhz_hp333_rq.bin` | cbce7f5e | (12-03 커밋) | multi4 tree `NUM_EVTA=3 VTA_EVTA_LO=1 VTA_HP_MAP=0,1,3 ALUMUL=1 GEMM=p2c2 DMA=2`, Y219 흐름 → PLL 379.2 MHz, +0.003 | 12-03 커밋 이후(`EVTA_AFI_QOS=7,7,7,7`) | EVTA 3개 p2c2 크기 시험(`BIN=`, `MULTI_MASK=7`) | `bit/evta_multi3_amul_p2c2_dma2_379MHz_261203/` |
+| `16_15_18_17_4evta_sa_amul_dw_2clk_dma2_263mhz_rq.bin` | 577ed139 | (12-03 다음 커밋) | multi4 tree `ALUMUL=1 DWU=1 GEMM=2clk DMA=2 FREQ=290`, Y219 흐름 → MMCM 10.5: EVTA / HP 262.5, GEMM 525 MHz, +0.008 | 12-03 커밋 이후 | EVTA 4개 2-clock GEMM 시험판(`BIN=`) | `bit/evta_multi4_amul_dw_2clk_dma2_263MHz_261203/` |
 | `16_16_19_18_sa_alux3_dw_387mhz_rq.bin` | 641d91ba | `hw-single-alux3-dw387-261126` (`818a73c`) | ExtraTimingOpt → phys_opt → PLL 387.5, +0.010 | `818a73c` 이후 | MobileNetV2용(`BIN=`) | `bit/evta_single_alux3_dw_387MHz_261126/`; `exe_261127_6c862f4` |
 | `16_16_19_18_sa_alux3_dw_383mhz_rq.bin`, `_375mhz_rq.bin` | 93ce01ba, 3680407d | (387과 같음), 375는 tag 없음 | PLL 383.3 / 375 | `818a73c` 이후 | 쓰지 않음 / 첫 시험판 | `bit/evta_single_alux3_dw_383MHz_261126/`, `..._375MHz_261125/` |
 

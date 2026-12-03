@@ -70,6 +70,10 @@ if {[info exists ::env(VTA_ALU_MUL)] && $::env(VTA_ALU_MUL) eq "1"} {
 if {[info exists ::env(VTA_ALU_BC)] && $::env(VTA_ALU_BC) eq "1"} {
     append cflags " -DVTA_ALU_BC"
 }
+#### JO added (2026-12-03, as vta-hw-zcu102-systolic): Makefile GEMM=2clk -> one GEMM instruction to gemm_2clk (vta.cc VTA_GEMM_2CLK)
+if {[info exists ::env(VTA_GEMM_2CLK)] && $::env(VTA_GEMM_2CLK) eq "1"} {
+    append cflags " -DVTA_GEMM_2CLK"
+}
 #### JO added (2026-12-03, as vta-hw-zcu102-systolic): Makefile GEMM=p2c2 -> the gemm_sa_mx uops (vta.cc VTA_SA_MX)
 if {[info exists ::env(VTA_SA_MX)] && $::env(VTA_SA_MX) eq "1"} {
     append cflags " -DVTA_SA_MX"

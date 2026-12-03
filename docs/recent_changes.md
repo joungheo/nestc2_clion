@@ -21,6 +21,13 @@
 
 ---
 
+### 2026-12-04 ubuntu2 — multi4 2-clock GEMM bitstream 262.5 / 525 MHz, bitstream 보관 dir README 스크립트
+- **바뀐 것:** multi4 tree Makefile / `hls.tcl` / `vivado.tcl` `GEMM=2clk`(EVTA마다 `gemm_2clk_bd`, `pll_clk` 둘째 출력). 새 `utils/hwver/bit_readme.py`: 보관 dir의 `README.md`(사람이 쓰는 위 부분 + 파일 / md5 / 이름 풀이 / build_info / WNS / 자원). [evta_gemm_2clk.md](evta_gemm_2clk.md) §8, [evta_hw_versions.md](evta_hw_versions.md) §2.
+- **다른 쪽이 할 일:**
+  - `pull`만(vtalib 변경 없음; multi4 실행 파일 그대로).
+  - `bitstream`(기본 아님, `BIN=`): `bit/evta_multi4_amul_dw_2clk_dma2_263MHz_261203/`, `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_amul_dw_2clk_dma2_263mhz_rq.bin`(7개 모델 dump가 EVTA 4개 모두 같음).
+  - bitstream을 보관할 때 `python3 utils/hwver/bit_readme.py <dir> --title ... --what ...`로 README를 쓴다.
+
 ### 2026-12-03 ubuntu2 — 2-clock GEMM(`GEMM=2clk`) single bitstream 278 / 556 MHz, multi3 p2c2 379 MHz, vtalib-systolic AFI QoS
 - **바뀐 것:** 새 RTL `gemm_2clk.v`, `sa_uexp.v`, `gemm_2clk_bd.v`(생성기 `gen_gemm_2clk_bd.py`), `vta.cc` `VTA_GEMM_2CLK`, systolic Makefile / `hls.tcl` / `vivado.tcl` `GEMM=2clk`(BRAM 두 클럭, multicycle). multi4 tree: p2c2(`GEMM=p2c2`), `VTA_EVTA_LO`, `VTA_HP_MAP`. vtalib-systolic `pynq_driver.cc` `SetAfiQos`: 0,7,7,0은 EVTA 4개일 때만. 시험 `rtl/tb/run_g2sys.sh`, `run_gemm_2clk.sh`, `run_sa_uexp.sh`. [evta_gemm_2clk.md](evta_gemm_2clk.md) §3–7, [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §12.
 - **다른 쪽이 할 일:**

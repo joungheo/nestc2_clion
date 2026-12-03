@@ -107,8 +107,19 @@ ifneq ($(SYSTOLIC)$(DMA),12)
 $(error GEMM=p2c2 needs SYSTOLIC=1 DMA=2)
 endif
 endif
-IP_NAME := $(IP_NAME)$(if $(filter p2c2,$(GEMM)),_p2c2)
+#### JO added (2026-12-03, as vta-hw-zcu102-systolic, docs/evta_gemm_2clk.md §8): GEMM=2clk -> gemm_2clk (gemm_sa + sa_uexp) per EVTA on
+#### a second PLL output at 2 x FREQ; needs SYSTOLIC=1 and FREQ ("_2clk" in the IP name)
+ifeq ($(GEMM),2clk)
+ifneq ($(SYSTOLIC),1)
+$(error GEMM=2clk needs SYSTOLIC=1)
+endif
+ifeq ($(FREQ),)
+$(error GEMM=2clk needs FREQ=<MHz of the EVTA clock>)
+endif
+endif
+IP_NAME := $(IP_NAME)$(if $(filter p2c2,$(GEMM)),_p2c2)$(if $(filter 2clk,$(GEMM)),_2clk)
 export VTA_SA_MX := $(if $(filter p2c2,$(GEMM)),1,0)
+export VTA_GEMM_2CLK := $(if $(filter 2clk,$(GEMM)),1,0)
 #BUILD_NAME := $(IP_NAME)$(if $(FREQ),_$(FREQ)mhz)$(if $(BUILD_TAG),_$(BUILD_TAG))
 BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(FREQ),_$(FREQ)mhz)$(if $(BUILD_TAG),_$(BUILD_TAG))
 export VTA_RTL_LOAD := $(if $(filter 1 2,$(DMA)),1,0)
