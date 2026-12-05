@@ -1,14 +1,83 @@
-# 최신 성능 기록 (2026-11-26)
+# 최신 성능 기록 (2026-12-05)
 
-보드(ZCU102)에서 모델 7개를 **지금 판**(컴파일러, vtalib, bitstream)으로 한 가지 방법으로 잰 기록이다. 다음에 다시 잴 때는
-`vtabundles_xcmpl/perf_record.sh`로 같은 방법을 쓰고 이 문서를 새 날짜로 고친다(§5).
+보드(ZCU102)에서 모델 7개를 잰 기록이다. **§0이 지금(12-05) 판별 시간**이고, §1–6은 11-26에 `perf_record.sh`로 같은 방법으로 잰 기록(그때의 기본판)이다.
+다음에 모든 판을 한 방법으로 다시 잴 때는 `vtabundles_xcmpl/perf_record.sh`를 쓰고 이 문서를 새 날짜로 고친다(§5).
 
 용어: **multi4** = EVTA 4개 bitstream, **single** = EVTA 1개 bitstream, **4개 동시** = copy 넷(EVTA마다 하나)이 함께 도는 처리량,
 **혼자** = 실행 파일 하나가 EVTA 하나로 1장씩 도는 시간, **copy 0** = multi4에서 EVTA 0을 쓰는 사본, **fps** = 초당 처리한 그림 수.
 혼자 시간 옆의 fps = 1000 / ms(1장씩 돌기 때문), GOPS = 한 장의 GOP × fps. GOP: Resnet18 3.700, Resnet50 / Resnet50Tv 8.178, VGG16 0.630,
 MobileNetV2 / MobileNetV2Tf 0.658, DeiT 2.182(`run_prof.sh`가 찍는 값).
 
-## 1. 조건
+<style>table, th, td { border: 1px solid #999; border-collapse: collapse; }</style>
+
+## 0. 지금 판별 시간 (2026-12-04 / 05, ubuntu2)
+
+**조건**
+- 실행 파일: PC cross build `_pcsysU`(보드의 11-25 컴파일러 bundle과 main, vtalib-systolic `782864f` 이후; [evta_gemm_2clk.md](evta_gemm_2clk.md) §9.1).
+- 재는 법: OMP 1, `run_prof.sh -n 25`, 새벽에 보드가 조용할 때 판을 번갈아 2번, 표는 평균(두 번의 차이 0.5–1 % 안).
+  12-04 밤에 A / C / G를, 12-05 새벽에 U / B(와 400 / 550 시험판)를 쟀다. 날이 달라 두 묶음 사이에는 1 % 정도의 차이가 있을 수 있다.
+- 결과 확인: 7개 모델 conv dump(1,267개)가 판마다 같다(p2c2는 x 제한 −127 때문에 조금 다르다: `EVTA_XCLIP_EMU=1`과 같다).
+- `perf_record.sh`(§1–6의 방법, 보드 `build_sys` 실행 파일)로 모든 판을 다시 재는 일은 아직 하지 않았다.
+
+**bitstream** (`/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_…`)
+
+| 기호 | 이름 | 클럭<br>MHz | op/clk<br>MAC | peak<br>GOPS | 무엇 |
+|---|---|---|---|---|---|
+| A | `alux3_dma2_400mhz_rq` | 400 | 256 | 204.8 | ALU 확장 3 + RTL DMA. DeiT가 가장 빠름 |
+| C | `amul_dw_p2c2_dma2_392mhz_rq` | 391.7 | 1,024 | 802.2 | GEMM 4배. CNN 1장 최단, DeiT 느림 |
+| G | `amul_dw_2clk_dma2_278mhz_rq` | 278.1 / 556.25 | 256 | 284.8 | 2-clock GEMM 첫 판 |
+| U | `amul_dw_2clk_dma2_w2u_290mhz_rq` | 290 / 580 | 256 | 297.0 | + wgt HP 2개, uop LOAD |
+| **B** | `amul_dw_2clka9_dma2_w2_403mhz_g580_rq` | 403.07 / 579.41 | 256 | 296.7 | **2-clock 기준판(12-05)**: 비동기 다리 |
+
+- single 기본(`run_all.sh` `SYS_BIN`)은 아직 `sa_alux3_400mhz_rq`(§3)다. 그 판에 RTL DMA를 더한 것이 A다.
+- peak GOPS = 2 × MAC × GEMM 클럭.
+
+**single 1장** (ms)
+
+| 모델 | A<br>12-04 | C<br>12-04 | G<br>12-04 | U<br>12-05 | B<br>12-05 |
+|---|---|---|---|---|---|
+| Resnet18 | 22.58 | **10.67** | 18.47 | 17.61 | 16.90 |
+| Resnet50 | 57.30 | **37.49** | 48.74 | 45.56 | 43.09 |
+| Resnet50Tv | 56.48 | **36.64** | 47.65 | 44.50 | 42.28 |
+| VGG16 CIFAR-10 | 6.23 | 4.91 | 6.24 | 4.67 | **4.56** |
+| MobileNetV2 | 12.24 | 10.09 | 10.20 | 9.57 | **8.80** |
+| MobileNetV2Tf | 12.32 | 10.10 | 10.22 | 9.58 | **8.88** |
+| DeiT-tiny | **33.43** | 73.66 | 77.17 | 76.13 | 75.64 |
+
+- C Resnet18은 2회차에 CMA 할당 실패로 1회차 값이다.
+- 가장 빠른 판: Resnet은 C(GEMM 4배), VGG16 / MobileNetV2는 B(load와 depthwise가 많아 밖 클럭과 HP 2개가 효과), DeiT는 A(ALU 확장).
+- C / G / U / B에는 ALU 확장이 없어 DeiT의 layer norm / softmax가 CPU로 간다.
+
+**판마다 가장 빠른 값의 성능** (single EVTA)
+
+| 모델 | 판 | op/clk<br>MAC | 클럭<br>MHz | peak<br>GOPS | 1장<br>ms | fps | GOPS | 가동률<br>% | top-1 float → int8<br>% |
+|---|---|---|---|---|---|---|---|---|---|
+| Resnet18 | C | 1,024 | 391.7 | 802.2 | 10.67 | 93.7 | 347 | 43 | 58.16 → 55.67<br>(ImageNetV2) |
+| Resnet50Tv | C | 1,024 | 391.7 | 802.2 | 36.64 | 27.3 | 223 | 28 | 76.15 → 75.29<br>(B; C 안 잼) |
+| Resnet50Tv | B | 256 | 579.4 | 296.7 | 42.28 | 23.7 | 193 | 65 | 76.15 → 75.29 |
+| VGG16 CIFAR-10 | B | 256 | 579.4 | 296.7 | 4.56 | 219.3 | 138 | 47 | 86.58 → 86.41 |
+| MobileNetV2Tf | B | 256 | 579.4 | 296.7 | 8.88 | 112.6 | 74 | 25 | 71.80 → 68.43 |
+| DeiT-tiny | A | 256 | 400 | 204.8 | 33.43 | 29.9 | 65 | 32 | 62.41 → 60.50<br>(ImageNetV2) |
+
+- top-1은 `vtabundles_xcmpl/hw/script/accuracy.txt`(11-22 / 23, `_alux3`)의 값이다. 판마다 conv 출력 byte가 같으므로 그대로다. C는 x 제한 때문에 출력이 조금 달라 50,000장을 다시 재지 않았다.
+- 원자료: [evta_gemm_2clk.md](evta_gemm_2clk.md) §9.1(A / C / G), §10.1(U / B), [evta_dpu_compare.md](evta_dpu_compare.md) §6.11–6.12.
+
+**여러 EVTA** (4개 동시 fps; 12-03 / 04, 보드를 다른 사용자와 같이 쓸 때라 ±10 % 흔들림)
+
+| 모델 | multi4 `_amul_dw_dma2`<br>396 MHz (기본) | multi4 `_amul_dw_2clk_dma2`<br>262.5 / 525 MHz | multi3 `_amul_p2c2_dma2`<br>379.2 MHz |
+|---|---|---|---|
+| Resnet18 | 172.4 | 199.5 | – |
+| Resnet50 | 65.1 | 72.5 | – |
+| Resnet50Tv | 69.1 | 75.9 | 80.7 |
+| VGG16 CIFAR-10 | 536.7 | 544.8 | – |
+| MobileNetV2Tf | 311.4 | 310.1 | 262.5 |
+| DeiT-tiny | 40.0 | 34.4 | – |
+
+- multi4 두 판은 [evta_gemm_2clk.md](evta_gemm_2clk.md) §8(번갈아 2번 평균), multi3 p2c2는 [evta_dpu_compare.md](evta_dpu_compare.md) §6.11(조용할 때, copy 3개).
+  같은 dpu_compare §6.11의 조용할 때 값: Resnet50Tv multi4 기본 69.8, 2clk 77.7 fps, MobileNetV2Tf 338.5 / 343.2 fps.
+- multi4 기본은 `_amul_dw_dma2` 그대로다. B 구조(비동기 다리)를 넣은 multi4 판은 아직 없다.
+
+## 1. 조건 (2026-11-26 측정)
 
 | | |
 |---|---|

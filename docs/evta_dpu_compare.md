@@ -657,6 +657,26 @@ sudo /bin/sh -c "PROF_INPUT=/tmp/i8/cat_285.i8 hw_multievtax4/script/run_prof.sh
 - **EVTA 3개 p2c2는 copy당 37.19 ms로 혼자(36.64 ms)와 거의 같다.** 서로 늦추지 않는다. HP 포트 0, 1, 3을 쓰고 DDR 포트가 겹치지 않는다.
 - **MobileNetV2는 EVTA 4개 2clk가 DPU S의 127 %다.** p2c2 multi3는 DWU가 없어(DSP 부족) 97 %다.
 
+### 6.12 EVTA 1개 2-clock 비동기 B (2026-12-05, ubuntu2)
+
+- 판: `..._sa_amul_dw_2clka9_dma2_w2_403mhz_g580_rq.bin`. EVTA 403.07 MHz, GEMM 579.41 MHz(서로 비동기), wgt LOAD HP 포트 2개([evta_gemm_2clk.md](evta_gemm_2clk.md) §10.1).
+- 측정: 2026-12-05 새벽(보드 조용함), U(`_w2u` 290 / 580)와 번갈아 2번 잰 1장 평균. 실행 파일은 §6.11과 같은 PC cross build다. §6.11의 278 MHz 행과는 잰 날과 방법이 달라 U 행을 함께 둔다.
+- 출력 byte가 2clk 판과 같아 top-1은 그대로다(75.29 %).
+
+| ResNet50 (torchvision) | 클럭당 op | 클럭<br>MHz | peak<br>GOPS | 1장<br>ms | fps | GOPS | 가동률<br>% | DPU S 대비<br>fps % |
+|---|---|---|---|---|---|---|---|---|
+| DPU S (B4096 1개, 1 thread) | 4,096 | 281 | 1,151 | 12.5 | 79.9 | 655 | 57 | 100 |
+| EVTA 1개 U `_2clk_dma2_w2u` | 512 | 580 (밖 290) | 297.0 | 44.50 | 22.5 | 184 | 62 | 28 |
+| **EVTA 1개 B `_2clka9_dma2_w2_g580`** | 512 | 579.4 (밖 403.1) | 296.7 | **42.28** | **23.7** | **193** | **65** | **30** |
+
+| MobileNetV2 (TF-slim) | 1장<br>ms | fps | DPU S 270.0 대비 % |
+|---|---|---|---|
+| EVTA 1개 U | 9.58 | 104.4 | 39 |
+| **EVTA 1개 B** | **8.88** | **112.6** | **42** |
+
+- EVTA 1개 1장 지연은 p2c2(36.64 ms)가 아직 가장 짧다. B는 2clk 가운데 가장 빠르고 가동률이 65 %로 높다.
+- EVTA 4개에 B 구조(비동기 다리)를 넣은 판은 아직 없다.
+
 ## 7. 조건이 다른 점 (해석할 때 주의)
 
 - **calibration 셋:**

@@ -285,6 +285,77 @@ if (any) gemm_uop.write(w);
 - **응답**(`:232–263`): 실행한 acc 읽기의 BRAM 출력을 포트마다 고리 칸(번호 = 접근 순서)에 쓴다. `clk_s` 쪽은 "EN일 때만 움직이는 지연 LH BRAM"을 흉내 낸다: n번째 EN(n ≥ LH)에서 n − (LH − 1)번째 칸을 읽는다. 포인터 동기화가 없고 왕복 시간 한계(9 · Tf ≤ (LH − 2) · Ts)와 `set_max_delay`에 기댄다.
 - **done / token**(`:298–325`): 8 bit gray 카운터 + 2단 동기화. HLS 자신의 token(`x_l`, `x_s`)도 고리를 지나 gemm_sa의 것과 더해진다.
 
+### 11.1.1 코드와 메모
+
+**요청 고리 쓰기와 `rdy`** (`X/rtl/gemm_2clka.v:94–130`)
+```verilog
+wire q_push = hls_acc_a_en || hls_acc_b_en || o_w || i_push || l_push || s_push;
+(* max_fanout = 24 *) reg p_v = 1'b0;  reg [RW-1:0] p_wd;
+always @(posedge clk_s) begin p_v <= q_push && !rst_s; p_wd <= q_wd; end
+always @(posedge clk_s) if (p_v) begin xa_qm[qwb[FA-1:0]] <= p_wd; xa_qf[qwb[FA-1:0]] <= p_f; end
+...
+      if (p_v) begin qwb <= qwb + 1'b1; xa_qwg <= b2g(qwb + 1'b1); end
+      rdy <= q_used + q_push < QD - 8;
+```
+- 메모: HLS의 acc / out 접근은 멈출 수 없어 `rdy`가 막는 것은 명령과 token뿐이다. 8칸 여유는 "명령 / token 하나 뒤에 HLS가 곧바로 내는 접근"의 몫이다. `xa_qwg`는 따로 레지스터(DONT_TOUCH): 빌드 1에서 합성이 `b2g(qwb)` 논리로 바꾸어 gray가 깨졌다.
+
+**`clk_f` 실행 조건과 acc 포트 선택** (`:157–165`, `:202–229`)
+```verilog
+wire q_go = q_rv && !rst && (!h_acc || (g_idle && !ibv)) && (!h_ins || !ibv || ib_take);
+...
+x <= q_h;                                                     // 매 cycle: enable 없는 넓은 레지스터
+x_awe <= (q_go && h_f[0]) ? q_h[32*N+DW +: 64] : 64'd0;      // WE를 미리 AND
+...
+assign acc_a_en = 1'b1;
+assign acc_a_we = sel ? 64'd0 : x_awe;
+assign acc_b_we = sel ? {64{acc_wr_en}} : x_bwe;
+```
+- 메모: `x`는 `q_go`와 상관없이 매 cycle 고리 머리를 담는다(1,490 bit에 enable을 걸면 `q_go` fan-out이 너무 커서). 실제로 쓰이는지는 `x_a` / `x_awe` 등 작은 레지스터가 정한다. acc EN을 늘 1로 두어 읽은 값이 정확히 2 cycle 뒤(a1 → a2 → a3)에 있다. `sel` 동안 HLS 칸이 실행되지 않음은 `g_idle`(= `sel`도 0)이 보장한다.
+
+**응답: `clk_s`에서 지연 LH BRAM 흉내** (`:248–263`)
+```verilog
+if (hls_acc_a_en) begin
+  if (ca != LH - 1) ca <= ca + 1'b1;
+  else begin hls_acc_a_dout <= xa_rma[rsa]; rsa <= rsa + 1'b1; end
+end
+```
+- 메모: HLS는 읽기 뒤 L − 1 cycle 동안 EN을 켜 둔다(§10.1). 이 가정은 `run_g2sys.sh ASYNC=1`(HLS가 만든 RTL 그대로)과 보드 dump로 확인했다. EN이 꺼진 cycle은 출력이 움직이지 않으므로 그대로 맞다. 다만 HLS가 "읽기 없이 EN만 켜는" cycle을 내면 `ca` / `rsa`가 어긋난다. 지금 HLS RTL에는 그런 cycle이 없고(EN = 읽기 또는 쓰기), 쓰기도 고리 칸이 하나 생기므로 칸 번호와 EN 수가 함께 간다.
+
+**제약** (`X/scripts/vivado.tcl:836–851`)
+```tcl
+set xa [get_cells -hier -filter {NAME =~ vta_i/gemm_sa_0/* && (NAME =~ *xa_* || NAME =~ *qrg_r_reg*)}]
+set_max_delay -datapath_only $tf -from $xa -to $cf
+set_max_delay -datapath_only $tf -from $xa -to $cs
+set_max_delay -datapath_only $tf -from $cs -to [get_cells -hier -filter {NAME =~ vta_i/gemm_sa_0/*xa_rn1_reg*}]
+set_bus_skew -from [... xa_qwg_reg*] -to [... xa_qwg1_reg*] $tf      ;# qrg / dg / lg / sg도 같음
+```
+- 메모: 클럭 사이 경로가 이름(`xa_*`)으로만 풀린다. 새 레지스터 이름이 `xa_`로 시작하면 그 경로도 Tf 한계로만 잰다. LUT RAM 매크로 셀에 "not a valid startpoint" 경고가 나오지만 leaf 셀이 잡혀 있고 경로가 timing 보고에 나온다(무해).
+
+**uop LOAD가 GEMM을 기다리지 않는 조건** (`X/src/vta.cc:1335–1343`, `:1419–1423`)
+```cpp
+bool u_free = insn.generic.opcode == VTA_OPCODE_LOAD && insn.mem.memory_type == VTA_MEM_ID_UOP &&
+              !insn.generic.push_prev_dep && !insn.generic.push_next_dep;
+if (u_free && sa_out != 0) {
+  ap_uint<VTA_LOG_UOP_BUFF_DEPTH + 2> lo = insn.mem.sram_base, hi = lo + insn.mem.x_size;
+  if (hi > VTA_UOP_BUFF_DEPTH || (hi > sa_ulo && lo < sa_uhi)) u_free = false;
+}
+...
+if (sa_out == 0 || ub < sa_ulo) sa_ulo = ub;     // GEMM을 보낼 때 범위를 넓힌다
+if (sa_out == 0 || ue > sa_uhi) sa_uhi = ue;
+```
+- 메모: token을 내는 uop LOAD는 기다린다(token 순서가 바뀌면 안 된다). `sa_out == 0`이면 범위를 새로 시작하므로 오래된 범위가 남지 않는다. `hi`가 한 bit 넓어 끝 넘침을 잡는다.
+
+**RTL load: 홀짝 entry 남음 레지스터** (`X/rtl/load_dma.v:215–220`, `:289–299`)
+```verilog
+always @(posedge clk) begin a0nx <= n0 + 2 < w_tot; a1nx <= n1 + 2 < w_tot; end
+assign rready  = (wst == W_DATA) || (wst == W_W2 && a0);
+assign rready1 = WP2 != 0 && wst == W_W2 && a1 && !(a0 && rvalid && k0 == k1);   // 같은 bank: lane 0 먼저
+...
+W_W2S: begin a0 <= 1'b1; a1 <= w_tot > 1; wst <= W_W2; end
+...  if (k0 == 4'd15) begin n0 <= n0 + 2; a0 <= a0nx; end
+```
+- 메모: `n0`는 16 beat에 한 번만 바뀌므로 한 cycle 늦은 `a0nx`도 entry가 끝날 때는 맞다. entry가 1 beat짜리면 깨지지만 wgt entry는 늘 16 beat다. `W_W2S`는 `w_tot`가 정해진 다음 cycle에 첫 값을 넣으려고 끼운 상태다(1 cycle 손해, 명령당).
+
 ### 11.2 확인
 
 - `run_gemm_2clka.sh`: LH 9, 550 / 400, 580 / 403.5, 600 / 400, 556 / 278 PASS. 한계 밖(455 / 400, LH 6)은 기대대로 `err[1]`(늦은 읽기)로 실패.

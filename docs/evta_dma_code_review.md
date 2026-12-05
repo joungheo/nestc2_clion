@@ -243,6 +243,13 @@ static void SetAfiQos(int nEvta) {
 - **근본 해결은 포트 배치다.** EVTA 2를 HPC 포트(DDR 포트 1 / 2, CCI 경유)로 옮기면 포트 4를 나누지 않는다. bitstream을 다시 만들어야 한다.
 - `VTAMapRegister`가 페이지 하나(`VTA_IP_REG_MAP_RANGE`)를 매핑한다. AFIFM 레지스터는 페이지 맨 앞이라 맞다.
 
+## 6.1 wgt를 HP 포트 2개로 (`load_dma.v` `WP2`, 2026-12-04 / 05)
+
+- 바뀐 것: 둘째 AXI read 포트(`araddr1` … `rready1`)와 wgt 쓰기 lane 1(`wgt_addr1` / `wgt_we1` / `wgt_din1`). wgt 명령은 entry를 포트 0(짝), 1(홀)에 번갈아 burst 하나씩 보낸다(`pt`). writer는 상태 `W_W2`에서 두 lane이 beat k를 bank k에 동시에 쓴다. 같은 beat면 lane 1이 한 cycle 기다린다. inp는 포트 0만. BD는 `load_dma2p_bd.v`(`gen_load_dma_bd.py`), `vivado.tcl` `VTA_LOAD_2P`가 HP3를 연다.
+- 400 MHz용(12-05): `w_width`를 `W_NEXT`에서 레지스터로, 홀짝 entry 남음 `a0` / `a1`을 미리 계산(`a0nx`, 새 상태 `W_W2S`). 코드와 메모: [evta_gemm_2clk_code_review.md](evta_gemm_2clk_code_review.md) §11.1.1.
+- 시험: `rtl/tb/run_load_dma2p.sh` seed 1–4(무작위 명령, SRAM 내용을 HLS load 모델과 비교), `run_load_dma.sh`(WP2 0) PASS. 보드 `_w2` 판들 dump 같음.
+- 위험: 홀짝 entry가 다른 DRAM 영역이 아니라 같은 버퍼의 이웃이라, 두 HP 포트가 같은 DDR 포트로 가면 이득이 준다(HP0와 HP3은 다른 포트). wgt entry가 16 beat가 아닌 설정에서는 `a0nx`의 한 cycle 늦음이 틀린다.
+
 ## 7. 남은 것
 
 - store의 burst 수 비교를 차이 비교로 고치기(§2.4). 다음 bitstream을 만들 때 같이 넣는다.

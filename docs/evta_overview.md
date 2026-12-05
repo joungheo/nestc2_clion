@@ -23,10 +23,21 @@ NEST-C의 EVTA(VTA 계열 NPU)를 ZCU102 보드에서 돌리고 빠르게 만든
 | 11-03 | **27.32 ms** (같은 날 이전 bitstream 28.98) | | ALU imm II = 1 bitstream |
 | 11-04 | **26.59 ms** (같은 날 이전 bitstream 27.30) | | RMW reset에 bias (bitstream) |
 | 11-04 | **25.49 ms** (같은 날 이전 bitstream 26.61) | | out 쓰기에 requantize (bitstream) |
+| 11-06 | 24.1 ms | | conv0 입력 복사를 conv와 겹치기 |
+| 11-10 | 23.3 ms | | 긴 conv DMA(`EVTA_CONV_BURST`) |
+| 11-16 | 22.55 ms | | 다음 tile LOAD 미리(`EVTA_LOAD_AHEAD`), `_alux` 400 MHz |
+| 11-26 | 22.16 ms | 4개 동시 171 fps | 지금 single 기본 `_alux3` 400 MHz, 1×1 weight 한 번 LOAD |
+| 12-02 | **11.05 ms** | | GEMM 4배 `_amul_dw_p2c2_dma2` 392 MHz (CNN 전용 시험판) |
+| 12-03 | 18.76 ms | 4개 동시 약 200 fps(2clk) | GEMM을 EVTA 클럭 2배에서 `_2clk` 278 / 556 MHz |
+| 12-04 | 10.67 ms (p2c2), 18.47 ms (2clk) | | 같은 실행 파일로 다시 잼(새 bundle) |
+| 12-05 | 16.90 ms | | 2-clock 기준판 B: EVTA 403 / GEMM 580 MHz 비동기 |
 
 11-02 Resnet18 single OMP 1 28.83 ms의 구성(`evta_runtime_compare.md` §7.14): EVTA 26.47 ms
 (GEMM 18.85 + ALU 4.63 + 그 밖 2.99), CPU와 호출 약 2.4 ms. 11-03 ~ 11-04 bitstream 세 단계(ALU imm II = 1, bias reset, requantize)로
 ALU는 pool MAX만 남아 EVTA 23.05 ms, 추론 25.49 ms다(그림 15, §7.17).
+
+11-05 이후(§6): 다른 모델(Resnet50, VGG16, MobileNetV2, DeiT), ALU 확장, RTL DMA, GEMM 4배(p2c2), 2-clock GEMM. 7개 모델의 지금 시간은
+[evta_perf_latest.md](evta_perf_latest.md) §0에 있다.
 
 ## 1. 보드에서 EVTA를 처음 돌리기 (2026-09-29 ~ 10-17)
 
@@ -108,7 +119,34 @@ ALU는 pool MAX만 남아 EVTA 23.05 ms, 추론 25.49 ms다(그림 15, §7.17).
 - **다음 후보:** 남은 EVTA 시간 24.15 ms의 구성과 후보(acc → out 변환에 requantize, reg-reg ALU II = 1, run 사이 겹치기,
   한 장을 EVTA 4개로, HAL / DRM accel). → [evta_runtime_compare.md](evta_runtime_compare.md) §7.17
 
-## 6. 운영 중 생긴 일
+## 6. 다른 모델, ALU 확장, GEMM 키우기 (11-05 ~ 12-05)
+
+자세한 한 줄 요약은 [../CLAUDE.md](../CLAUDE.md)의 "EVTA on this board"에 날짜순으로 있다. 여기는 큰 줄기만 적는다.
+
+- **11-05 ~ 11-10 다른 모델:** Resnet50(147.9 → 69.6 ms), VGG16 CIFAR-10(15.5 → 7.0 ms), MobileNetV2(1048 → 18.8 ms; depthwise를 EVTA로),
+  DeiT-tiny(3.77 s → 88.5 ms; linear / attention matmul을 EVTA로, GELU / softmax / layer norm 표). conv0 입력 복사 겹치기, 긴 conv DMA.
+  → 모델별 문서 [resnet50_optimization.md](resnet50_optimization.md), [vgg16_optimization.md](vgg16_optimization.md),
+  [mobilenetv2_optimization.md](mobilenetv2_optimization.md), [deit_optimization.md](deit_optimization.md)
+- **11-11 ~ 11-17 ALU 확장(`_alux`, `_alux2`, `_alux3`):** MUL, LUT, 줄 합 / 최대, SQACC 등. layer norm / softmax / GELU / elemadd를 EVTA에서,
+  conv epilogue 프로그램, 다음 tile LOAD 미리(`EVTA_LOAD_AHEAD`). DeiT 88.5 → 34.4 ms. → [evta_isa_ext.md](evta_isa_ext.md) §8,
+  [evta_alux_hw.md](evta_alux_hw.md), [evta_epilogue_guide.md](evta_epilogue_guide.md), [evta_load_ahead_guide.md](evta_load_ahead_guide.md)
+- **11-19 ~ 11-22 fusion 규칙 한 곳에, 정확도:** `evtaGemmOf` / `evtaTails`, 200장 calibration, 첫 conv 반올림 버그(Resnet50 44.66 → 52.92 %),
+  VGG16 입력 정규화(29.27 → 86.41 %). → [evta_fusion_rules.md](evta_fusion_rules.md), [evta_accuracy.md](evta_accuracy.md)
+- **11-22 ~ 11-27 DPU와 비교, multi4 `_amul`, depthwise 창 유닛(`_dw`):** AMD DPU 자기 모델(torchvision ResNet-50, TF-slim MobileNetV2)로
+  비교, MobileNetV2Tf EVTA 4개 291 fps(DPU S 270). → [evta_dpu_compare.md](evta_dpu_compare.md), [evta_dw_hw_report.md](evta_dw_hw_report.md),
+  [mobilenetv2_evta_paper.md](mobilenetv2_evta_paper.md), bitstream과 소스의 짝 [evta_hw_versions.md](evta_hw_versions.md)
+- **11-30 ~ 12-02 RTL DMA(`_dma`, `_dma2`), uop LOAD 합치기, HP 포트 QoS:** load / store를 RTL 모듈로, multi4 `_dma2`가 multi4 기본(VGG16 4개
+  484 → 590 fps). → [evta_dma.md](evta_dma.md), [evta_dma_code_review.md](evta_dma_code_review.md)
+- **12-01 ~ 12-03 GEMM 4배(`_p2c2`):** 픽셀 2 × 배열 2, Resnet18 11.05 ms, Resnet50Tv 36.64 ms. EVTA 3개 p2c2 ResNet50 80.7 fps(DPU S 79.9).
+  → [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §10–12, [evta_p2c2_code_review.md](evta_p2c2_code_review.md)
+- **12-02 ~ 12-05 2-clock GEMM:** GEMM만 따로 빠른 클럭에. 12-03 `_2clk`(EVTA의 2배, 278 / 556 MHz, multi4 262.5 / 525 MHz),
+  12-04 wgt LOAD HP 포트 2개(`_w2`), uop LOAD가 GEMM을 덜 기다림(`_w2u`, 290 / 580), 12-05 비동기 다리 `gemm_2clka`로 EVTA 403 / GEMM 580 MHz(B,
+  2-clock 기준판): Resnet18 16.90, Resnet50Tv 42.28, MobileNetV2Tf 8.88 ms. → [evta_gemm_2clk.md](evta_gemm_2clk.md),
+  [evta_gemm_2clk_code_review.md](evta_gemm_2clk_code_review.md)
+- **기본 bitstream(12-05):** single `SYS_BIN`은 `_alux3` 400 MHz 그대로다(DeiT에 ALU 확장이 필요). CNN만 볼 때 빠른 판은 p2c2(EVTA 1개 1장 최단)와
+  2-clock B. multi4 기본은 `_amul_dw_dma2` 396 MHz. 판마다의 시간: [evta_perf_latest.md](evta_perf_latest.md) §0.
+
+## 7. 운영 중 생긴 일
 
 - **PC 갑작스런 꺼짐:** 10-25, 10-28, 11-02 세 번 모두 Vivado가 모든 코어를 쓰던 중에 로그 없이 꺼졌다(MCE, OOM, thermal 로그 없음).
   전원이나 CPU 과열 차단으로 보인다(미확정). 11-03부터 Vivado를 `JOBS=4`로 돌리고 CPU 온도를 `/home/ubuntu/npuprg/templog/`에 기록한다.
@@ -298,6 +336,11 @@ ALU는 pool MAX만 남아 EVTA 23.05 ms, 추론 25.49 ms다(그림 15, §7.17).
 | 문서 | 내용 |
 |---|---|
 | [evta_user_manual.md](evta_user_manual.md) | 명령, 옵션, 어느 dir에서 무엇을 실행하는지 |
+| [evta_perf_latest.md](evta_perf_latest.md) | 7개 모델의 지금 시간(bitstream별) |
+| [evta_hw_versions.md](evta_hw_versions.md) | bitstream과 소스 / vtalib의 짝, 보관 dir, 옛 판 돌리는 법 |
+| [evta_dpu_compare.md](evta_dpu_compare.md) | AMD DPU와 같은 모델로 비교 |
+| [evta_gemm_2clk.md](evta_gemm_2clk.md), [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) | GEMM 키우기: 2-clock, 4배(p2c2) |
+| [evta_dma.md](evta_dma.md) | RTL load / store DMA |
 | [evta_hw_structure.md](evta_hw_structure.md) | EVTA 하드웨어 구조도: 전체, fetch, load, compute, store, interface와 버퍼, dependence (HLS EVTA와 systolic EVTA; systolic은 gemm_sa, 어레이 / PE, sa_ctrl, sa_rmw도) |
 | [evta_isa_ext.md](evta_isa_ext.md) | ISA 확장 비트(bias_reset, rq_*), bitstream별 기능, 다른 모델 돌리는 법 |
 | [../CLAUDE.md](../CLAUDE.md) | 빌드 환경, 보드 주의 사항, 변경마다 한두 줄 요약 |
