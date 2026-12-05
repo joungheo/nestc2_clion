@@ -626,7 +626,7 @@ sudo /bin/sh -c "PROF_INPUT=/tmp/i8/cat_285.i8 hw_multievtax4/script/run_prof.sh
 - 실행 파일은 PC cross build이고 vtalib-systolic `782864f`, bundle은 11-25 컴파일러다.
 - EVTA 1개는 `_pcsysU`(`run_prof.sh -n 25`, 1장 ms), 여러 개는 `_pcsysuop`(`MULTI_RUNS` 25, `MULTI_MASK=7`로 copy 3개)로 쟀다.
 - fps = copy 수 / copy당 1장 시간이다. GOPS = 8.178 GOP × fps, 가동률 = GOPS / peak다.
-- top-1(ImageNet val 50,000) 75.29 %는 출력 byte가 같은 판의 값이다. p2c2 판은 x 제한(−127) 때문에 출력이 조금 다르다(cat 신뢰도 0.832563 대 0.832588). 50,000장은 아직 재지 않았다.
+- p2c2 판은 x 제한(−127) 때문에 출력이 조금 다르다(cat 신뢰도 0.832563 대 0.832588). 그래서 표 아래 정확도는 p2c2에 맞지 않고, 50,000장은 아직 재지 않았다.
 
 | ResNet50 (torchvision) | 클럭당 op | 클럭<br>MHz | peak<br>GOPS | 1장<br>ms | fps | GOPS | 가동률<br>% | DPU S 대비<br>fps % |
 |---|---|---|---|---|---|---|---|---|
@@ -638,6 +638,7 @@ sudo /bin/sh -c "PROF_INPUT=/tmp/i8/cat_285.i8 hw_multievtax4/script/run_prof.sh
 | EVTA 4개 `_amul_dw_dma2` (기본판) | 4 × 512 | 395.8 | 810.6 | 57.34 | 69.8 | 571 | 70 | 87 |
 | EVTA 4개 `_amul_dw_2clk_dma2` | 4 × 512 | 525 (밖 262.5) | 1,075 | 51.48 | 77.7 | 635 | 59 | 97 |
 | **EVTA 3개 `_amul_p2c2_dma2`** | 3 × 2,048 | 379.2 | 2,330 | 37.19 | **80.7** | **660** | 28 | **101** |
+- top-1 float → int8(ImageNet val 50,000): DPU S 76.1 → 76.0 %(−0.1 %p). EVTA 행은 p2c2 말고 모두 출력 byte가 같아 한 값이다: 76.15 → 75.29 %(−0.86 %p). p2c2는 출력이 조금 달라 재지 않았다.
 
 | MobileNetV2 (TF-slim) | fps | DPU S 270.0 대비 % |
 |---|---|---|
@@ -646,6 +647,7 @@ sudo /bin/sh -c "PROF_INPUT=/tmp/i8/cat_285.i8 hw_multievtax4/script/run_prof.sh
 | EVTA 4개 `_amul_dw_dma2` | 338.5 | 125 |
 | **EVTA 4개 `_amul_dw_2clk_dma2`** | **343.2** | **127** |
 | EVTA 3개 `_amul_p2c2_dma2`(DWU 없음) | 262.5 | 97 |
+- top-1 float → int8(ImageNet val 50,000): DPU S 70.13 → 67.67 %(−2.46 %p). EVTA 행은 p2c2 말고 모두 출력 byte가 같아 한 값이다: 71.80 → 68.43 %(−3.37 %p). p2c2는 출력이 조금 달라 재지 않았다.
 
 **읽을 것**
 - **ResNet50 처리량은 DPU S와 같아졌다.** EVTA 3개 p2c2 80.7 fps, EVTA 4개 2clk 77.7 fps 대 DPU S 79.9 fps다.
@@ -661,18 +663,20 @@ sudo /bin/sh -c "PROF_INPUT=/tmp/i8/cat_285.i8 hw_multievtax4/script/run_prof.sh
 
 - 판: `..._sa_amul_dw_2clka9_dma2_w2_403mhz_g580_rq.bin`. EVTA 403.07 MHz, GEMM 579.41 MHz(서로 비동기), wgt LOAD HP 포트 2개([evta_gemm_2clk.md](evta_gemm_2clk.md) §10.1).
 - 측정: 2026-12-05 새벽(보드 조용함), U(`_w2u` 290 / 580)와 번갈아 2번 잰 1장 평균. 실행 파일은 §6.11과 같은 PC cross build다. §6.11의 278 MHz 행과는 잰 날과 방법이 달라 U 행을 함께 둔다.
-- 출력 byte가 2clk 판과 같아 top-1은 그대로다(75.29 %).
+- 출력 byte가 2clk 판과 같아 정확도는 다시 재지 않았다(표 아래 값).
 
 | ResNet50 (torchvision) | 클럭당 op | 클럭<br>MHz | peak<br>GOPS | 1장<br>ms | fps | GOPS | 가동률<br>% | DPU S 대비<br>fps % |
 |---|---|---|---|---|---|---|---|---|
 | DPU S (B4096 1개, 1 thread) | 4,096 | 281 | 1,151 | 12.5 | 79.9 | 655 | 57 | 100 |
 | EVTA 1개 U `_2clk_dma2_w2u` | 512 | 580 (밖 290) | 297.0 | 44.50 | 22.5 | 184 | 62 | 28 |
 | **EVTA 1개 B `_2clka9_dma2_w2_g580`** | 512 | 579.4 (밖 403.1) | 296.7 | **42.28** | **23.7** | **193** | **65** | **30** |
+- top-1 float → int8(ImageNet val 50,000): DPU S 76.1 → 76.0 %(−0.1 %p). EVTA 행은 p2c2 말고 모두 출력 byte가 같아 한 값이다: 76.15 → 75.29 %(−0.86 %p). p2c2는 출력이 조금 달라 재지 않았다.
 
 | MobileNetV2 (TF-slim) | 1장<br>ms | fps | DPU S 270.0 대비 % |
 |---|---|---|---|
 | EVTA 1개 U | 9.58 | 104.4 | 39 |
 | **EVTA 1개 B** | **8.88** | **112.6** | **42** |
+- top-1 float → int8(ImageNet val 50,000): DPU S 70.13 → 67.67 %(−2.46 %p). EVTA 행은 p2c2 말고 모두 출력 byte가 같아 한 값이다: 71.80 → 68.43 %(−3.37 %p). p2c2는 출력이 조금 달라 재지 않았다.
 
 - EVTA 1개 1장 지연은 p2c2(36.64 ms)가 아직 가장 짧다. B는 2clk 가운데 가장 빠르고 가동률이 65 %로 높다.
 - EVTA 4개에 B 구조(비동기 다리)를 넣은 판은 아직 없다.

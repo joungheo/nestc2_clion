@@ -74,6 +74,11 @@ utils/md2docx/md2docx.py docs/mobilenetv2_optimization.md          # -> docs/doc
 - **정확도를 거의 유지하면서 빨라졌다는 것을 보인다.**
   - 속도 단계에서 출력 byte가 같았으면 그 근거(conv dump, `EVTA_RES_CHECK`)를 적는다.
   - 정확도가 바뀐 단계는 따로 줄을 둔다.
+- **float에서 얼마나 떨어졌는지(%p)를 함께 쓴다.** 셀은 `58.16 → 55.67<br>(−2.49)` 꼴, 헤더에 `top-1 float → int8<br>% (%p)`.
+- **출력이 같으면 다시 재지 않고 잰 값을 쓴다(2026-12-05).** 알고리즘, 코드, bitstream이 바뀌어도 출력 byte가 같으면(conv dump, 출력 hash) 앞서 잰 값이 그대로다.
+  - 판마다 쓰지 않는다. 표에서 모든 판이 같으면 모델당 한 번(열 하나, 판이 행이면 표 아래 한 줄) 쓴다.
+  - 출력이 다른 판(예: p2c2 x 제한 −127)은 값을 빌리지 않고 "안 잼"으로 쓴다.
+  - 값의 출처: `vtabundles_xcmpl/hw/script/accuracy.txt`.
 - **DPU와 견줄 때는 int8 top-1과 float 대비 손실을 둘 다 쓴다.** 불리한 값도 그대로 쓴다.
   - 예: MobileNetV2Tf int8은 68.43 대 67.67 %로 높지만, 손실은 −3.37 대 −2.46 %p로 크다.
 

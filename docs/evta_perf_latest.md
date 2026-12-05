@@ -34,15 +34,16 @@ MobileNetV2 / MobileNetV2Tf 0.658, DeiT 2.182(`run_prof.sh`가 찍는 값).
 
 **single 1장** (ms)
 
-| 모델 | A<br>12-04 | C<br>12-04 | G<br>12-04 | U<br>12-05 | B<br>12-05 |
-|---|---|---|---|---|---|
-| Resnet18 | 22.58 | **10.67** | 18.47 | 17.61 | 16.90 |
-| Resnet50 | 57.30 | **37.49** | 48.74 | 45.56 | 43.09 |
-| Resnet50Tv | 56.48 | **36.64** | 47.65 | 44.50 | 42.28 |
-| VGG16 CIFAR-10 | 6.23 | 4.91 | 6.24 | 4.67 | **4.56** |
-| MobileNetV2 | 12.24 | 10.09 | 10.20 | 9.57 | **8.80** |
-| MobileNetV2Tf | 12.32 | 10.10 | 10.22 | 9.58 | **8.88** |
-| DeiT-tiny | **33.43** | 73.66 | 77.17 | 76.13 | 75.64 |
+| 모델 | A<br>12-04 | C<br>12-04 | G<br>12-04 | U<br>12-05 | B<br>12-05 | top-1 float → int8<br>% (%p) |
+|---|---|---|---|---|---| --- |
+| Resnet18 | 22.58 | **10.67** | 18.47 | 17.61 | 16.90 | 58.16 → 55.67<br>(−2.49) |
+| Resnet50 | 57.30 | **37.49** | 48.74 | 45.56 | 43.09 | 57.50 → 52.92<br>(−4.58) |
+| Resnet50Tv | 56.48 | **36.64** | 47.65 | 44.50 | 42.28 | 76.15 → 75.29<br>(−0.86) |
+| VGG16 CIFAR-10 | 6.23 | 4.91 | 6.24 | 4.67 | **4.56** | 86.58 → 86.41<br>(−0.17) |
+| MobileNetV2 | 12.24 | 10.09 | 10.20 | 9.57 | **8.80** | 58.71 → 56.27<br>(−2.44) |
+| MobileNetV2Tf | 12.32 | 10.10 | 10.22 | 9.58 | **8.88** | 71.80 → 68.43<br>(−3.37) |
+| DeiT-tiny | **33.43** | 73.66 | 77.17 | 76.13 | 75.64 | 62.41 → 60.50<br>(−1.91) |
+- top-1: A / G / U / B는 출력 byte가 같아 모델당 한 값이다(C는 출력이 조금 달라 재지 않았다). 데이터셋과 출처는 아래 "판마다 가장 빠른 값" 표 아래.
 
 - C Resnet18은 2회차에 CMA 할당 실패로 1회차 값이다.
 - 가장 빠른 판: Resnet은 C(GEMM 4배), VGG16 / MobileNetV2는 B(load와 depthwise가 많아 밖 클럭과 HP 2개가 효과), DeiT는 A(ALU 확장).
@@ -50,28 +51,30 @@ MobileNetV2 / MobileNetV2Tf 0.658, DeiT 2.182(`run_prof.sh`가 찍는 값).
 
 **판마다 가장 빠른 값의 성능** (single EVTA)
 
-| 모델 | 판 | op/clk<br>MAC | 클럭<br>MHz | peak<br>GOPS | 1장<br>ms | fps | GOPS | 가동률<br>% | top-1 float → int8<br>% |
+| 모델 | 판 | op/clk<br>MAC | 클럭<br>MHz | peak<br>GOPS | 1장<br>ms | fps | GOPS | 가동률<br>% | top-1 float → int8<br>% (%p) |
 |---|---|---|---|---|---|---|---|---|---|
-| Resnet18 | C | 1,024 | 391.7 | 802.2 | 10.67 | 93.7 | 347 | 43 | 58.16 → 55.67<br>(ImageNetV2) |
-| Resnet50Tv | C | 1,024 | 391.7 | 802.2 | 36.64 | 27.3 | 223 | 28 | 76.15 → 75.29<br>(B; C 안 잼) |
-| Resnet50Tv | B | 256 | 579.4 | 296.7 | 42.28 | 23.7 | 193 | 65 | 76.15 → 75.29 |
-| VGG16 CIFAR-10 | B | 256 | 579.4 | 296.7 | 4.56 | 219.3 | 138 | 47 | 86.58 → 86.41 |
-| MobileNetV2Tf | B | 256 | 579.4 | 296.7 | 8.88 | 112.6 | 74 | 25 | 71.80 → 68.43 |
-| DeiT-tiny | A | 256 | 400 | 204.8 | 33.43 | 29.9 | 65 | 32 | 62.41 → 60.50<br>(ImageNetV2) |
+| Resnet18 | C | 1,024 | 391.7 | 802.2 | 10.67 | 93.7 | 347 | 43 | 안 잼(출력 조금 다름)<br>다른 판 58.16 → 55.67 (−2.49) |
+| Resnet50Tv | C | 1,024 | 391.7 | 802.2 | 36.64 | 27.3 | 223 | 28 | 안 잼(출력 조금 다름)<br>다른 판 76.15 → 75.29 (−0.86) |
+| Resnet50Tv | B | 256 | 579.4 | 296.7 | 42.28 | 23.7 | 193 | 65 | 76.15 → 75.29<br>(−0.86) |
+| VGG16 CIFAR-10 | B | 256 | 579.4 | 296.7 | 4.56 | 219.3 | 138 | 47 | 86.58 → 86.41<br>(−0.17) |
+| MobileNetV2Tf | B | 256 | 579.4 | 296.7 | 8.88 | 112.6 | 74 | 25 | 71.80 → 68.43<br>(−3.37) |
+| DeiT-tiny | A | 256 | 400 | 204.8 | 33.43 | 29.9 | 65 | 32 | 62.41 → 60.50<br>(−1.91) |
 
-- top-1은 `vtabundles_xcmpl/hw/script/accuracy.txt`(11-22 / 23, `_alux3`)의 값이다. 판마다 conv 출력 byte가 같으므로 그대로다. C는 x 제한 때문에 출력이 조금 달라 50,000장을 다시 재지 않았다.
+- top-1은 `vtabundles_xcmpl/hw/script/accuracy.txt`(11-22 / 23, `_alux3`)의 값이다. 판마다 conv 출력 byte가 같으므로 다시 재지 않았다. C는 x 제한 때문에 출력이 조금 달라 이 값이 맞지 않고, 다시 재지 않았다.
+- 데이터셋: Resnet18 / Resnet50 / MobileNetV2(QAT) / DeiT는 ImageNetV2 10,000장, Resnet50Tv / MobileNetV2Tf는 ImageNet val 50,000장, VGG16은 CIFAR-10 test 10,000장. Resnet50(Caffe2) 57.50 → 52.92 %(−4.58), MobileNetV2(QAT) 58.71 → 56.27 %(−2.44).
 - 원자료: [evta_gemm_2clk.md](evta_gemm_2clk.md) §9.1(A / C / G), §10.1(U / B), [evta_dpu_compare.md](evta_dpu_compare.md) §6.11–6.12.
 
 **여러 EVTA** (4개 동시 fps; 12-03 / 04, 보드를 다른 사용자와 같이 쓸 때라 ±10 % 흔들림)
 
-| 모델 | multi4 `_amul_dw_dma2`<br>396 MHz (기본) | multi4 `_amul_dw_2clk_dma2`<br>262.5 / 525 MHz | multi3 `_amul_p2c2_dma2`<br>379.2 MHz |
-|---|---|---|---|
-| Resnet18 | 172.4 | 199.5 | – |
-| Resnet50 | 65.1 | 72.5 | – |
-| Resnet50Tv | 69.1 | 75.9 | 80.7 |
-| VGG16 CIFAR-10 | 536.7 | 544.8 | – |
-| MobileNetV2Tf | 311.4 | 310.1 | 262.5 |
-| DeiT-tiny | 40.0 | 34.4 | – |
+| 모델 | multi4 `_amul_dw_dma2`<br>396 MHz (기본) | multi4 `_amul_dw_2clk_dma2`<br>262.5 / 525 MHz | multi3 `_amul_p2c2_dma2`<br>379.2 MHz | top-1 float → int8<br>% (%p) |
+|---|---|---|---| --- |
+| Resnet18 | 172.4 | 199.5 | – | 58.16 → 55.67<br>(−2.49) |
+| Resnet50 | 65.1 | 72.5 | – | 57.50 → 52.92<br>(−4.58) |
+| Resnet50Tv | 69.1 | 75.9 | 80.7 | 76.15 → 75.29<br>(−0.86) |
+| VGG16 CIFAR-10 | 536.7 | 544.8 | – | 86.58 → 86.41<br>(−0.17) |
+| MobileNetV2Tf | 311.4 | 310.1 | 262.5 | 71.80 → 68.43<br>(−3.37) |
+| DeiT-tiny | 40.0 | 34.4 | – | 62.41 → 60.50<br>(−1.91) |
+- top-1: multi4 두 판은 EVTA 4개 모두 conv dump가 single과 같아 모델당 한 값이다. multi3 p2c2는 출력이 조금 달라 재지 않았다.
 
 - multi4 두 판은 [evta_gemm_2clk.md](evta_gemm_2clk.md) §8(번갈아 2번 평균), multi3 p2c2는 [evta_dpu_compare.md](evta_dpu_compare.md) §6.11(조용할 때, copy 3개).
   같은 dpu_compare §6.11의 조용할 때 값: Resnet50Tv multi4 기본 69.8, 2clk 77.7 fps, MobileNetV2Tf 338.5 / 343.2 fps.
@@ -87,7 +90,7 @@ MobileNetV2 / MobileNetV2Tf 0.658, DeiT 2.182(`run_prof.sh`가 찍는 값).
 | 실행 파일 | 보드 `build_sys`, `build_multievtax4_sys`(`_sys`, 시간 재는 코드 없음), 범용 main(`multi_threads_main.cpp`) |
 | 입력 | int8(`<Dir>/i8/<그림>.i8`, bundle 자신의 quantize로 만든 것). cat_285.png, VGG16은 airplane/0001.png |
 | 재는 법 | OMP 1. 혼자 = 4 × 25장(첫 장 뺀 평균), 4개 동시 = copy마다 25장. bitstream을 번갈아 3번씩, 표는 3번의 평균 |
-| 결과 확인 | 모든 실행 파일 `EVTA_RES_CHECK=1`(EVTA 호출마다 CPU와 비교) **0 differ**, 분류가 전과 같다(Resnet 281, VGG16 8, MobileNetV2 282, DeiT 281) |
+| 결과 확인 | 모든 실행 파일 `EVTA_RES_CHECK=1`(EVTA 호출마다 CPU와 비교) **0 differ**, 분류가 전과 같다(Resnet 281, VGG16 8, MobileNetV2 282, DeiT 281). 출력이 정확도를 잰 bundle(11-22 / 23)과 같아 §2–6 표의 top-1은 그 값이다 |
 
 bitstream:
 
@@ -102,15 +105,15 @@ HP 클럭 = PS의 DDR 포트(HP)와 EVTA DMA 사이 클럭.
 
 ## 2. multi4
 
-| 모델 | 4개 동시 `_dw` fps (GOPS) | 4개 동시 `_amul` fps (GOPS) | copy당 ms `_dw` / `_amul` | 혼자 `_dw` / `_amul` |
-|---|---|---|---|---|
-| Resnet18 (MXNet) | 170.3 (630 GOPS) | 171.3 (634 GOPS) | 23.52 / 23.36 | 22.42 ms · 44.6 fps (165 GOPS) / 22.38 ms · 44.7 fps (165 GOPS) |
-| Resnet50 (Caffe2) | 55.7 (456 GOPS) | 55.4 (453 GOPS) | 71.81 / 72.17 | 66.58 ms · 15.0 fps (123 GOPS) / 66.06 ms · 15.1 fps (124 GOPS) |
-| Resnet50Tv (torchvision, DPU 비교) | 55.9 (457 GOPS) | 55.5 (454 GOPS) | 71.62 / 72.15 | 65.96 ms · 15.2 fps (124 GOPS) / 65.43 ms · 15.3 fps (125 GOPS) |
-| VGG16 CIFAR-10 | 497.7 (314 GOPS) | 508.3 (320 GOPS) | 8.04 / 7.87 | 7.07 ms · 141.4 fps (89 GOPS) / 6.90 ms · 144.9 fps (91 GOPS) |
-| MobileNetV2 (QAT) | **282.6** (186 GOPS) | 263.9 (174 GOPS) | 14.17 / 15.16 | **12.10** ms · 82.6 fps (54 GOPS) / 13.55 ms · 73.8 fps (49 GOPS) |
-| MobileNetV2Tf (TF-slim, DPU 비교) | **281.5** (185 GOPS) | 256.7 (169 GOPS) | 14.22 / 15.60 | **12.14** ms · 82.4 fps (54 GOPS) / 13.55 ms · 73.8 fps (49 GOPS) |
-| DeiT-tiny | 44.2 (96 GOPS) | 43.7 (95 GOPS) | 90.45 / 91.66 | 80.81 ms · 12.4 fps (27 GOPS) / 80.72 ms · 12.4 fps (27 GOPS) |
+| 모델 | 4개 동시 `_dw` fps (GOPS) | 4개 동시 `_amul` fps (GOPS) | copy당 ms `_dw` / `_amul` | 혼자 `_dw` / `_amul` | top-1 float → int8<br>% (%p) |
+|---|---|---|---|---| --- |
+| Resnet18 (MXNet) | 170.3 (630 GOPS) | 171.3 (634 GOPS) | 23.52 / 23.36 | 22.42 ms · 44.6 fps (165 GOPS) / 22.38 ms · 44.7 fps (165 GOPS) | 58.16 → 55.67<br>(−2.49) |
+| Resnet50 (Caffe2) | 55.7 (456 GOPS) | 55.4 (453 GOPS) | 71.81 / 72.17 | 66.58 ms · 15.0 fps (123 GOPS) / 66.06 ms · 15.1 fps (124 GOPS) | 57.50 → 52.92<br>(−4.58) |
+| Resnet50Tv (torchvision, DPU 비교) | 55.9 (457 GOPS) | 55.5 (454 GOPS) | 71.62 / 72.15 | 65.96 ms · 15.2 fps (124 GOPS) / 65.43 ms · 15.3 fps (125 GOPS) | 76.15 → 75.29<br>(−0.86) |
+| VGG16 CIFAR-10 | 497.7 (314 GOPS) | 508.3 (320 GOPS) | 8.04 / 7.87 | 7.07 ms · 141.4 fps (89 GOPS) / 6.90 ms · 144.9 fps (91 GOPS) | 86.58 → 86.41<br>(−0.17) |
+| MobileNetV2 (QAT) | **282.6** (186 GOPS) | 263.9 (174 GOPS) | 14.17 / 15.16 | **12.10** ms · 82.6 fps (54 GOPS) / 13.55 ms · 73.8 fps (49 GOPS) | 58.71 → 56.27<br>(−2.44) |
+| MobileNetV2Tf (TF-slim, DPU 비교) | **281.5** (185 GOPS) | 256.7 (169 GOPS) | 14.22 / 15.60 | **12.14** ms · 82.4 fps (54 GOPS) / 13.55 ms · 73.8 fps (49 GOPS) | 71.80 → 68.43<br>(−3.37) |
+| DeiT-tiny | 44.2 (96 GOPS) | 43.7 (95 GOPS) | 90.45 / 91.66 | 80.81 ms · 12.4 fps (27 GOPS) / 80.72 ms · 12.4 fps (27 GOPS) | 62.41 → 60.50<br>(−1.91) |
 
 - **depthwise 창 장치는 MobileNetV2 두 모델만 빠르게 한다:** 4개 동시 +7–10 %, 혼자 −11 %. 다른 모델에는 depthwise conv가 없다.
 - **HP 클럭(322 → 304 MHz)의 값:** 혼자 Resnet50 +0.5 ms(+0.8 %), VGG16 +0.17 ms(+2.4 %), 4개 동시는 VGG16 −2 %, 나머지는 잡음 안.
@@ -120,15 +123,15 @@ HP 클럭 = PS의 DDR 포트(HP)와 EVTA DMA 사이 클럭.
 
 ## 3. single
 
-| 모델 | `_alux3` 400 MHz | `_alux3_dw` 387.5 MHz | 같은 판, `EVTA_DWU=0` |
-|---|---|---|---|
-| Resnet18 | **22.15** ms · 45.1 fps (167 GOPS) | 22.81 ms (+2.9 %) · 43.8 fps (162 GOPS) | 22.86 ms · 43.7 fps (162 GOPS) |
-| Resnet50 | **62.33** ms · 16.0 fps (131 GOPS) | 63.96 ms (+2.6 %) · 15.6 fps (128 GOPS) | 63.88 ms · 15.7 fps (128 GOPS) |
-| Resnet50Tv | **61.78** ms · 16.2 fps (132 GOPS) | 63.33 ms (+2.5 %) · 15.8 fps (129 GOPS) | 63.34 ms · 15.8 fps (129 GOPS) |
-| VGG16 | **6.68** ms · 149.7 fps (94 GOPS) | 6.75 ms (+1.1 %) · 148.1 fps (93 GOPS) | 6.75 ms · 148.1 fps (93 GOPS) |
-| MobileNetV2 | 13.04 ms · 76.7 fps (50 GOPS) | **11.70** ms (−10.3 %) · 85.5 fps (56 GOPS) | 13.29 ms · 75.2 fps (50 GOPS) |
-| MobileNetV2Tf | 13.06 ms · 76.6 fps (50 GOPS) | **11.65** ms (−10.8 %) · 85.8 fps (56 GOPS) | 13.30 ms · 75.2 fps (49 GOPS) |
-| DeiT | **34.44** ms · 29.0 fps (63 GOPS) | 35.10 ms (+1.9 %) · 28.5 fps (62 GOPS) | 35.10 ms · 28.5 fps (62 GOPS) |
+| 모델 | `_alux3` 400 MHz | `_alux3_dw` 387.5 MHz | 같은 판, `EVTA_DWU=0` | top-1 float → int8<br>% (%p) |
+|---|---|---|---| --- |
+| Resnet18 | **22.15** ms · 45.1 fps (167 GOPS) | 22.81 ms (+2.9 %) · 43.8 fps (162 GOPS) | 22.86 ms · 43.7 fps (162 GOPS) | 58.16 → 55.67<br>(−2.49) |
+| Resnet50 | **62.33** ms · 16.0 fps (131 GOPS) | 63.96 ms (+2.6 %) · 15.6 fps (128 GOPS) | 63.88 ms · 15.7 fps (128 GOPS) | 57.50 → 52.92<br>(−4.58) |
+| Resnet50Tv | **61.78** ms · 16.2 fps (132 GOPS) | 63.33 ms (+2.5 %) · 15.8 fps (129 GOPS) | 63.34 ms · 15.8 fps (129 GOPS) | 76.15 → 75.29<br>(−0.86) |
+| VGG16 | **6.68** ms · 149.7 fps (94 GOPS) | 6.75 ms (+1.1 %) · 148.1 fps (93 GOPS) | 6.75 ms · 148.1 fps (93 GOPS) | 86.58 → 86.41<br>(−0.17) |
+| MobileNetV2 | 13.04 ms · 76.7 fps (50 GOPS) | **11.70** ms (−10.3 %) · 85.5 fps (56 GOPS) | 13.29 ms · 75.2 fps (50 GOPS) | 58.71 → 56.27<br>(−2.44) |
+| MobileNetV2Tf | 13.06 ms · 76.6 fps (50 GOPS) | **11.65** ms (−10.8 %) · 85.8 fps (56 GOPS) | 13.30 ms · 75.2 fps (49 GOPS) | 71.80 → 68.43<br>(−3.37) |
+| DeiT | **34.44** ms · 29.0 fps (63 GOPS) | 35.10 ms (+1.9 %) · 28.5 fps (62 GOPS) | 35.10 ms · 28.5 fps (62 GOPS) | 62.41 → 60.50<br>(−1.91) |
 
 - `_dw` 판은 400 MHz를 맞추지 못해 387.5 MHz다. 클럭이 3 % 낮아 MobileNetV2 말고는 1–3 % 느리다. 그래서 **single 기본은 `_alux3` 400 MHz 그대로**다.
   MobileNetV2를 single로 잴 때는 `BIN=…_sa_alux3_dw_387mhz_rq.bin`.
@@ -184,27 +187,27 @@ sudo /bin/sh -c "M4_BITS='<새>.bin <옛>.bin' S1_BITS='<a>.bin <b>.bin' vtabund
 
 **single** (혼자 1장 ms · fps (GOPS)):
 
-| 모델 | `_alux3` 400 전 | `_alux3` 400 후 | `_alux3_dw` 387.5 전 | `_alux3_dw` 387.5 후 |
-|---|---|---|---|---|
-| Resnet18 | 22.21 ms · 45.0 fps (167 GOPS) | 22.16 ms · 45.1 fps (167 GOPS) | 22.80 ms · 43.9 fps (162 GOPS) | 22.81 ms · 43.8 fps (162 GOPS) |
-| Resnet50 | 62.35 ms · 16.0 fps (131 GOPS) | 62.27 ms · 16.1 fps (131 GOPS) | 63.92 ms · 15.6 fps (128 GOPS) | 63.90 ms · 15.6 fps (128 GOPS) |
-| Resnet50Tv | 61.78 ms · 16.2 fps (132 GOPS) | 61.73 ms · 16.2 fps (132 GOPS) | 63.31 ms · 15.8 fps (129 GOPS) | 63.28 ms · 15.8 fps (129 GOPS) |
-| VGG16 | 6.69 ms · 149.5 fps (94 GOPS) | 6.66 ms · 150.2 fps (95 GOPS) | 6.76 ms · 147.9 fps (93 GOPS) | 6.78 ms · 147.5 fps (93 GOPS) |
-| MobileNetV2 | 13.02 ms · 76.8 fps (51 GOPS) | **12.86** ms · 77.8 fps (51 GOPS) | 11.66 ms · 85.8 fps (56 GOPS) | **11.47** ms · 87.2 fps (57 GOPS) |
-| MobileNetV2Tf | 13.05 ms · 76.6 fps (50 GOPS) | **12.89** ms · 77.6 fps (51 GOPS) | 11.69 ms · 85.5 fps (56 GOPS) | **11.52** ms · 86.8 fps (57 GOPS) |
-| DeiT | 34.43 ms · 29.0 fps (63 GOPS) | 34.38 ms · 29.1 fps (63 GOPS) | 35.13 ms · 28.5 fps (62 GOPS) | 35.15 ms · 28.4 fps (62 GOPS) |
+| 모델 | `_alux3` 400 전 | `_alux3` 400 후 | `_alux3_dw` 387.5 전 | `_alux3_dw` 387.5 후 | top-1 float → int8<br>% (%p) |
+|---|---|---|---|---| --- |
+| Resnet18 | 22.21 ms · 45.0 fps (167 GOPS) | 22.16 ms · 45.1 fps (167 GOPS) | 22.80 ms · 43.9 fps (162 GOPS) | 22.81 ms · 43.8 fps (162 GOPS) | 58.16 → 55.67<br>(−2.49) |
+| Resnet50 | 62.35 ms · 16.0 fps (131 GOPS) | 62.27 ms · 16.1 fps (131 GOPS) | 63.92 ms · 15.6 fps (128 GOPS) | 63.90 ms · 15.6 fps (128 GOPS) | 57.50 → 52.92<br>(−4.58) |
+| Resnet50Tv | 61.78 ms · 16.2 fps (132 GOPS) | 61.73 ms · 16.2 fps (132 GOPS) | 63.31 ms · 15.8 fps (129 GOPS) | 63.28 ms · 15.8 fps (129 GOPS) | 76.15 → 75.29<br>(−0.86) |
+| VGG16 | 6.69 ms · 149.5 fps (94 GOPS) | 6.66 ms · 150.2 fps (95 GOPS) | 6.76 ms · 147.9 fps (93 GOPS) | 6.78 ms · 147.5 fps (93 GOPS) | 86.58 → 86.41<br>(−0.17) |
+| MobileNetV2 | 13.02 ms · 76.8 fps (51 GOPS) | **12.86** ms · 77.8 fps (51 GOPS) | 11.66 ms · 85.8 fps (56 GOPS) | **11.47** ms · 87.2 fps (57 GOPS) | 58.71 → 56.27<br>(−2.44) |
+| MobileNetV2Tf | 13.05 ms · 76.6 fps (50 GOPS) | **12.89** ms · 77.6 fps (51 GOPS) | 11.69 ms · 85.5 fps (56 GOPS) | **11.52** ms · 86.8 fps (57 GOPS) | 71.80 → 68.43<br>(−3.37) |
+| DeiT | 34.43 ms · 29.0 fps (63 GOPS) | 34.38 ms · 29.1 fps (63 GOPS) | 35.13 ms · 28.5 fps (62 GOPS) | 35.15 ms · 28.4 fps (62 GOPS) | 62.41 → 60.50<br>(−1.91) |
 
 **multi4** (`_amul_dw`, 4개 동시 fps (GOPS, 네 EVTA 합) / 혼자 copy 0 ms · fps (GOPS)):
 
-| 모델 | 4개 동시 전 | 4개 동시 후 | 혼자 전 | 혼자 후 |
-|---|---|---|---|---|
-| Resnet18 | 166.6 (616) | 171.1 (633) | 22.42 ms · 44.6 fps (165 GOPS) | 22.43 ms · 44.6 fps (165 GOPS) |
-| Resnet50 | 55.6 (455) | 57.1 (467) | 66.54 ms · 15.0 fps (123 GOPS) | **64.23** ms · 15.6 fps (127 GOPS) |
-| Resnet50Tv | 56.0 (458) | 57.8 (473) | 65.94 ms · 15.2 fps (124 GOPS) | **63.66** ms · 15.7 fps (128 GOPS) |
-| VGG16 | 505.7 (319) | 482.6 (304) | 7.06 ms · 141.6 fps (89 GOPS) | 7.06 ms · 141.6 fps (89 GOPS) |
-| MobileNetV2 | 286.8 (189) | 284.3 (187) | 12.21 ms · 81.9 fps (54 GOPS) | **11.77** ms · 85.0 fps (56 GOPS) |
-| MobileNetV2Tf | 284.7 (187) | 286.5 (189) | 12.09 ms · 82.7 fps (54 GOPS) | **11.80** ms · 84.7 fps (56 GOPS) |
-| DeiT | 43.9 (96) | 43.3 (94) | 80.87 ms · 12.4 fps (27 GOPS) | 80.79 ms · 12.4 fps (27 GOPS) |
+| 모델 | 4개 동시 전 | 4개 동시 후 | 혼자 전 | 혼자 후 | top-1 float → int8<br>% (%p) |
+|---|---|---|---|---| --- |
+| Resnet18 | 166.6 (616) | 171.1 (633) | 22.42 ms · 44.6 fps (165 GOPS) | 22.43 ms · 44.6 fps (165 GOPS) | 58.16 → 55.67<br>(−2.49) |
+| Resnet50 | 55.6 (455) | 57.1 (467) | 66.54 ms · 15.0 fps (123 GOPS) | **64.23** ms · 15.6 fps (127 GOPS) | 57.50 → 52.92<br>(−4.58) |
+| Resnet50Tv | 56.0 (458) | 57.8 (473) | 65.94 ms · 15.2 fps (124 GOPS) | **63.66** ms · 15.7 fps (128 GOPS) | 76.15 → 75.29<br>(−0.86) |
+| VGG16 | 505.7 (319) | 482.6 (304) | 7.06 ms · 141.6 fps (89 GOPS) | 7.06 ms · 141.6 fps (89 GOPS) | 86.58 → 86.41<br>(−0.17) |
+| MobileNetV2 | 286.8 (189) | 284.3 (187) | 12.21 ms · 81.9 fps (54 GOPS) | **11.77** ms · 85.0 fps (56 GOPS) | 58.71 → 56.27<br>(−2.44) |
+| MobileNetV2Tf | 284.7 (187) | 286.5 (189) | 12.09 ms · 82.7 fps (54 GOPS) | **11.80** ms · 84.7 fps (56 GOPS) | 71.80 → 68.43<br>(−3.37) |
+| DeiT | 43.9 (96) | 43.3 (94) | 80.87 ms · 12.4 fps (27 GOPS) | 80.79 ms · 12.4 fps (27 GOPS) | 62.41 → 60.50<br>(−1.91) |
 
 - 1×1 conv의 thread weight가 wgt 몫을 넘는 모델만 빨라진다. multi4(몫 512 entry): Resnet50 / 50Tv −3.5 %, MobileNetV2 두 모델 −2.4–3.6 %(혼자).
   single(몫 1024 entry)은 MobileNetV2 두 모델의 7×7 960 → 160 / 320만 해당해 −1.2–1.6 %, Resnet50은 잡음 안이다.

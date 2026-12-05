@@ -32,6 +32,8 @@ NEST-C의 EVTA(VTA 계열 NPU)를 ZCU102 보드에서 돌리고 빠르게 만든
 | 12-04 | 10.67 ms (p2c2), 18.47 ms (2clk) | | 같은 실행 파일로 다시 잼(새 bundle) |
 | 12-05 | 16.90 ms | | 2-clock 기준판 B: EVTA 403 / GEMM 580 MHz 비동기 |
 
+- 정확도: Resnet18 ImageNetV2 10,000장 top-1 float 58.16 → int8 55.67 %(−2.49 %p)는 11-22에 200장 calibration과 `-vta-round-shift`로 만든 bundle의 값이다. 11-22 뒤의 줄(11-26 ~ 12-05)은 출력 byte가 같아(12-02 / 04 p2c2만 x 제한으로 조금 다르고 재지 않았다) 이 값이 그대로다. 11-22 전의 줄은 calibration과 반올림이 달라 출력이 다르고, 데이터셋으로 재지 않았다(대표 그림 한 장만 확인, [evta_accuracy.md](evta_accuracy.md)).
+
 11-02 Resnet18 single OMP 1 28.83 ms의 구성(`evta_runtime_compare.md` §7.14): EVTA 26.47 ms
 (GEMM 18.85 + ALU 4.63 + 그 밖 2.99), CPU와 호출 약 2.4 ms. 11-03 ~ 11-04 bitstream 세 단계(ALU imm II = 1, bias reset, requantize)로
 ALU는 pool MAX만 남아 EVTA 23.05 ms, 추론 25.49 ms다(그림 15, §7.17).
