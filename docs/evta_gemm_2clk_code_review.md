@@ -262,3 +262,40 @@ if (any) gemm_uop.write(w);
 - **DeiT는 ALU 확장이 없는 판이라 느리다.** `_alux3`와 함께 넣으면 HLS compute가 커지고 timing이 더 어렵다.
 - **두 클럭 BRAM의 충돌:** 같은 주소를 두 포트가 동시에 쓰거나 한쪽이 쓰고 다른 쪽이 읽으면 값이 정해지지 않는다. token / done 순서가 이를 막는다. vtalib이 token 없이 같은 버퍼를 쓰는 길을 새로 만들면 여기서 깨진다.
 - **uop LOAD가 GEMM을 기다린다(§6).** uop LOAD가 많은 프로그램(합치기를 끈 `EVTA_UOP_MERGE=0`)에서는 GEMM과 겹치지 못한다.
+
+## 11. 2026-12-04 / 05에 더한 것 (`LOAD2P`, uop LOAD, `gemm_2clka`)
+
+설계와 결과는 [evta_gemm_2clk.md](evta_gemm_2clk.md) §9.2, §9.4, §10.1에 있다. 여기는 코드와 리뷰 메모다. `X` = `vta-hw-zcu102-systolic/hardware/xilinx`.
+
+| 파일 | 바뀐 것 |
+|---|---|
+| `X/rtl/load_dma.v` | `WP2`: wgt LOAD의 entry를 포트 0(짝)과 포트 1(홀)에 번갈아 보내고, writer의 lane 0 / 1이 bank마다 동시에 쓴다(같은 beat면 lane 1이 한 cycle 기다림). 400 MHz용 레지스터: `w_width`를 `W_NEXT`에서, 홀짝 entry가 남았는지(`a0` / `a1`)를 새 상태 `W_W2S`와 entry 끝에서 미리 계산 |
+| `X/rtl/gen_load_dma_bd.py` → `load_dma_bd.v`, `load_dma2p_bd.v` | 둘째 AXI 포트와 wgt lane 1 |
+| `X/src/vta.cc:1306–1345` | uop LOAD가 보낸 GEMM의 uop 범위 `[sa_ulo, sa_uhi)`와 겹치지 않으면 `SA_DRAIN` 없이 쓴다(§9.2). acc 읽기 지연 `VTA_ACC_LAT` |
+| `X/rtl/gemm_2clka.v` (새, 326줄) | 비율 아무거나인 두 클럭 다리(아래) |
+| `X/rtl/gen_gemm_2clk_bd.py` → `gemm_2clk_bd.v` | `ASYNC` / `LH` parameter, generate `ga`(gemm_2clka, HLS token도 다리로) / `gs`(옛 합치기) |
+| `X/scripts/vivado.tcl` | `VTA_GEMM_ASYNC`: 둘째 MMCM 출력 = `VTA_GFREQ`, `gemm_2clka.xdc`(`set_max_delay -datapath_only` Tf: `xa_*` / `qrg_r` 셀에서 두 클럭으로, reset `-from clk_s -to xa_rn1`, gray 묶음 `set_bus_skew`). `VTA_INCR_DCP` |
+| `X/Makefile`, `X/scripts/hls.tcl` | `GEMM=2clka GFREQ= ACCLAT=`, `LOAD2P=1` |
+| `X/rtl/tb/tb_gemm_2clka.sv`, `run_gemm_2clka.sh` (새) | 다리 혼자 시험. `tb_g2sys.sv` / `run_g2sys.sh`에 `ASYNC` / `LH` / `UHALF` |
+
+### 11.1 `gemm_2clka`가 하는 일
+
+- **요청 고리**(`clk_s` → `clk_f`, `:88–142`): HLS가 acc A / B를 enable하거나 out을 쓰거나 GEMM 명령 / g2l / g2s token을 보내는 `clk_s` cycle마다 한 칸(1,490 bit LUT RAM 32칸). 한 고리라 순서가 지켜진다: 명령은 그 앞의 acc 쓰기 뒤에, token은 그 앞의 out 쓰기 뒤에 실행된다. 앞에 레지스터 `p`가 한 단 있다(`:104–106`).
+- **`clk_f` 실행 조건**(`:157`): acc / out 칸은 GEMM과 펼치기가 쉬고 명령 버퍼가 비었을 때(`g_idle && !ibv`), 명령 칸은 명령 버퍼가 빌 때. 실행 조건은 작은 flag 고리 `xa_qf`만 읽는다(넓은 고리 → 제어 경로를 줄이려고).
+- **응답**(`:232–263`): 실행한 acc 읽기의 BRAM 출력을 포트마다 고리 칸(번호 = 접근 순서)에 쓴다. `clk_s` 쪽은 "EN일 때만 움직이는 지연 LH BRAM"을 흉내 낸다: n번째 EN(n ≥ LH)에서 n − (LH − 1)번째 칸을 읽는다. 포인터 동기화가 없고 왕복 시간 한계(9 · Tf ≤ (LH − 2) · Ts)와 `set_max_delay`에 기댄다.
+- **done / token**(`:298–325`): 8 bit gray 카운터 + 2단 동기화. HLS 자신의 token(`x_l`, `x_s`)도 고리를 지나 gemm_sa의 것과 더해진다.
+
+### 11.2 확인
+
+- `run_gemm_2clka.sh`: LH 9, 550 / 400, 580 / 403.5, 600 / 400, 556 / 278 PASS. 한계 밖(455 / 400, LH 6)은 기대대로 `err[1]`(늦은 읽기)로 실패.
+- `run_g2sys.sh ASYNC=1 LH=9` seed 1–4, `UHALF=1` 11–12 PASS. `run_load_dma2p.sh` seed 1–4, `run_load_dma.sh` PASS.
+- 보드 A(400 / 550), B(403 / 579): 7개 모델 conv dump 1,267개가 2clk 판과 같다.
+- `tests/hazard_dump.py`로 HLS 깊이가 늘어난 ALU를 봤다(vector 21 / II 2, imm 25): 지금 모델은 vector W 18부터, imm W 20–24에서 hazard 0.
+
+### 11.3 위험
+
+- **왕복 한계가 계산에만 기댄다.** 응답 쪽에 포인터 동기화가 없어서, 클럭을 바꾸면(`GFREQ` / `FREQ`) 9 · Tf ≤ (LH − 2) · Ts를 다시 확인해야 한다. 시험에서 최악 위상이 나오지 않을 수 있다(L 8 550 / 400도 PASS였다).
+- **`err`가 밖으로 나오지 않는다**(`gemm_2clk_bd.v:267` `.err()`). 요청 고리 넘침은 HLS가 acc 접근을 멈출 수 없어 생기면 결과가 조용히 틀린다. `rdy`가 명령 / token 앞에 8칸을 남겨 두고, HLS가 acc에 들어갈 때는 GEMM이 끝나 있어 `clk_f`가 매 cycle 비우므로(`clk_f` > `clk_s`) 차지 않는다. `clk_f` < `clk_s`로 빌드하면 깨진다.
+- **HLS 깊이**: acc 지연 9로 vector ALU loop가 깊어졌다. 같은 entry를 18 step 안에 다시 읽는 ALU 프로그램이 생기면 hazard다(지금 vtalib에는 없음).
+- **`sa_ulo` / `sa_uhi`는 넓어지기만 한다.** `sa_out`이 0이 될 때까지 줄지 않아 uop LOAD가 필요 없이 기다릴 수 있다(맞음에는 문제없음). 범위가 uop 메모리 끝을 넘는 LOAD는 늘 기다린다.
+- **`clk_f` WNS 0.000 ns**(B): 여유가 없다. 다시 배선하면 맞지 않을 수 있다.

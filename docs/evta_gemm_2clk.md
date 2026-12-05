@@ -12,7 +12,8 @@
 ## 0. 한눈에 (2026-12-03)
 
 - **무엇:** GEMM(`gemm_sa`)과 uop loop 펼치기(`sa_uexp`)를 EVTA 클럭의 2배 클럭(`clk_f`)에서 돌린다. fetch, HLS compute(ALU, bias LOAD), RTL load / store, AXI는 EVTA 클럭(`clk_s`)에 남는다.
-- **어디까지 왔나:** single `_amul_dw_2clk_dma2`가 보드에서 맞게 돈다(golden 13, 7개 모델 dump 1,267개가 같음). 600 MHz는 못 맞추고 **278.1 / 556.25 MHz**에서 맞췄다. GEMM이 많은 CNN은 `_alux3_dma2`(400 MHz)보다 14–18 % 빠르다. multi4에도 4개가 들어갔다: 262.5 / 525 MHz, 7개 모델 dump가 EVTA 4개 모두 같다(§8).
+- **지금 기준판 (2026-12-05, §10.1):** `..._sa_amul_dw_2clka9_dma2_w2_403mhz_g580_rq.bin`(B). EVTA 403.07 MHz, GEMM 579.41 MHz, 서로 비동기(`gemm_2clka` 다리), wgt LOAD HP 포트 2개. Resnet18 16.90, Resnet50Tv 42.28, VGG16 4.56, MobileNetV2Tf 8.88, DeiT 75.64 ms.
+- **어디까지 왔나 (12-03):** single `_amul_dw_2clk_dma2`가 보드에서 맞게 돈다(golden 13, 7개 모델 dump 1,267개가 같음). 600 MHz는 못 맞추고 **278.1 / 556.25 MHz**에서 맞췄다. GEMM이 많은 CNN은 `_alux3_dma2`(400 MHz)보다 14–18 % 빠르다. multi4에도 4개가 들어갔다: 262.5 / 525 MHz, 7개 모델 dump가 EVTA 4개 모두 같다(§8).
 
 ```
              clk_s (278 MHz)                         clk_f = 2 x clk_s (556 MHz)
@@ -30,7 +31,8 @@
 | 판 | EVTA / GEMM 클럭<br>MHz | Resnet18<br>ms | Resnet50<br>ms | VGG16<br>ms | MobileNetV2Tf<br>ms | DeiT<br>ms |
 |---|---|---|---|---|---|---|
 | `_alux3_dma2` | 400 / 400 | 22.93 | 58.16 | 6.27 | 13.25 | 34.45 |
-| **`_amul_dw_2clk_dma2`** | **278.1 / 556.25** | **18.76** | **49.60** | **6.25** | **11.13** | 78.06 |
+| `_amul_dw_2clk_dma2` | 278.1 / 556.25 | 18.76 | 49.60 | 6.25 | 11.13 | 78.06 |
+| **`_amul_dw_2clka9_dma2_w2_..._g580`**<br>(B, 12-05) | **403.07 / 579.41** | **16.90** | **43.09** | **4.56** | **8.88** | 75.64 |
 
 - DeiT는 2clk 판에 ALU 확장(`_alux3`)을 넣지 않아 느리다(§7).
 
@@ -268,10 +270,343 @@ pe      ‾‾‾‾‾‾‾‾‾‾‾|_______|‾‾‾‾‾‾‾|_______|
 - 경향은 single(§6.4)과 같다: GEMM이 많은 Resnet은 2clk가 빠르고(약 +10–15 %), VGG16 / MobileNetV2Tf는 비슷, ALU가 많은 DeiT는 느리다(밖 클럭 262.5 < 396). 보드가 조용할 때 다시 재야 정확하다.
 - MultiEVTAMobileNetV2Test(`_pcsysuop`, 12-02 빌드)는 두 판 모두에서 534(신뢰도 0.0066, 25 wrong)로 틀린다. 같은 Dir의 `_sys` / `_pcsystimed` 실행파일은 282로 맞다: 하드웨어가 아니라 이 실행파일 문제다(따로 볼 것).
 
-## 9. 다음 순서
+## 9. 밖의 시간: load / store가 더 숨기 어려워졌나 (2026-12-04)
+
+**물음:** 2clk로 GEMM이 빨라졌으니 load / store가 compute 뒤에 숨기 더 어려워졌나? p2c2(GEMM 4배)는 compute 안쪽을 더 줄이는 것인데, 밖의 시간은 어떻게 줄이나?
+
+**방법:** 보드에서 잡은 `_alux3_dma2`(400 MHz, DWU 없음)의 명령 dump를 비용 모델 `runsim.py`([evta_runsim.md](evta_runsim.md), 매개변수 `runsim_params_dma.json`)에 넣고 클럭만 바꿨다.
+- G(지금 2clk): GEMM 사이클 × 400 / 556.25, 나머지(ALU, 명령 overhead, DMA 지연, SRAM 쓰기) × 400 / 278.1, HP 대역 × 278.1 / 333(FREQ < 333이라 HP가 EVTA 클럭에 있다).
+- 모델의 G − A(EVTA 시간 차)는 보드에서 잰 1장 시간 차와 Resnet18 4.25 / 4.17, Resnet50 7.85 / 8.56, VGG16 +0.06 / −0.02 ms로 맞는다.
+- **MobileNetV2Tf는 dump를 잡은 bitstream에 DWU(depthwise 창 장치)가 없다.** 그래서 모델의 depthwise가 DWU가 아니라 GEMM으로 계산되어, 2clk 판(DWU 있음)의 실제 이득(2.12 ms)보다 작게(0.68 ms) 나온다. 2clk 판 자체에는 DWU가 들어 있다(`_amul_dw_2clk`).
+- 코드: `vtalib-zcu102-systolic/tests/runsim.py`의 `load_model` / `run_model`에 명령을 바꾸는 `mod`(GEMM `cyc`, ALU `steps`, LOAD / STORE `ent`, `n`)와 바꾼 매개변수를 넘겼다.
+
+시간은 EVTA run 합이다(CPU 시간 빼고).
+- 기다림: compute 모듈이 load / store token을 기다린 시간(숨지 못한 DMA).
+- uop/acc: compute 모듈이 직접 하는 uop / bias LOAD. 다른 일과 겹치지 않는다.
+- P: 밖을 400 MHz로 되돌리고(HP 333) GEMM을 556 MHz에서 3배로 둔 가정(2clk + p2c2). 보드에서 p2c2 Resnet18 이득이 1.9배였으니 낙관적이다.
+
+| 모델 | `_dma2`<br>ms (기다림 %) | G 2clk<br>ms (기다림 %) | G<br>uop/acc ms | G에서 GEMM 0<br>ms | P<br>ms (기다림 %) | P에서 load/store 0<br>ms |
+|---|---|---|---|---|---|---|
+| Resnet18 | 21.23 (1.7) | 16.98 (2.9) | 0.94 | 8.23 | 8.95 (13.7) | 7.77 |
+| Resnet50 | 53.81 (6.0) | 45.96 (9.7) | 3.06 | 26.40 | 24.37 (26.5) | 18.08 |
+| VGG16 CIFAR-10 | 4.86 (11.3) | 4.92 (34.6) | 0.14 | 4.00 | 3.46 (65.6) | 1.22 |
+| MobileNetV2Tf | 11.27 (14.1) | 10.59 (20.2) | 1.69 | 6.29 | 6.10 (35.4) | 4.07 |
+| DeiT-tiny | 25.64 (8.5) | 26.42 (10.6) | 4.06 | 18.64 | 14.00 (18.5) | 11.64 |
+
+| 다른 가정 (G에서) | Resnet18<br>ms | Resnet50<br>ms | VGG16<br>ms | MobileNetV2Tf<br>ms | DeiT<br>ms |
+|---|---|---|---|---|---|
+| G | 16.98 | 45.96 | 4.92 | 10.59 | 26.42 |
+| 밖 400 MHz(HP 333), GEMM 556 | 16.47 | 42.34 | 4.31 | 9.37 | 21.89 |
+| + ALU도 556 MHz | 16.31 | 41.38 | 4.30 | 9.18 | 20.25 |
+| load / store 대역 2배 | 16.71 | 43.34 | 3.35 | 9.54 | 25.01 |
+| load / store 시간 0 | 16.52 | 41.56 | 3.24 | 8.58 | 23.93 |
+
+**읽을 것**
+- **숨기 더 어려워졌다.** 기다림의 몫이 모든 모델에서 늘었다(Resnet50 6.0 → 9.7 %, VGG16 11.3 → 34.6 %). 까닭은 둘이다.
+  - GEMM이 짧아져 load / store를 덮을 시간이 줄었다.
+  - load / store, ALU, uop LOAD가 278 MHz로 느려졌다. 2clk의 본질이 아니라 지금 빌드가 밖을 EVTA 클럭에 둔 탓이다. VGG16은 GEMM이 28 % 줄었는데 전체가 그대로다.
+- **compute 안쪽만 키우면 곧 바닥에 닿는다.** GEMM이 시간 0이어도 G에서 Resnet18 8.2, Resnet50 26.4 ms가 남는다.
+- **p2c2를 더하면 밖이 주 병목이 된다.** P에서 load / store만 없애도 Resnet50 24.4 → 18.1, MobileNetV2Tf 6.1 → 4.1, VGG16 3.5 → 1.2 ms다.
+- 1장 전체 − EVTA 합(CPU 시간)도 남는다: Resnet18 약 1.8, Resnet50 약 3.6, VGG16 약 1.3, DeiT 약 9 ms. 처리량이 목표면 다음 이미지의 EVTA와 이번 이미지의 CPU를 겹치는 것이 낫다.
+
+**밖의 시간을 줄일 순서**
+
+| 순서 | 방법 | 종류 | 기대 (G 기준) |
+|---|---|---|---|
+| 1 | 밖 클럭 되돌리기: GEMM 556, 밖 400(비정수비). acc를 HLS ALU와 GEMM이 같이 쓰는 문제를 먼저 풀어야 한다(§7 ①, §10) | 하드웨어 | Resnet50 −3.6, MobileNetV2Tf −1.2, VGG16 −0.6 ms |
+| 2 | compute 모듈의 uop / bias LOAD 줄이기와 미리 읽기: 지금은 전혀 겹치지 않는다 | 소프트웨어, 하드웨어 | DeiT 4.1, Resnet50 3.1, MobileNetV2Tf 1.7 ms 중 일부 |
+| 3 | schedule 다시 찾기(`sched_search.py`): tile이 400 MHz의 GEMM : DMA 비율에 맞춰져 있다 | 소프트웨어 | 모양마다 다름(11-22: 0–5.5 %) |
+| 4 | single EVTA에 HP 포트 2개(inp와 wgt를 다른 포트로) | 하드웨어 | VGG16 −1.6, MobileNetV2Tf −1.1, Resnet50 −2.6 ms(대역 2배 가정) |
+| 5 | byte 줄이기: 층 묶기, halo 재읽기 줄이기 | 소프트웨어, 하드웨어 | 400 MHz에서 Resnet50 −1.4 ms, p2c2 위에서 더 큼 |
+
+### 9.1 다시 잰 1장 시간 (2026-12-04)
+
+- §6.4의 single 시간은 PC에 남아 있던 11-25 이전 bundle로 만든 실행 파일로 잰 값이었다. 그 bundle에는 `-vta-skip-evta-invalidate`가 없고 MobileNetV2 schedule도 옛것이었다. 세 판(G / A / C)을 같은 실행 파일로 쟀으므로 서로의 비교는 맞지만, 절대값은 그만큼 느리게 나왔다.
+- 보드의 bundle과 main(11-25 컴파일러)을 PC로 가져와 다시 build했다(`_pcsysU`).
+- 새벽에 보드가 조용할 때 G / A / C를 번갈아 2번 쟀다(`build/g2clk/perf4.sh`, `-n 25`). 두 번의 차이는 0.5 % 안이다.
+
+| 모델 | G 2clk<br>ms | A `_alux3_dma2`<br>ms | C `_p2c2`<br>ms | G − A<br>% |
+|---|---|---|---|---|
+| Resnet18 | 18.47 | 22.58 | 10.67 | −18.2 |
+| Resnet50 | 48.74 | 57.30 | 37.49 | −14.9 |
+| Resnet50Tv | 47.65 | 56.48 | 36.64 | −15.6 |
+| VGG16 CIFAR-10 | 6.24 | 6.23 | 4.91 | +0.2 |
+| MobileNetV2 | 10.20 | 12.24 | 10.09 | −16.7 |
+| MobileNetV2Tf | 10.22 | 12.32 | 10.10 | −17.0 |
+| DeiT-tiny | 77.17 | 33.43 | 73.66 | +131 |
+
+- C Resnet18은 2회차에 CMA 할당 실패(`dat_queue.h:94 fpga_buff_ != nullptr`)로 돌지 않아 1회차 값이다.
+- 2clk 판 자체에서 다시 잡은 dump로 비용 모델을 돌리면 측정과 맞는다(EVTA run 합, 모델 / 측정): Resnet18 16.83 / 17.01, Resnet50Tv 43.64 / 44.02, VGG16 4.89 / 4.80, MobileNetV2Tf 8.53 / 9.09, DeiT 13.06 / 13.29 ms.
+
+### 9.2 2번: compute 모듈의 uop / bias LOAD (2026-12-04)
+
+- 2clk 판에서 다시 잡은 dump(`runsim_capture.sh`, `CAP_SUFFIX=_pcsysU`)로 셌다. uop LOAD 합치기(`EVTA_UOP_MERGE`, [evta_dma.md](evta_dma.md) §7) 뒤라 uop LOAD는 이미 적다. Resnet50Tv의 uop 행은 4,048에서 71이다.
+- 2clk HLS compute는 GEMM이 아닌 명령 앞에서 보낸 GEMM을 모두 기다린다(`SA_DRAIN`, uop LOAD 포함). 그래서 이 LOAD들은 전혀 겹치지 않는다.
+- 비용 모델로 각각을 0으로 두었을 때 줄어드는 시간(EVTA run 합, 위쪽 한계):
+
+| 모델 | G<br>ms | uop LOAD 0<br>ms | bias(acc) LOAD 0<br>ms | 둘 다 0<br>ms |
+|---|---|---|---|---|
+| Resnet18 | 16.83 | −0.20 | −0.07 | −0.30 |
+| Resnet50Tv | 43.64 | −0.39 | −0.45 | −1.23 |
+| VGG16 | 4.89 | −0.05 | −0.02 | −0.17 |
+| MobileNetV2Tf | 8.53 | −0.13 | −0.52 | −0.75 |
+| DeiT | 13.06 | −0.18 | −0.31 | −0.66 |
+
+- 한계가 작다(MobileNetV2Tf 9 %, Resnet50Tv 3 %).
+- 할 수 있는 것은 둘이다. 어느 쪽도 다른 항목보다 먼저 할 만큼 크지 않다.
+  - bias를 tile마다 다시 LOAD하지 않기(vtalib-systolic, 필터 묶음이 하나인 conv).
+  - 2clk HLS가 uop LOAD에서 쓰고 있는 uop 범위와 겹칠 때만 기다리게 하기(`vta.cc`, uop SRAM은 run 안에서 위로 채워지므로 보통 겹치지 않는다).
+- 결정(2026-12-04): uop 쪽은 지금 한다. bias 쪽은 acc 포트를 HLS와 GEMM이 `sel`로 번갈아 쓰는 데서 오므로(`rtl/gemm_2clk.v` 147–155) §10의 다리에서 함께 푼다.
+
+**uop 쪽 구현 (2026-12-04)**
+- `vta.cc` compute(`VTA_GEMM_2CLK`): GEMM을 보낼 때 그 uop 범위를 `[sa_ulo, sa_uhi)`에 더한다(`sa_out`이 0이면 새로 시작). token 없는 uop LOAD는 쓸 범위 `[sram_base, sram_base + x_size)`가 이것과 겹치지 않으면 `SA_DRAIN` 없이 바로 `uop_ext`에 쓴다. 범위가 uop 메모리 끝을 넘으면 기다린다.
+- `uop_ext`는 포트 A(clk_s, HLS 쓰기)와 B(clk_f, expander 읽기)가 따로인 BRAM이라, 주소만 다르면 동시에 써도 된다. RTL은 바꾸지 않았다.
+- 시험: `rtl/tb/run_g2sys.sh`(HLS compute RTL + `gemm_2clk_bd` 대 C 모델). 기존 무작위 seed 1–4 PASS. 새 `UHALF=1`(`sim/g2sys_gen.cc`: GEMM이 한동안 [0, 512)의 한쪽 절반만 쓰고 uop LOAD는 대개 다른 절반으로) seed 11–18, 21–24 PASS. `tb_g2sys.sv`가 GEMM이 도는 동안 쓴 uop entry를 센다: seed마다 1,882–4,073개(256 entry LOAD 7–16개가 기다리지 않음).
+- 빌드: W와 같은 명령에 `BUILD_TAG=w2u`, `VTA_INCR_DCP=<W 290 routed dcp>`(`vivado.tcl`, incremental 배치·배선). HLS를 다시 합성해 셀 이름이 바뀌어 일치가 71.3 %라 Vivado 기준 80 %에 못 미쳐 보통 흐름으로 돌았다. 그래도 290 / 580 MHz를 맞췄다(clk_s +0.086, clk_f 0.000 ns).
+- 보드 `..._sa_amul_dw_2clk_dma2_w2u_290mhz_rq.bin`(md5 39011107): 7개 모델 conv dump 1,267개가 W와 같다.
+
+| 모델 | W 290<br>ms | W + uop<br>ms |
+|---|---|---|
+| Resnet18 | 17.71 | 17.75 |
+| Resnet50 | 45.81 | 45.94 |
+| Resnet50Tv | 45.17 | 44.66 |
+| VGG16 CIFAR-10 | 4.70 | 4.69 |
+| MobileNetV2 | 9.66 | 9.55 |
+| MobileNetV2Tf | 9.65 | 9.63 |
+| DeiT-tiny | 78.53 | 78.27 |
+
+- 낮에 보드를 다른 사용자와 같이 쓸 때 번갈아 2번 잰 평균이다. W 자체가 새벽보다 0.5–1 % 느리게 나왔다(Resnet50Tv 44.50 → 45.17). 차이는 잡음 안이다. 비용 모델의 상한(Resnet50Tv −0.39, Resnet18 −0.20 ms)도 이 잡음보다 작다.
+
+### 9.3 3번: schedule 다시 찾기 (2026-12-04)
+
+- 2clk 판에서 `sched_search.py`로 5개 모델의 모든 conv 모양을 다시 찾았다(PC `_pcsysT` = `build_pc_systimed`, `SCHED_SUFFIX`).
+- 뽑은 값은 `EVTA_SCHED`로 넣고 검증했다(`vsched.sh`).
+  - 모든 EVTA conv dump가 지금 schedule과 byte 단위로 같다: Resnet50Tv / Resnet50 212, Resnet18 80, MobileNetV2Tf 208, VGG16 52개.
+  - 시간은 지금 / 새 schedule을 번갈아 2번 쟀다.
+
+| 모델 | 바꾼 모양 | G 2clk 지금 → 새<br>ms | A `_alux3_dma2` 지금 → 새<br>ms |
+|---|---|---|---|
+| Resnet50Tv | 7 | 47.64 → **46.79** (−1.8 %) | 56.44 → 56.46 |
+| Resnet50 | 7 | 48.75 → **47.83** (−1.9 %) | 57.32 → 57.15 |
+| Resnet18 | 4 | 18.39 → **17.92** (−2.6 %) | 22.57 → 22.54 |
+| MobileNetV2Tf | 7 | 10.22 → **10.01** (−2.0 %) | 12.25 → 12.30 |
+| VGG16 | 2 | 6.20 → 6.19 | 6.22 → 6.22 |
+
+- 가장 큰 것은 conv0(packed 입력 115 × 112 × 48, 4 × 1)이다. 2, 16, 16 → 1, 8, 28(Resnet50은 1, 28, 28)로 3.03 → 2.74 ms다.
+- 다른 것은 1 × 1 conv의 tile을 좁게(2, 8, 56 → 2, 8, 28), 3 × 3 conv를 넓게(2, 8, 56 → 2, 28, 28) 하는 쪽이다.
+- 400 MHz 판(A)에서는 거의 같거나 MobileNetV2Tf가 0.05 ms 느리다. 그래서 `VTASchedules.h`는 바꾸지 않았다. 2clk 판에서는 아래 `EVTA_SCHED`로 넣는다.
+  - Resnet50의 conv0 1, 28, 28은 입력 tile이 VTASave `getConv0Pack`의 1,024 entry를 넘어 bundle로는 넣을 수 없다. 실행할 때 `EVTA_SCHED`로만 쓴다.
+
+```sh
+# 2clk 판 (..._sa_amul_dw_2clk_dma2_278mhz_rq.bin)
+Resnet50TvTest:    EVTA_SCHED='115,112,48,64,4,1:1,8,28;56,56,64,64,3,1:2,28,28;56,56,64,256,1,1:2,8,28;56,56,256,128,1,1:2,8,28;28,28,512,128,1,1:2,28,7;28,28,128,128,3,1:2,28,28;28,28,512,256,1,1:2,14,7'
+Resnet50Test:      EVTA_SCHED='115,112,48,64,4,1:1,28,28;56,56,64,64,3,1:2,28,28;56,56,64,256,1,1:2,8,28;56,56,256,128,1,1:2,8,28;28,28,512,128,1,1:2,28,7;28,28,128,128,3,1:2,28,28;28,28,512,256,1,1:2,14,7'
+Resnet18Test:      EVTA_SCHED='115,112,48,64,4,1:1,8,28;56,56,64,64,3,1:2,28,28;28,28,128,128,3,1:2,28,28;28,28,128,256,3,2:2,7,14'
+MobileNetV2TfTest: EVTA_SCHED='112,112,32,0,3,1:2,14,56;112,112,16,96,1,1:1,16,56;112,112,96,0,3,2:1,14,28;56,56,96,32,1,1:2,56,14;56,56,144,32,1,1:2,56,14;28,28,192,0,3,1:2,14,28;28,28,192,0,3,2:2,14,7'
+```
+
+### 9.4 4번: wgt LOAD를 HP 포트 2개로 (`LOAD2P=1`, 2026-12-04)
+
+**무엇:** single EVTA의 RTL load(`rtl/load_dma.v`, 매개변수 `WP2`)가 wgt entry를 번갈아 두 포트로 읽는다.
+- 짝수 entry는 포트 0(HP0, DDR 컨트롤러 포트 3)으로, 홀수 entry는 포트 1(HP3, `SAXIGP5`, DDR 포트 5)로 간다. 한 entry가 16-beat burst(128 bit × 16 = 256 B)다. HP1 / HP2는 DDR 포트 4를 같이 쓰므로 피했다.
+- 쓰기 쪽은 레인이 둘이다(lane 0 / 1, `n0` / `n1`이 0 / 1부터 2씩). wgt 은행 k는 한 레인만 쓴다. 두 레인이 같은 beat에 있으면 lane 1이 기다린다.
+- inp LOAD는 포트 0만 쓴다. 명령 하나 안에서 wgt 대역이 2배가 된다.
+- BD: `rtl/gen_load_dma_bd.py`가 `load_dma2p_bd.v`(AXI4 master `m_axi_wgt_port`, 쓰기 채널 묶어 둠)를 만든다. `vivado.tcl`이 `VTA_LOAD_2P`일 때 `axi_smc1`을 거쳐 `S_AXI_HP3_FPD`에 잇는다. Makefile `LOAD2P=1` → 이름에 `_w2`.
+- multi4에서는 HP 4개를 EVTA 4개가 하나씩 쓰므로 그대로는 안 된다. 남은 FPD 포트(HPC0 / HPC1, CCI를 거쳐 DDR 포트 1 / 2)를 쓰면 multi3에서는 셋 다, multi4에서는 둘이 두 번째 포트를 가질 수 있다.
+
+**시험:** `rtl/tb/run_load_dma2p.sh`(`tb_load_dma2p.sv`: AXI slave 둘, 지연 / 흔들림 / backpressure를 따로; 두 레인이 같은 은행을 쓰지 않는지, 포트 1 burst가 16 beat인지, 마지막 token과 끝에 SRAM 내용 비교) seed 8개 PASS, `PERF=1`로 15.95 → 31.78 byte/clk. 원래 `run_load_dma.sh` seed 1–3 PASS.
+
+**빌드:** `make ip bin SYSTOLIC=1 ALUMUL=1 DWU=1 DMA=2 GEMM=2clk FREQ=290 LOAD2P=1 BUILD_TAG=w2 IMPL_STRATEGY=Performance_ExplorePostRoutePhysOpt`, 환경 `VTA_FENCE_EDGE=1`(G와 같은 명령에 `LOAD2P=1`만 더함).
+
+| 판 | clk_s / clk_f<br>MHz | clk_s WNS<br>ns | clk_f WNS<br>ns | LUT | FF | BRAM | DSP |
+|---|---|---|---|---|---|---|---|
+| G `_xs` (290 목표) | 290 / 580 | +0.059 | −0.104 (322 경로) | 45,605 | 57,036 | 271 | 332 |
+| **W `_w2`** | **290 / 580** | **+0.062** | **0.000** | 48,823 | 59,108 | 271 | 333 |
+
+- G는 clk_f를 못 맞춰 MMCM만 바꿔 278.1 / 556.25 MHz로 낮췄다(§6.3). W는 같은 GEMM 회로가 이번 배치에서 맞았다. 여유가 0이라 배치 운이다.
+- W를 278.1 / 556.25 MHz로도 만들었다(배치·배선 그대로, MMCM 11.125; WNS +0.110, WHS +0.001 ns). 같은 클럭에서 포트 2개의 효과만 보려는 것이다.
+- bitstream: `vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clk_dma2_w2_290mhz_rq.bin`(md5 bfdddb3a), 비교용 `..._w2_278mhz_rq.bin`.
+
+**보드:** 7개 모델 EVTA conv dump가 G와 byte 단위로 같다. 1장 시간(`perf4.sh`, `-n 25`, G / W 번갈아 2번, W 278은 1번):
+
+| 모델 | G 278 / 556<br>ms | W 278 / 556<br>ms | 포트 2개<br>% | W 290 / 580<br>ms | 클럭<br>% | G → W 290<br>% |
+|---|---|---|---|---|---|---|
+| Resnet18 | 18.40 | 18.47 | +0.4 | 17.61 | −4.7 | −4.3 |
+| Resnet50 | 48.76 | | | 45.54 | | −6.6 |
+| Resnet50Tv | 47.64 | 46.22 | −3.0 | 44.50 | −3.7 | −6.6 |
+| VGG16 CIFAR-10 | 6.22 | 4.80 | **−22.7** | 4.67 | −2.7 | −24.9 |
+| MobileNetV2 | 10.19 | | | 9.49 | | −6.9 |
+| MobileNetV2Tf | 10.22 | 9.84 | −3.7 | 9.51 | −3.4 | −6.9 |
+| DeiT-tiny | 77.19 | | | 76.05 | | −1.5 |
+
+| 모델 (W 290 / 580) | op/clk<br>MAC | 최대<br>GOPS | ms | fps | GOPS |
+|---|---|---|---|---|---|
+| Resnet18 | 256 (clk_f) | 297 | 17.61 | 56.8 | 210 |
+| Resnet50Tv | 256 | 297 | 44.50 | 22.5 | 184 |
+| VGG16 CIFAR-10 | 256 | 297 | 4.67 | 214 | 135 |
+| MobileNetV2Tf | 256 | 297 | 9.51 | 105 | 69 |
+| DeiT-tiny | 256 | 297 | 76.05 | 13.1 | 29 |
+
+- 결과 byte가 G와 같으므로 top-1은 G와 같다([evta_dpu_compare.md](evta_dpu_compare.md), [evta_accuracy.md](evta_accuracy.md)).
+- **VGG16은 wgt LOAD가 병목이라 크게 줄었다.** 비용 모델(§9 "load / store 대역 2배")은 G 4.92 → 3.35 ms였다. 모델보다 덜 준 것은 inp LOAD와 store가 포트 0에 남았기 때문이다.
+- **Resnet18은 줄지 않았다.** wgt LOAD가 이미 GEMM 뒤에 숨어 있다. 남은 밖의 시간은 inp LOAD, store, uop / bias 기다림이다.
+- 이제 single 2clk의 기준판은 W(`_w2` 290 MHz)다(12-04 U `_w2u`, 12-05 B, §10.1).
+
+## 10. 밖 클럭을 되돌리는 방안: 클럭비가 2가 아닐 때 acc를 같이 쓰기 (2026-12-04, 설계)
+
+**지금 구조에서 막히는 곳**
+- 지금은 `clk_f` = 2 × `clk_s`이고 edge가 맞아서, 클럭 사이의 모든 신호를 `pe` edge에서만 넘긴다(§5, multicycle 2). 클럭비가 2가 아니면 이 방식이 성립하지 않는다.
+- inp / wgt / out / uop BRAM은 포트마다 클럭이 따로라 클럭비와 상관없다(포트 A `clk_s`, 포트 B `clk_f`).
+- **acc만 문제다.** GEMM(`sa_rmw`의 읽기-더하기-쓰기)이 두 포트를 모두 `clk_f`로 쓰고, HLS compute(bias LOAD, ALU)도 같은 두 포트를 쓴다.
+- 다만 둘이 **동시에 쓰지는 않는다.** HLS compute는 GEMM이 아닌 명령 앞에서 보낸 GEMM이 다 끝나기를 기다린다(`vta.cc` `SA_DRAIN`). 그동안 `sel`이 1이라 GEMM이 acc를 갖는다. 그래서 필요한 것은 "HLS 쪽 접근을 다른 클럭에서 받아 주는 것"뿐이다.
+- 명령 / done / token은 지금도 handshake라 비동기 FIFO로 바꾸면 된다.
+
+| 방안 | 하는 일 | 좋은 점 | 어려움 |
+|---|---|---|---|
+| A. 비동기 다리, 고정 latency | HLS의 acc 요청(주소, 쓰기 data, we)을 비동기 FIFO로 `clk_f`에 넘기고, `!sel`일 때 BRAM에 낸다. 읽은 값은 비동기 FIFO로 돌려보내고, `clk_s`에서 요청 뒤 정확히 L cycle째에 꺼낸다. HLS는 acc를 latency L인 BRAM으로 본다(`RAM_T2P_BRAM latency = L`) | 클럭 둘이 아무 값이어도 된다(400 / 556, 333 / 600). 바뀌는 곳이 `gemm_2clk.v`와 HLS pragma 하나다 | L(약 6)만큼 ALU pipeline이 깊어진다. ALU의 RAW 거리 규칙(지금 17 step)이 늘어 vtalib 프로그램을 `hazard_dump.py`로 다시 확인해야 한다. 고정 latency는 `clk_f` ≥ `clk_s`일 때만 보장된다 |
+| B. acc 클럭 바꾸기 (BUFGCTRL) | acc BRAM 클럭을 GEMM이 가질 때 `clk_f`, HLS가 가질 때 `clk_s`로 바꾼다 | HLS latency 2가 그대로다 | 바꿀 때마다 두 클럭 몇 cycle을 기다린다(GEMM 묶음마다). 클럭 mux 뒤 timing 제약(`physically_exclusive`)과 BUFG 배치가 까다롭다 |
+| C. 유리수비 3 : 2 등, `pe` 확장 | 같은 MMCM에서 3 : 2(예: 556 / 371)로 내고, edge가 맞는 때에만 넘긴다 | 동기식이라 지금 방식의 연장이다 | HLS acc 접근이 2 cycle에 1번으로 줄어 ALU가 느려진다. 밖도 371 MHz까지만이다 |
+| D. ALU를 RTL로 `clk_f`에(§7 ②) | HLS가 acc를 아예 만지지 않는다. bias LOAD는 RTL로 | 클럭 문제가 사라지고 ALU도 빨라진다 | ALU 기능이 많아 일이 가장 크다 |
+
+**추천: A.**
+- 클럭을 마음대로 고를 수 있다(밖 400, GEMM 556 그대로).
+- 바뀌는 곳이 다리 하나에 모인다.
+- B는 클럭 mux의 timing / 배치 위험이 크고, C는 ALU 처리량이 줄어 얻는 것이 적다.
+- D는 A 뒤에 ALU가 병목일 때 한다.
+
+A의 순서:
+1. `gemm_2clk.v`에 다리(요청 FIFO, 응답 FIFO, L 단 지연)를 넣고 명령 / done / token을 비동기 FIFO로 바꾼다. xsim으로 여러 클럭비(400 / 556, 333 / 600, 278 / 556)에서 무작위 요청을 BRAM 모델과 비교한다.
+2. `vta.cc` acc latency 2 → L, HLS C/RTL 시뮬레이션.
+3. ALU 프로그램의 RAW 거리를 7개 모델의 `EVTA_REPLAY_DUMP`로 확인한다(`hazard_dump.py`, 새 depth).
+4. OOC에서 `clk_s` 400, `clk_f` 556 timing을 본다. MMCM은 VCO 1112.5 MHz에서 556.25(÷ 2)와 404.5(÷ 2.75) 또는 387.0(÷ 2.875)를 낸다. HP는 `hp_split`로 333.
+5. 전체 빌드와 보드 시험.
+
+기대(§9 비용 모델, G → 밖 400 / GEMM 556): Resnet50 45.96 → 42.34, MobileNetV2Tf 10.59 → 9.37, VGG16 4.92 → 4.31 ms. DeiT 26.42 → 21.89 ms는 ALU 확장을 넣을 때의 값이다.
+
+### 10.1 방안 A 구현: `gemm_2clka` (2026-12-05)
+
+**HLS가 허용하는 latency.** 작은 시험 함수로 보니 Vivado HLS 2020.1의 `RAM_T2P_BRAM`은 latency를 9까지만 받는다(12를 주면 9로 줄인다). 또 HLS는 외부 BRAM을 "EN이 1인 cycle에만 출력 pipeline이 한 칸 움직이는 BRAM"으로 본다. 읽기를 낸 뒤 L − 1 cycle 동안 EN을 계속 켜 두고, L번째 cycle에 값을 가져간다. 그래서 왕복이 (L − 1) × `clk_s` 안에 들어와야 한다.
+
+**구조** (`rtl/gemm_2clka.v`, `gemm_2clk_bd` `ASYNC=1`)
+
+| 부분 | 하는 일 |
+|---|---|
+| 요청 고리<br>(`clk_s` → `clk_f`) | LUT RAM 32칸, gray 포인터 2단 동기화. 요청은 `clk_s`에서 한 번 레지스터(p)에 담은 뒤 쓴다.<br>머리 칸의 종류(a, b, o, i, l, s)는 작은 고리에 따로 두어 `clk_f`의 판단이 그것만 읽는다.<br>HLS가 acc A / acc B를 켜거나, out A에 쓰거나, GEMM 명령을 보내거나, g2l / g2s token을 내는 `clk_s` cycle마다 한 칸(1,490 bit).<br>한 고리라 순서가 지켜진다. GEMM 명령은 그 앞의 acc 쓰기 뒤에, token은 그 앞의 out 쓰기 뒤에 나간다(store는 token을 받은 뒤 out을 읽는다) |
+| 실행<br>(`clk_f`) | acc / out 접근이 든 칸은 `gemm_sa`와 expander가 쉴 때만 낸다(HLS는 acc를 만지기 전에 보낸 GEMM의 done을 모두 받으므로 칸이 도착할 때 이미 쉰다).<br>명령이 든 칸은 명령 버퍼가 비면 낸다.<br>acc 두 포트는 EN을 늘 켜서, 읽은 값이 2 cycle 뒤 출력 레지스터에 있다 |
+| 응답 고리<br>(`clk_f` → `clk_s`) | 포트마다 LUT RAM 32칸, 칸 번호 = 접근 번호.<br>`clk_s` 쪽은 n번째 EN cycle(n ≥ L)에 접근 n − (L − 1)의 칸을 출력 레지스터에 넣는다. HLS가 기대하는 latency L BRAM과 같은 동작이다.<br>포인터 동기화는 없다. 칸이 정해진 시간 안에 쓰이고, LUT RAM → `clk_s` 경로에 `set_max_delay`가 걸려 있다 |
+| done / g2l / g2s<br>(`clk_f` → `clk_s`) | 8 bit gray 카운터, 2단 동기화. g2l / g2s는 `gemm_sa`와 HLS의 것을 합해 센다 |
+| uop 메모리 | `gemm_2clk`와 같다(포트 A `clk_s` 쓰기, B `clk_f` 읽기) |
+
+- 왕복 한계: 접근 edge부터 따진다.
+  - p 레지스터와 고리 쓰기 1 Ts.
+  - `clk_f`의 첫 edge(≤ Tf), 동기화 1단이 늦게 풀릴 때 +Tf, 동기화 2단째, x(BRAM 입력), BRAM, 출력 레지스터, 응답 레지스터, 칸 쓰기: ≤ 8 Tf.
+  - LUT RAM 읽기 경로(max delay Tf).
+  - 합해서 Ts + 9 Tf ≤ (L − 1) Ts, 곧 9 Tf ≤ (L − 2) Ts여야 한다. 400 / 550 MHz: 9 × 1.82 = 16.4 ns ≤ 7 × 2.5 = 17.5 ns이므로 L = 9(HLS 최대)다. 400 / 580 MHz는 15.5 ns다.
+  - 첫 빌드는 p 없이 L = 8이었다(아래 빌드 1).
+- 클럭: VCO 1,100 MHz(M 11)에서 GEMM = ÷2 = 550 MHz, EVTA = ÷2.75 = 400 MHz. HP 포트는 `hp_split` 333 MHz.
+- 제약(`gemm_2clka.xdc`, `vivado.tcl`): 두 클럭 사이 경로는 `xa_*` 셀(gray 포인터, 카운터, 두 LUT RAM 고리)과 `qrg_r`, reset 동기화뿐이다. 모두 `set_max_delay -datapath_only` Tf를 걸고, gray 코드에는 `set_bus_skew` Tf를 건다. multicycle은 쓰지 않는다. 그 밖의 경로가 있으면 같은 MMCM의 관련 클럭으로 timing되어 위반으로 드러난다.
+- 쓰는 법: `make ... GEMM=2clka FREQ=400 GFREQ=550 ACCLAT=9`. IP 이름에 `_2clka9`, 빌드 이름에 `_g550`이 붙는다. HLS `vta.cc`는 `VTA_ACC_LAT`로 acc latency를 정한다.
+
+**HLS가 바뀐 곳** (acc latency 2 → 8 → 9)
+
+| loop | II | 깊이<br>2clk | 깊이<br>2clka8 | 깊이<br>2clka9 | 겹치는 step<br>2clk | 겹치는 step<br>2clka9 |
+|---|---|---|---|---|---|---|
+| 벡터 ALU | 2 | 14 | 20 | 21 | 약 7 | 약 11 |
+| imm ALU | 1 | 15 | 23 | 25 | 약 12 | 약 22 |
+| bias LOAD | 1 | 4 | 7 | 8 | – | – |
+
+- ALU 위험 거리: 2clk 보드에서 잡은 7개 모델의 `EVTA_REPLAY_DUMP`(`build/g2clk/runsim_g2`)를 `hazard_dump.py WS=10,11,12,20,21,22,23,24`로 보았다. 벡터 W 10–12, imm W 20–24 모두 위험 0이다.
+- 벡터 명령은 W 18부터 위험이 생긴다(Resnet50 / MobileNetV2 global avgpool의 ADD, 안쪽 반복 18–20). 벡터 loop가 더 깊어지면 vtalib의 묶음 크기를 바꿔야 한다.
+- DeiT dump에는 이 bitstream에서 ALU 명령이 없다.
+
+**시험**
+
+시험(L = 8, 첫 빌드 전):
+
+| 시험 | 클럭<br>`clk_f` / `clk_s` | 결과 |
+|---|---|---|
+| `run_gemm_2clka.sh`<br>(단일 클럭 기준과 비교, EN 틈 있는 읽기, A / B 섞인 ALU식 접근, out 쓰기 직후 token 뒤 store 읽기, HLS token) | 556 / 400 (seed 1, 5 gap 0)<br>600 / 400 (seed 2, 3)<br>556 / 278 (seed 4) | 모두 PASS, `err` 0 |
+| `run_g2sys.sh ASYNC=1`<br>(HLS compute RTL `_2clka8` + `gemm_2clk_bd` 대 C 모델) | 556 / 400 | seed 1–4, `UHALF=1` seed 11–12 PASS |
+| `run_g2sys.sh` (ASYNC 0, 기존 2clk) | 2 : 1 | seed 1 PASS(wrapper 바꾼 뒤) |
+| `run_gemm_2clka.sh`, 한계 밖 | 526 / 400 (seed 7)<br>455 / 400 (seed 8)<br>556 / 400, L = 6 (seed 9) | PASS<br>FAIL: 응답을 너무 일찍 읽음(`err[1]`)<br>FAIL: 같은 이유 |
+
+- 455 / 400과 L = 6에서 `err[1]`이 잡혀, 응답 고리를 시간으로만 맞추는 방식의 한계를 시뮬레이션이 알려 준다.
+
+**빌드 1** (`..._2clka8_dma2_w2_400mhz_g550`, Explore, L = 8): WNS −0.968 ns로 실패했다.
+
+| 실패 무리 | WNS<br>ns | 끝점 | 까닭과 고친 것 |
+|---|---|---|---|
+| reset → `xa_rn1` | −0.968 | 1 | `-datapath_only`에 `-from`이 없어 제약이 안 걸렸다. `-from $cs`를 넣었다 |
+| `qwb` → `xa_qwg1` | −0.942 | 1 | 합성이 `xa_qwg`(= gray(`qwb`))를 `qwb`의 XOR 논리로 바꿔 없앴다. gray 코드가 깨지고(넘어가는 동안 여러 bit가 바뀔 수 있다) `xa_*` 제약도 빠졌다. gray 레지스터에 DONT_TOUCH를 걸었다 |
+| RTL load(400 MHz) | −0.217 | 약 300 | `LOAD2P`의 `n0 < w_tot` 32 bit 비교 → `rready`. `a0` / `a1`을 미리 계산한 레지스터로 바꾸고 `w_width`도 레지스터로 바꿨다(`run_load_dma2p.sh` seed 1–4, `run_load_dma.sh` PASS) |
+| HLS FSM → 요청 고리 쓰기 | −0.175 | 752 | 1,490 bit LUT RAM의 data / WE로 바로 간다. p 레지스터를 넣었다(L 8 → 9) |
+| GEMM 클럭 안(x → acc WE, `qrb` → x) | −0.135 | 126 | 쓰기 enable을 미리 AND한 레지스터로 두고, 머리 칸 종류를 작은 고리로 뺐다 |
+| HLS compute 안(400 MHz) | −0.182 | 약 100 | 고치지 않았다(빌드마다 다르다) |
+
+시험(L = 9, p와 머리 칸 고리를 넣은 뒤): `run_gemm_2clka.sh` 550 / 400(seed 1, 2), 580 / 403.5(seed 3, gap 0), 600 / 400(seed 4), 556 / 278(seed 5) PASS. `run_g2sys.sh ASYNC=1 LH=9`(HLS `_2clka9`) seed 1–4, `UHALF=1` 11–12 PASS. L = 8로 돌린 550 / 400 seed 6도 PASS였다. 한계 밖이라도 최악의 위상이 시험에서 나오지 않을 수 있어, 한계는 계산으로 정한다.
+
+**빌드 2** (`..._2clka9_dma2_w2_400mhz_g550`, Explore): 399.96 / 549.95 MHz(VCO 1,099.9 MHz). WNS +0.001 ns. 클럭 사이 경로는 +0.349(`clk_s` → `clk_f`), +0.538 ns다.
+
+| 빌드 | `clk_s`<br>MHz | `clk_f`<br>MHz | WNS<br>ns | LUT | FF | BRAM | DSP |
+|---|---|---|---|---|---|---|---|
+| W(`_w2`) | 290 | 580 | 0.000 | 48,823 | 59,108 | 271 | 333 |
+| A(`_2clka9_..._g550`) | 400 | 550 | +0.001 | 51,166 | 65,261 | 271 | 333 |
+
+**보드** (2026-12-05 새벽, 보드 조용함, load 0.00): `..._2clka9_dma2_w2_400mhz_g550_rq.bin`(md5 2cd81b9b).
+- 7개 모델 conv dump 1,267개가 G와 같다.
+- 1장 시간: U(`_w2u`, 290 / 580)와 번갈아 2번 잰 평균이다.
+
+| 모델 | U 290 / 580<br>ms | A 400 / 550<br>ms | 차<br>ms |
+|---|---|---|---|
+| Resnet18 | 17.61 | 17.61 | 0.00 |
+| Resnet50 | 45.56 | 44.60 | −0.96 |
+| Resnet50Tv | 44.50 | 43.76 | −0.73 |
+| VGG16 CIFAR-10 | 4.67 | 4.71 | +0.04 |
+| MobileNetV2 | 9.50 | 8.99 | −0.51 |
+| MobileNetV2Tf | 9.52 | 9.01 | −0.51 |
+| DeiT-tiny | 75.99 | 76.04 | +0.05 |
+
+- 밖이 290 → 400 MHz(+38 %)로 빨라졌지만, GEMM은 580 → 550 MHz(−5 %)로 느려졌다. 그래서 GEMM에 묶인 Resnet18은 그대로다. load / ALU가 많은 Resnet50과 MobileNetV2가 0.5–1.0 ms 줄었다.
+- §9 비용 모델이 기대한 Resnet50 −3.6, MobileNetV2Tf −1.2 ms보다 작다. 그 모델은 GEMM 556 MHz와 ALU latency 2를 가정했다.
+
+**빌드 3** (`..._2clka9_dma2_w2_403mhz_g580`, 같은 소스, Explore): MMCM M 81.125 / D 7, VCO 1,158.8 MHz에서 403.07(÷2.875) / 579.41(÷2) MHz다.
+- WNS는 `clk_f` 0.000, `clk_s` +0.030, 클럭 사이 +0.416 / +0.582 ns다.
+- 왕복 한계: 9 × 1.726 = 15.5 ns ≤ 7 × 2.481 = 17.4 ns.
+- 보드 `..._2clka9_dma2_w2_403mhz_g580_rq.bin`(md5 fbb797bc): 7개 모델 conv dump 1,267개가 G와 같다.
+
+| 모델 | U 290 / 580<br>ms | A 400 / 550<br>ms | B 403 / 579<br>ms | U → B<br>ms |
+|---|---|---|---|---|
+| Resnet18 | 17.61 | 17.61 | **16.90** | −0.71 |
+| Resnet50 | 45.56 | 44.60 | **43.09** | −2.47 |
+| Resnet50Tv | 44.50 | 43.78 | **42.28** | −2.22 |
+| VGG16 CIFAR-10 | 4.67 | 4.69 | **4.56** | −0.11 |
+| MobileNetV2 | 9.57 | 9.04 | **8.80** | −0.77 |
+| MobileNetV2Tf | 9.58 | 9.01 | **8.88** | −0.70 |
+| DeiT-tiny | 76.13 | 76.05 | **75.64** | −0.49 |
+
+- 2026-12-05 새벽(보드 조용함), U / A / B를 번갈아 2번 잰 평균이다.
+
+B의 성능(single EVTA, GEMM 256 MAC / clk × 579.41 MHz, 최고 296.7 GOPS):
+
+| 모델 | op/clk<br>MAC | GEMM 클럭<br>MHz | 최고<br>GOPS | 1장<br>ms | fps | GOPS | top-1<br>% |
+|---|---|---|---|---|---|---|---|
+| Resnet18 | 256 | 579.4 | 296.7 | 16.90 | 59.2 | 219 | 대표 이미지만 |
+| Resnet50Tv | 256 | 579.4 | 296.7 | 42.28 | 23.7 | 193 | dump가 이전 판과 같아 그대로 |
+| VGG16 CIFAR-10 | 256 | 579.4 | 296.7 | 4.56 | 219.3 | 138 | 같음 |
+| MobileNetV2Tf | 256 | 579.4 | 296.7 | 8.88 | 112.6 | 74 | 같음 |
+| DeiT-tiny | 256 | 579.4 | 296.7 | 75.64 | 13.2 | 29 | 같음 |
+
+- GOPS = GOP × fps(GOP: Resnet18 3.700, Resnet50 8.178, VGG16 0.630, MobileNetV2 0.658, DeiT 2.182).
+- top-1: conv 출력이 이전 bitstream과 byte까지 같으므로 정확도도 같다([evta_accuracy.md](evta_accuracy.md), [evta_dpu_compare.md](evta_dpu_compare.md)).
+- **결정(2026-12-05): single 2clk의 기준판을 U에서 B로 바꾼다.** B가 모든 모델에서 가장 빠르고 결과 byte가 같다. 약점은 `clk_f` WNS 0.000 ns(W와 같은 여유 없음)다.
+- 보관: 보드 `bit/evta_single_amul_dw_2clka9_dma2_w2_403MHz_g580_261205/`(B), `bit/evta_single_amul_dw_2clk_dma2_w2u_290MHz_261204/`(U). A는 `/lib/firmware`에만 있다.
+- 만드는 명령(B): `make ip bin SYSTOLIC=1 ALUMUL=1 DWU=1 DMA=2 LOAD2P=1 GEMM=2clka ACCLAT=9 FREQ=403 GFREQ=580 IMPL_STRATEGY=Performance_ExplorePostRoutePhysOpt`, `VTA_FENCE_EDGE=1`. 출력 이름에 `_rq`를 붙여 `/lib/firmware`에 둔다. 실행 파일은 2clk 판과 같다(vtalib-systolic, `_pcsys*`).
+- 남은 일: bias LOAD를 GEMM과 겹치기. 다리는 HLS를 멈출 수 없어 고리가 차면 안 된다. 그래서 bias 쓰기는 따로 길이 필요하다(HLS가 stream으로 넘기고 RTL이 빈 포트 cycle에 쓰기).
+
+## 11. 다음 순서
 
 0. multi4 2clk: HP 포트를 따로 클럭에(`hp_split`을 FREQ와 떼기) 두고 다시 빌드, 보드가 조용할 때 fps 다시 재기.
 1. 600 MHz에 가깝게: `sa_dw` 창 → 곱, `sa_ctrl` FIFO 포인터 → LUT RAM WE에 레지스터.
-2. 밖을 400 MHz로(§7 ①).
+2. ~~밖을 400 MHz로(§7 ①).~~ 2026-12-05 B(403 / 579 MHz, §10.1)로 했다. 남은 것: bias LOAD를 GEMM과 겹치기(HLS → RTL 따로 쓰는 길).
 3. ALU를 RTL로 `clk_f`에(§7 ②), 또는 ALU 확장(`_alux3`)을 더해 DeiT도.
 4. p2c2(GEMM 4배)와 합치기: DSP 최대 약 644 MHz라 p2c2 배열은 556 MHz가 어렵다.

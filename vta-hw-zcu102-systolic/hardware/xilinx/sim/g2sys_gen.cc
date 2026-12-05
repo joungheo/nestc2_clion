@@ -107,15 +107,23 @@ int main(int argc, char **argv) {
   } else {
   prog.push_back(mem_insn(VTA_MEM_ID_UOP, 0, 0, 256));
   prog.push_back(mem_insn(VTA_MEM_ID_UOP, 256, 256, 256));
+  //#### JO added (2026-12-04): UHALF=1: the GEMMs keep to one half of [0, 512) for a while and most uop LOADs go to the other half,
+  //#### so the token-free uop LOADs that do not wait for gemm_2clk (vta.cc sa_ulo / sa_uhi) are exercised
+  const bool uhalf = getenv("UHALF") && atoi(getenv("UHALF"));
+  int half = 0;
   for (int g = 0; g < ng; g++) {
-    int r = rnd() % 16;
-    if (r == 0) prog.push_back(mem_insn(VTA_MEM_ID_UOP, (rnd() % 2) * 256, (rnd() % 4) * 256, 256));
+    int r = rnd() % (uhalf ? 4 : 16);
+    if (uhalf && rnd() % 8 == 0) half ^= 1;
+    if (r == 0) {
+      int h = uhalf ? (rnd() % 4 ? half ^ 1 : half) : rnd() % 2;
+      prog.push_back(mem_insn(VTA_MEM_ID_UOP, h * 256, (rnd() % 4) * 256, 256));
+    }
     if (r == 1) prog.push_back(mem_insn(VTA_MEM_ID_ACC, rnd() % (VTA_ACC_BUFF_DEPTH - 16), (rnd() % (NB - 16)), 1 + rnd() % 16));
     insn_T q = 0;
     VTAGemInsn &i = *((VTAGemInsn *) &q);
     i.opcode = VTA_OPCODE_GEMM;
     int len = (rnd() % 3 == 0) ? 1 : 1 + rnd() % 24;
-    i.uop_bgn = rnd() % (512 - len); i.uop_end = i.uop_bgn + len;
+    i.uop_bgn = uhalf ? half * 256 + rnd() % (256 - len) : rnd() % (512 - len); i.uop_end = i.uop_bgn + len;
     i.iter_out = 1 + rnd() % 4; i.iter_in = 1 + rnd() % 4;
     i.dst_factor_out = rnd(); i.dst_factor_in = rnd(); i.src_factor_out = rnd(); i.src_factor_in = rnd();
     i.wgt_factor_out = rnd(); i.wgt_factor_in = rnd();

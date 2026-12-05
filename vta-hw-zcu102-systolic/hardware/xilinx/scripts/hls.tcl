@@ -83,6 +83,10 @@ if {[info exists ::env(VTA_SA_MX)] && $::env(VTA_SA_MX) eq "1"} {
 if {[info exists ::env(VTA_GEMM_2CLK)] && $::env(VTA_GEMM_2CLK) eq "1"} {
     append cflags " -DVTA_GEMM_2CLK"
 }
+#### JO added (2026-12-05, docs/evta_gemm_2clk.md §10): Makefile GEMM=2clka -> acc read latency VTA_ACC_LAT (gemm_2clka's bridge)
+if {[info exists ::env(VTA_ACC_LAT)] && $::env(VTA_ACC_LAT) ne ""} {
+    append cflags " -DVTA_ACC_LAT=$::env(VTA_ACC_LAT)"
+}
 #### JO added (2026-11-23): Makefile ALUX_STEP1=1 -> src/vta_alux1.cc (ALU extension step 1, the 11-14 source) instead of vta.cc
 set vta_src vta.cc
 if {[info exists ::env(VTA_ALUX_STEP1)] && $::env(VTA_ALUX_STEP1) eq "1"} {

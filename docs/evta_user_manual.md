@@ -261,6 +261,9 @@ make bin SYSTOLIC=1 ALUX=3 FREQ=400 JOBS=4 IMPL_STRATEGY=Performance_ExplorePost
 | 환경 `VTA_EVTA_LO=<n>`, `VTA_HP_MAP=<hp>,<hp>,..` | 2, i | multi4 tree: 결함 행 아래 EVTA 수, EVTA별 HP 포트(multi3 p2c2: 1, `0,1,3`; 2026-12-03, [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §12) |
 | `GEMM=p2c2` | 없음 | single systolic: GEMM 4배(`gemm_sa_mx`, 픽셀 2 × 배열 2, `_p2c2`). `SYSTOLIC=1 DMA=2`가 필요. `DWU=1`이면 DWU를 배열 0 옆에(`_amul_dw_p2c2`, 2026-12-02). [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §10, §11 |
 | `GEMM=2clk` | 없음 | single systolic: `gemm_sa` + uop 펼치기(`sa_uexp`)를 따로 2 × `FREQ` 클럭에(`gemm_2clk`, `_2clk`). `SYSTOLIC=1`과 `FREQ`가 필요. bitstream은 MMCM 배수를 낮춰 맞춘다(`build/g2clk/mmcm_auto.tcl`). [evta_gemm_2clk.md](evta_gemm_2clk.md) §6 |
+| `GEMM=2clka GFREQ=<MHz>` (`ACCLAT=9`) | 없음, 9 | single systolic: GEMM을 `FREQ`와 비동기인 `GFREQ` 클럭에(`gemm_2clka` 다리: LUT RAM 요청 / 응답 고리, gray 카운터; `GFREQ` ≥ 약 1.3 × `FREQ`). HLS compute는 acc를 지연 `ACCLAT`로 읽는다(`vta.cc` `VTA_ACC_LAT`, 최대 9; 한계 9 · T_f ≤ (ACCLAT − 2) · T_s). IP `_2clka<ACCLAT>`, 빌드 `_g<GFREQ>`. 2026-12-05 single 2clk 기준판 403 / 580. [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.1 |
+| `LOAD2P=1` | 0 | RTL load가 wgt를 HP 포트 2개(HP0 + HP3)로 읽는다(`load_dma.v` WP2, `_w2`). `DMA=1/2`가 필요(2026-12-04, [evta_gemm_2clk.md](evta_gemm_2clk.md) §9.4) |
+| 환경 `VTA_INCR_DCP=<routed dcp>` | 없음 | 앞 빌드의 배선 결과로 incremental 배치 / 배선(셀 이름 일치가 80 % 아래면 Vivado가 보통 흐름으로 돈다; §9.2) |
 | `FREQ=<MHz>` | copy 기본값 | EVTA PLL 클럭(dir 이름에 `_<FREQ>mhz`) |
 | 환경 `VTA_HP_FREQ` | 333 | 333 MHz보다 높게 빌드할 때 HP 포트 쪽 클럭(`hp_pll`). PS8 HP 포트는 333 MHz가 한계다 |
 | `PROFILE=1` | 0 | compute 카운터와 AXI perf monitor(`_prof`). 보드에서는 vtalib `-DNESTC_EVTA_PROFILE_AXI_MONITOR=ON`과 같이 쓴다 |
@@ -335,7 +338,8 @@ sudo cp /home/xilinx/JO/npuprg/bit/<목적>_<YYMMDD>/vtahw_<dir>.bin /lib/firmwa
 | `sim/run_cosim.sh [seeds] [insns]` | `compute()`의 C/RTL co-simulation(vivado_hls, 컨테이너). 결과 `build/hardware/xilinx/cosim_alux/cosim.log` | 수십 분 |
 | `rtl/tb/run_xsim.sh <vector dir>` | systolic RTL 단위 시험([evta_systolic_design.md](evta_systolic_design.md)) | |
 | `rtl/tb/run_sa_uexp.sh [seeds]`, `run_gemm_2clk.sh [seeds]` (`B N GAP RSTALL`) | `sa_uexp` / `gemm_2clk`를 clk_s 하나짜리 참조와 비교(2026-12-02 / 03) | [evta_gemm_2clk.md](evta_gemm_2clk.md) §4–5 |
-| `rtl/tb/run_g2sys.sh [seeds]` (`NG=<GEMM 수 또는 rec_*.txt>`) | HLS가 만든 compute RTL + `gemm_2clk_bd`를 C 모델(`sim/g2sys_gen.cc`)과 비교. vtalib `EVTA_REPLAY_DUMP` 파일도 재생 | §6 |
+| `rtl/tb/run_g2sys.sh [seeds]` (`NG=<GEMM 수 또는 rec_*.txt>`, `UHALF=1`, `ASYNC=1 LH=9 TF TS PH`) | HLS가 만든 compute RTL + `gemm_2clk_bd`를 C 모델(`sim/g2sys_gen.cc`)과 비교. vtalib `EVTA_REPLAY_DUMP` 파일도 재생. `UHALF=1`: uop LOAD가 GEMM이 쓰는 uop 반대쪽 절반으로(§9.2). `ASYNC=1`: `gemm_2clka`와 IP `_2clka<LH>`, 클럭 주기 TF / TS / 위상 PH ns(§10.1) | §6 |
+| `rtl/tb/run_gemm_2clka.sh [seeds]` (`TF TS PH LH`) | `gemm_2clka` 다리 혼자: 지연 LH 읽기(EN 빈틈 포함), ALU 섞기, out 쓰기 + token, HLS token, `err`(넘침 / 늦은 읽기) | §10.1 |
 | `rtl/tb/run_sa_array.sh [seeds]` | DSP 묶기 실험(2026-11-28): 배열만 xsim, `sa_array` / `sa_array_pk`(출력 채널 2개) / `sa_array_px`(픽셀 2개, x는 −127..127)을 참조값과 비교. `MODES=0 1 2` | |
 | `rtl/tb/run_gemm_sa_px.sh [seeds]` | `gemm_sa_px`(픽셀 2개, inp / acc / out 짝·홀 bank, RMW 2개, uop pair bit 67)를 같은 무작위 프로그램의 `gemm_sa`와 비교. `GAP=` | |
 | `vivado -mode batch -source rtl/syn/ooc_array.tcl -tclargs <0\|1\|2> 2.5 <out>` / `ooc_gemm.tcl -tclargs <ports\|mem> <0\|1> 2.5 <out>` | 배열만 / GEMM unit의 OOC 배치·배선(Y219 아래). `mem`은 BRAM과 HLS port mux 포함(`ooc_gemm_mem.v`) | |
@@ -1119,7 +1123,7 @@ sudo ./gemmprobe ident                         # 새 bitstream의 GEMM 기본 �
 |---|---|---|
 | 날짜별 일지 생성 | PC | `docs/dailyreport/tools/daily_report.sh [YYMMDD ...]` (cron 매일 07:00, 07:00 경계, 로그 `~/.cache/daily_report.log`) |
 | 문서 그림 다시 만들기 | PC | `python3 docs/figs/gen_evta_<이름>_figs.py docs/figs` |
-| EVTA run 비용 모델: dump 받기 / 측정과 비교 / 파라미터 맞추기 | 보드 / PC | `sudo ../vtalib-zcu102-systolic/tests/runsim_capture.sh <dir>` (vtabundles_xcmpl에서), `python3 vtalib-zcu102-systolic/tests/runsim.py report\|runs\|fit <dir>/<Dir> ...` ([evta_runsim.md](evta_runsim.md)) |
+| EVTA run 비용 모델: dump 받기 / 측정과 비교 / 파라미터 맞추기 | 보드 / PC | `sudo ../vtalib-zcu102-systolic/tests/runsim_capture.sh <dir>` (vtabundles_xcmpl에서; `CAP_SUFFIX=_pcsys..`: 그 실행 파일로), `python3 vtalib-zcu102-systolic/tests/runsim.py report\|runs\|fit <dir>/<Dir> ...` ([evta_runsim.md](evta_runsim.md)) |
 | 문서를 보고서용 Word로 (표가 본문 폭에 맞음) | PC (pandoc, LibreOffice) | `utils/md2docx/md2docx.py docs/<문서>.md [out.docx] [-pdf]` (기본 출력 `docs/docx/<문서>.docx`) ([doc_writing_rules.md](doc_writing_rules.md) §1.2) |
 | bundle 문장마다 시간 재는 사본 | (CMake가 부름) | `vtabundles_xcmpl/timed_bundle.py <in.cpp> <out.cpp> [csv]` |
 | `_timed` 로그 요약 | (run_prof.sh가 부름) | `vtabundles_xcmpl/run_times.py <Dir> <log>` |

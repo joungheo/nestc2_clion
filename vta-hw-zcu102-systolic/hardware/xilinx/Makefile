@@ -110,16 +110,37 @@ ifeq ($(FREQ),)
 $(error GEMM=2clk needs FREQ=<MHz of the EVTA clock>)
 endif
 endif
+#### JO added (2026-12-05, docs/evta_gemm_2clk.md §10): GEMM=2clka GFREQ=<MHz> -> the GEMM clock at GFREQ, any ratio to FREQ (clk_f
+#### >= about 1.3 x FREQ; rtl/gemm_2clka.v: acc / out through a bridge of two LUT RAM rings), the HLS compute reads acc with latency
+#### ACCLAT (default 9, at most 9; vta.cc VTA_ACC_LAT; rtl/gemm_2clka.v has the latency budget), "_2clka<ACCLAT>" in the IP name, "_g<GFREQ>" in the build name
+ACCLAT ?= 9
+GFREQ ?=
+ifeq ($(GEMM),2clka)
+ifneq ($(SYSTOLIC),1)
+$(error GEMM=2clka needs SYSTOLIC=1)
+endif
+ifeq ($(and $(FREQ),$(GFREQ)),)
+$(error GEMM=2clka needs FREQ=<MHz of the EVTA clock> GFREQ=<MHz of the GEMM clock>)
+endif
+endif
 ifneq ($(filter 10 20,$(DMA)$(SYSTOLIC)),)
 $(error DMA=1/2 needs SYSTOLIC=1)
 endif
+#### JO added (2026-12-04, docs/evta_gemm_2clk.md §9): LOAD2P=1 -> the RTL load reads the weights over two HP ports (HP0 and
+#### HP3; rtl/load_dma.v WP2, load_dma2p_bd.v, vivado.tcl VTA_LOAD_2P), "_w2" after "_dma<n>"; needs DMA=1/2
+LOAD2P ?= 0
+ifeq ($(LOAD2P),1)
+ifeq ($(filter 1 2,$(DMA)),)
+$(error LOAD2P=1 needs DMA=1 or DMA=2)
+endif
+endif
 #IP_NAME := $(CONF)$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(MEM_OREG)),_oreg)$(if $(filter 1,$(SYSTOLIC)),_sa)$(if $(filter 1,$(ALUX)),_alux$(if $(filter 1,$(ALUX_STEP1)),1))$(if $(filter 1,$(ALUX_NOIMM)),_ni)$(if $(filter 1,$(ALUMUL)),_amul)$(if $(filter 1,$(ALUBC)),_bc)$(if $(filter 1,$(DWU)),_dw)
-IP_NAME := $(CONF)$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(MEM_OREG)),_oreg)$(if $(filter 1,$(SYSTOLIC)),_sa)$(if $(filter 1,$(ALUX)),_alux$(if $(filter 1,$(ALUX_STEP1)),1))$(if $(filter 1,$(ALUX_NOIMM)),_ni)$(if $(filter 1,$(ALUMUL)),_amul)$(if $(filter 1,$(ALUBC)),_bc)$(if $(filter 1,$(DWU)),_dw)$(if $(filter p2c2,$(GEMM)),_p2c2)$(if $(filter 2clk,$(GEMM)),_2clk)
+IP_NAME := $(CONF)$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(MEM_OREG)),_oreg)$(if $(filter 1,$(SYSTOLIC)),_sa)$(if $(filter 1,$(ALUX)),_alux$(if $(filter 1,$(ALUX_STEP1)),1))$(if $(filter 1,$(ALUX_NOIMM)),_ni)$(if $(filter 1,$(ALUMUL)),_amul)$(if $(filter 1,$(ALUBC)),_bc)$(if $(filter 1,$(DWU)),_dw)$(if $(filter p2c2,$(GEMM)),_p2c2)$(if $(filter 2clk,$(GEMM)),_2clk)$(if $(filter 2clka,$(GEMM)),_2clka$(ACCLAT))
 #### JO changed (2026-10-28, systolic D8): IMPL_STRATEGY=<Vivado impl strategy>, BUILD_TAG=<suffix of the vivado dir>
 #BUILD_NAME := $(IP_NAME)$(if $(FREQ),_$(FREQ)mhz)
 IMPL_STRATEGY ?=
 BUILD_TAG ?=
-BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(FREQ),_$(FREQ)mhz)$(if $(BUILD_TAG),_$(BUILD_TAG))
+BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ))$(if $(BUILD_TAG),_$(BUILD_TAG))
 export VTA_IMPL_STRATEGY := $(IMPL_STRATEGY)
 IP_BUILD_PATH := $(BUILD_DIR)/hls/$(IP_NAME)
 export VTA_MEM_OREG := $(MEM_OREG)
@@ -131,8 +152,12 @@ export VTA_ALU_BC := $(ALUBC)
 export VTA_DWU := $(DWU)
 export VTA_RTL_LOAD := $(if $(filter 1 2,$(DMA)),1,0)
 export VTA_RTL_STORE := $(if $(filter 2,$(DMA)),1,0)
+export VTA_LOAD_2P := $(if $(filter 1,$(LOAD2P)),1,0)
 export VTA_SA_MX := $(if $(filter p2c2,$(GEMM)),1,0)
-export VTA_GEMM_2CLK := $(if $(filter 2clk,$(GEMM)),1,0)
+export VTA_GEMM_2CLK := $(if $(filter 2clk 2clka,$(GEMM)),1,0)
+export VTA_GEMM_ASYNC := $(if $(filter 2clka,$(GEMM)),1,0)
+export VTA_ACC_LAT := $(if $(filter 2clka,$(GEMM)),$(ACCLAT))
+export VTA_GFREQ := $(GFREQ)
 export VTA_ALUX_STEP1 := $(ALUX_STEP1)
 export VTA_FREQ := $(FREQ)
 HW_BUILD_PATH := $(BUILD_DIR)/vivado/$(BUILD_NAME)

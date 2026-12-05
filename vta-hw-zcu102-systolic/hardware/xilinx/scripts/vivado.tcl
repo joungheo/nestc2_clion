@@ -65,6 +65,11 @@ puts "RTL load module (load_dma) $rtl_load"
 #### JO added (2026-12-01, docs/evta_dma.md): RTL store module, Makefile DMA=2
 set rtl_store [expr {[info exists ::env(VTA_RTL_STORE)] && $::env(VTA_RTL_STORE) eq "1"}]
 puts "RTL store module (store_dma) $rtl_store"
+#### JO added (2026-12-04, docs/evta_gemm_2clk.md §9): Makefile LOAD2P=1 -> load_dma2p_bd: the odd wgt entries through a second
+#### read master (m_axi_wgt_port -> axi_smc1 -> S_AXI_HP3_FPD; HP0 is DDR port 3, HP3 DDR port 5)
+set load_2p [expr {[info exists ::env(VTA_LOAD_2P)] && $::env(VTA_LOAD_2P) eq "1"}]
+puts "RTL load over two HP ports (load_dma2p_bd) $load_2p"
+if {$load_2p && !$rtl_load} { puts "ERROR: LOAD2P=1 needs DMA=1/2"; exit 1 }
 #### JO added (2026-12-01, docs/evta_fusion_gemm_design.md §10): Makefile GEMM=p2c2 (env VTA_SA_MX) -> gemm_sa_mx_bd (two pixels per
 #### DSP x two arrays) with the inp / acc / out SRAMs inside it as banks; the load / store modules must be the RTL ones (DMA=2)
 set sa_mx [expr {[info exists ::env(VTA_SA_MX)] && $::env(VTA_SA_MX) eq "1"}]
@@ -76,6 +81,14 @@ if {$sa_mx && !($rtl_load && $rtl_store)} { puts "ERROR: GEMM=p2c2 needs DMA=2";
 set g2clk [expr {[info exists ::env(VTA_GEMM_2CLK)] && $::env(VTA_GEMM_2CLK) eq "1"}]
 puts "GEMM on its own clock (gemm_2clk) $g2clk"
 if {$g2clk && $sa_mx} { puts "ERROR: GEMM=2clk is for gemm_sa (not p2c2)"; exit 1 }
+#### JO added (2026-12-05, docs/evta_gemm_2clk.md §10): Makefile GEMM=2clka -> VTA_GEMM_ASYNC=1: gemm_2clka (acc / out through a bridge),
+#### the GEMM clock at VTA_GFREQ MHz (any ratio, clk_out2 of the same MMCM), the HLS compute's acc read latency VTA_ACC_LAT
+set g2async [expr {$g2clk && [info exists ::env(VTA_GEMM_ASYNC)] && $::env(VTA_GEMM_ASYNC) eq "1"}]
+if {$g2async} {
+  set gfreq $::env(VTA_GFREQ)
+  set acclat $::env(VTA_ACC_LAT)
+  puts "gemm_2clka: GEMM clock $gfreq MHz, HLS acc latency $acclat"
+}
 #### JO added (2026-12-01): VTA_DMA_MAXOUT=<n> -> bursts in flight of the RTL load / store (default 16)
 set dma_maxout [expr {[info exists ::env(VTA_DMA_MAXOUT)] && $::env(VTA_DMA_MAXOUT) ne "" ? $::env(VTA_DMA_MAXOUT) : 16}]
 puts "RTL DMA bursts in flight $dma_maxout"
@@ -146,8 +159,8 @@ update_ip_catalog -add_ip $store_ip -repo_path $ip_lib
 if {$systolic} {
   set rtl_dir [file normalize [file join [file dirname [info script]] .. rtl]]
   add_files -norecurse [list $rtl_dir/sa_pe.v $rtl_dir/sa_array.v $rtl_dir/sa_ctrl.v $rtl_dir/sa_rmw.v $rtl_dir/sa_dw.v $rtl_dir/gemm_sa.v $rtl_dir/gemm_sa_bd.v]
-  if {$rtl_load} { add_files -norecurse [list $rtl_dir/load_dma.v $rtl_dir/load_dma_bd.v] }
-  if {$g2clk} { add_files -norecurse [list $rtl_dir/sa_uexp.v $rtl_dir/gemm_2clk.v $rtl_dir/gemm_2clk_bd.v] }
+  if {$rtl_load} { add_files -norecurse [list $rtl_dir/load_dma.v [expr {$load_2p ? "$rtl_dir/load_dma2p_bd.v" : "$rtl_dir/load_dma_bd.v"}]] }
+  if {$g2clk} { add_files -norecurse [list $rtl_dir/sa_uexp.v $rtl_dir/gemm_2clk.v $rtl_dir/gemm_2clka.v $rtl_dir/gemm_2clk_bd.v] }
   if {$rtl_store} { add_files -norecurse [list $rtl_dir/store_dma.v $rtl_dir/store_dma_bd.v] }
   if {$sa_mx} { add_files -norecurse [list $rtl_dir/sa_pe_px.v $rtl_dir/sa_array_px.v $rtl_dir/sa_ctrl_px.v $rtl_dir/gemm_sa_mx.v \
                                            $rtl_dir/sa_mem_mx.v $rtl_dir/gemm_sa_mx_bd.v] }
@@ -213,8 +226,9 @@ set_property -dict [ list \
 ] $pll_clk
 #### JO added (2026-12-03): GEMM=2clk -> clk_out2 = 2 x clk_out1 (the GEMM clock)
 if {$g2clk} {
-  set_property -dict [ list CONFIG.CLKOUT2_USED {true} CONFIG.CLKOUT2_REQUESTED_OUT_FREQ [expr {2 * $clock_freq}] ] $pll_clk
-  puts "GEMM clock [expr {2 * $clock_freq}] MHz"
+  set g_freq [expr {$g2async ? $gfreq : 2 * $clock_freq}]
+  set_property -dict [ list CONFIG.CLKOUT2_USED {true} CONFIG.CLKOUT2_REQUESTED_OUT_FREQ $g_freq ] $pll_clk
+  puts "GEMM clock $g_freq MHz requested"
 }
 #### JO changed (2026-10-23): no MMCM reset (was CONFIG.RESET_PORT resetn / RESET_TYPE ACTIVE_LOW on
 #### pl_resetn0): a pl_resetn0 pulse stopped the EVTA clock, so the 333 MHz proc_sys_reset never reset the
@@ -229,6 +243,12 @@ set_property -dict [ list \
   CONFIG.NUM_SI {5} \
 ] $axi_smc0
 if {$hp_split} { set_property CONFIG.NUM_CLKS {2} $axi_smc0 }
+#### JO added (2026-12-04): LOAD2P: axi_smc1 (load_0/m_axi_wgt_port -> HP3), clocked like axi_smc0
+if {$load_2p} {
+  set axi_smc1 [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 axi_smc1 ]
+  set_property -dict [ list CONFIG.NUM_MI {1} CONFIG.NUM_SI {1} ] $axi_smc1
+  if {$hp_split} { set_property CONFIG.NUM_CLKS {2} $axi_smc1 }
+}
 
 # Create instance: axi_xbar, and set properties
 set axi_xbar \
@@ -253,7 +273,7 @@ set_property -dict [ list \
 #### JO changed (2026-11-30, docs/evta_dma.md): Makefile DMA=1 (env VTA_RTL_LOAD) -> the RTL load (rtl/load_dma_bd.v), which
 #### sends the read bursts of the next rows ahead instead of one row at a time; the same interfaces as the HLS load
 if {$rtl_load} {
-  set load_0 [ create_bd_cell -type module -reference load_dma_bd load_0 ]
+  set load_0 [ create_bd_cell -type module -reference [expr {$load_2p ? "load_dma2p_bd" : "load_dma_bd"}] load_0 ]
   #### JO added (2026-11-30): VTA_DMA_BANKREG=1 -> a register stage per SRAM bank (the first build failed to route, congestion)
   set dma_bankreg [expr {[info exists ::env(VTA_DMA_BANKREG)] && $::env(VTA_DMA_BANKREG) eq "1" ? 1 : 0}]
   set_property -dict [ list CONFIG.AXI_CACHE [expr 0b$axi_cache] CONFIG.AXI_PROT [expr 0b$axi_prot] CONFIG.BANK_REG $dma_bankreg CONFIG.MAX_OUT $dma_maxout ] $load_0
@@ -317,6 +337,7 @@ if {$systolic} {
   set sa_iw [expr {2 * 13 + 1 + 2 * 14 + 2 * ($sa_dw + $sa_sw + $sa_ww) + 29}]
   set_property -dict [ list CONFIG.DW $sa_dw CONFIG.SW $sa_sw CONFIG.WW $sa_ww CONFIG.DWU $sa_dwu \
     CONFIG.UB [expr {(($sa_iw + 7) / 8) * 8}] ] [ create_bd_cell -type module -reference gemm_2clk_bd gemm_sa_0 ]
+  if {$g2async} { set_property -dict [ list CONFIG.ASYNC 1 CONFIG.LH $acclat ] [get_bd_cells gemm_sa_0] }
   set gemm_sa_0 [get_bd_cells gemm_sa_0]
   set acc_mem [ create_bd_cell -type ip -vlnv xilinx.com:ip:blk_mem_gen:8.4 acc_mem ]
   [ init_bram_property $acc_mem 512 $out_mem_depth true ]
@@ -492,6 +513,9 @@ if { $device_family eq "zynq-7000" } {
     CONFIG.PSU__USE__S_AXI_GP2 {1} \
     CONFIG.PSU__SAXIGP2__DATA_WIDTH {128}
   ] $processing_system
+  if {$load_2p} {
+    set_property -dict [ list CONFIG.PSU__USE__S_AXI_GP5 {1} CONFIG.PSU__SAXIGP5__DATA_WIDTH {128} ] $processing_system
+  }
   set ps_clk    [get_bd_pins processing_system/pl_clk0]
   set ps_rstn   [get_bd_pins processing_system/pl_resetn0]
   set maxi_clk  [get_bd_pins processing_system/maxihpm0_fpd_aclk]
@@ -566,6 +590,10 @@ connect_bd_intf_net -intf_net compute_0_m_axi_uop_port [get_bd_intf_pins axi_smc
 connect_bd_intf_net -intf_net compute_0_m_axi_data_port [get_bd_intf_pins axi_smc0/S03_AXI] [get_bd_intf_pins compute_0/m_axi_data_port]
 connect_bd_intf_net -intf_net store_0_m_axi_data_port [get_bd_intf_pins axi_smc0/S04_AXI] [get_bd_intf_pins store_0/m_axi_data_port]
 connect_bd_intf_net -intf_net axi_smc0_M00_AXI [get_bd_intf_pins axi_smc0/M00_AXI] $saxi
+if {$load_2p} {
+  connect_bd_intf_net -intf_net load_0_m_axi_wgt_port [get_bd_intf_pins axi_smc1/S00_AXI] [get_bd_intf_pins load_0/m_axi_wgt_port]
+  connect_bd_intf_net -intf_net axi_smc1_M00_AXI [get_bd_intf_pins axi_smc1/M00_AXI] [get_bd_intf_pins processing_system/S_AXI_HP3_FPD]
+}
 #### JO changed (2026-10-28, systolic D8): above 333 MHz (hp_split) the 128 -> 32 bit downsizing of the register port is done by
 #### reg_dwc on the PS clock, before axi_xbar; inside axi_xbar it sat after the clock converter on the EVTA clock and was the
 #### worst path at 400 MHz (-0.112 ns). The PS side stays 128 bits (its port width comes from the boot image, not the bitstream).
@@ -636,8 +664,13 @@ foreach c $queue_rs_cells {
   connect_bd_net -net proc_sys_reset_peripheral_aresetn [get_bd_pins $c/aresetn]
 }
 #### JO changed (2026-10-28): the HP port clock is the EVTA clock up to 333 MHz, else hp_pll (hp_split above)
+if {$load_2p} {
+  connect_bd_net -net processing_system_clk [get_bd_pins axi_smc1/aclk]
+  connect_bd_net -net proc_sys_reset_peripheral_aresetn [get_bd_pins axi_smc1/aresetn]
+}
 if {!$hp_split} {
   connect_bd_net -net processing_system_clk $saxi_clk
+  if {$load_2p} { connect_bd_net -net processing_system_clk [get_bd_pins processing_system/saxihp3_fpd_aclk] }
 } else {
   set hp_pll [ create_bd_cell -type ip -vlnv xilinx.com:ip:clk_wiz:6.0 hp_pll ]
   set_property -dict [ list CONFIG.CLKOUT1_REQUESTED_OUT_FREQ $hp_freq CONFIG.USE_RESET {false} ] $hp_pll
@@ -648,6 +681,7 @@ if {!$hp_split} {
   connect_bd_net -net hp_pll_locked [get_bd_pins hp_pll/locked] [get_bd_pins hp_rst/dcm_locked]
   connect_bd_net -net processing_system_reset [get_bd_pins hp_rst/ext_reset_in]
   connect_bd_net -net hp_rstn [get_bd_pins hp_rst/peripheral_aresetn]
+  if {$load_2p} { connect_bd_net -net hp_clk [get_bd_pins axi_smc1/aclk1] [get_bd_pins processing_system/saxihp3_fpd_aclk] }
 }
 #### JO added (systolic Phase D): gemm_sa_0 on the EVTA clock and the peripheral reset, like compute_0
 if {$systolic} {
@@ -731,6 +765,9 @@ if { $device_family eq "zynq-7000" } {
               compute_0/Data_m_axi_data_port $store_sp] {
     create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces $sp] [get_bd_addr_segs processing_system/SAXIGP2/HP0_DDR_LOW] SEG_processing_system_HP0_DDR_LOW
   }
+  if {$load_2p} {
+    create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces load_0/m_axi_wgt_port] [get_bd_addr_segs processing_system/SAXIGP5/HP3_DDR_LOW] SEG_processing_system_HP3_DDR_LOW
+  }
 } elseif { $device_family eq "zynq-ultrascale+"} {
   create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces fetch_0/Data_m_axi_ins_port] [get_bd_addr_segs processing_system/SAXIGP0/HPC0_DDR_LOW] SEG_processing_system_HPC0_DDR_LOW
   create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces load_0/Data_m_axi_data_port] [get_bd_addr_segs processing_system/SAXIGP0/HPC0_DDR_LOW] SEG_processing_system_HPC0_DDR_LOW
@@ -792,7 +829,27 @@ if {![info exists ::env(VTA_RESET_MC)] || $::env(VTA_RESET_MC) ne "0"} {
 #### JO added (2026-12-03, docs/evta_gemm_2clk.md §6): GEMM=2clk: the paths between the EVTA clock and the GEMM clock have two GEMM
 #### clock cycles (gemm_2clk.v: the clk side is taken / changed only on pe edges; rtl/syn/ooc_gemm_2clk_sync.tcl), except the phase
 #### sampler xs_ts -> ph1 (one cycle). The clocks are pll_clk's two outputs.
-if {$g2clk} {
+#### JO added (2026-12-05, docs/evta_gemm_2clk.md §10): GEMM=2clka: no multicycle (the clocks have any ratio); the only paths between
+#### them are gemm_2clka's xa_* cells (gray pointers / counters, the two LUT RAM rings) and qrg_r, and the reset into xa_rn1: datapath
+#### max delay of one GEMM clock period (the rings' round-trip budget in gemm_2clka.v assumes it), bus skew on the gray codes
+if {$g2async} {
+  set g2_xdc $proj_path/$proj_name.srcs/constrs_1/new/gemm_2clka.xdc
+  set f [open $g2_xdc w]
+  puts $f {set cs [get_clocks -of_objects [get_pins -hier -filter {NAME =~ vta_i/pll_clk/*/CLKOUT0 && REF_PIN_NAME == CLKOUT0}]]}
+  puts $f {set cf [get_clocks -of_objects [get_pins -hier -filter {NAME =~ vta_i/pll_clk/*/CLKOUT1 && REF_PIN_NAME == CLKOUT1}]]}
+  puts $f {set tf [get_property PERIOD $cf]}
+  puts $f {set xa [get_cells -hier -filter {NAME =~ vta_i/gemm_sa_0/* && (NAME =~ *xa_* || NAME =~ *qrg_r_reg*)}]}
+  puts $f {set_max_delay -datapath_only $tf -from $xa -to $cf}
+  puts $f {set_max_delay -datapath_only $tf -from $xa -to $cs}
+  puts $f {set_max_delay -datapath_only $tf -from $cs -to [get_cells -hier -filter {NAME =~ vta_i/gemm_sa_0/*xa_rn1_reg*}]}
+  foreach {a b} {xa_qwg_reg xa_qwg1_reg qrg_r_reg xa_qrg1_reg xa_dg_reg xa_dg1_reg xa_lg_reg xa_lg1_reg xa_sg_reg xa_sg1_reg} {
+    puts $f "set_bus_skew -from \[get_cells -hier -filter {NAME =~ vta_i/gemm_sa_0/*/${a}*}\] -to \[get_cells -hier -filter {NAME =~ vta_i/gemm_sa_0/*/${b}*}\] \$tf"
+  }
+  close $f
+  add_files -fileset constrs_1 $g2_xdc
+  set_property used_in_synthesis false [get_files $g2_xdc]
+  puts "gemm_2clka constraints: $g2_xdc"
+} elseif {$g2clk} {
   set g2_xdc $proj_path/$proj_name.srcs/constrs_1/new/gemm_2clk.xdc
   set f [open $g2_xdc w]
   puts $f {set cs [get_clocks -of_objects [get_pins -hier -filter {NAME =~ vta_i/pll_clk/*/CLKOUT0 && REF_PIN_NAME == CLKOUT0}]]}
@@ -859,6 +916,15 @@ if {$target eq "zcu102" && $bram_fence eq "y219"} {
 if {[info exists ::env(VTA_IMPL_STRATEGY)] && $::env(VTA_IMPL_STRATEGY) ne ""} {
   set_property strategy $::env(VTA_IMPL_STRATEGY) [get_runs impl_1]
   puts "impl strategy $::env(VTA_IMPL_STRATEGY)"
+}
+#### JO added (2026-12-04, docs/evta_gemm_2clk.md §9.2): VTA_INCR_DCP=<routed dcp of an earlier build> -> incremental place / route:
+#### cells and nets with the same names keep that build's placement and routing (the 580 MHz GEMM of the _w2 290 MHz build)
+if {[info exists ::env(VTA_INCR_DCP)] && $::env(VTA_INCR_DCP) ne ""} {
+  set_property incremental_checkpoint $::env(VTA_INCR_DCP) [get_runs impl_1]
+  if {[info exists ::env(VTA_INCR_DIRECTIVE)] && $::env(VTA_INCR_DIRECTIVE) ne ""} {
+    set_property incremental_checkpoint.directive $::env(VTA_INCR_DIRECTIVE) [get_runs impl_1]
+  }
+  puts "incremental from $::env(VTA_INCR_DCP)"
 }
 launch_runs impl_1 -to_step write_bitstream -jobs $num_threads
 wait_on_run impl_1

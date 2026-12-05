@@ -21,6 +21,12 @@
 
 ---
 
+### 2026-12-05 ubuntu2 — 2-clock GEMM 기준판 B: EVTA 403 / GEMM 580 MHz 비동기(`GEMM=2clka`), wgt LOAD HP 2개(`LOAD2P=1`)
+- **바뀐 것:** 새 RTL `gemm_2clka.v`(두 클럭 다리), `load_dma.v` `WP2`(+ `load_dma2p_bd.v`), `vta.cc` `VTA_ACC_LAT` / uop LOAD가 겹치지 않으면 GEMM을 기다리지 않음, systolic Makefile `GEMM=2clka GFREQ= ACCLAT=`, `LOAD2P=1`, `vivado.tcl` `VTA_GEMM_ASYNC` / `VTA_INCR_DCP`, `bit_readme.py` 이름 조각. 시험 `rtl/tb/run_gemm_2clka.sh`, `run_g2sys.sh ASYNC=1`. [evta_gemm_2clk.md](evta_gemm_2clk.md) §9.2, §9.4, §10.1.
+- **다른 쪽이 할 일:**
+  - `pull`만(vtalib, 컴파일러 변경 없음; 2clk 판의 실행 파일 그대로).
+  - `bitstream`(기본 아님, `BIN=`; 2-clock 기준판): `bit/evta_single_amul_dw_2clka9_dma2_w2_403MHz_g580_261205/`, `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clka9_dma2_w2_403mhz_g580_rq.bin`(md5 fbb797bc; Resnet18 16.90, Resnet50Tv 42.28, VGG16 4.56, MobileNetV2Tf 8.88, DeiT 75.64 ms; 7개 모델 dump가 2clk 판과 같음). 전 기준판 U `bit/evta_single_amul_dw_2clk_dma2_w2u_290MHz_261204/`.
+
 ### 2026-12-04 ubuntu2 — multi4 2-clock GEMM bitstream 262.5 / 525 MHz, bitstream 보관 dir README 스크립트
 - **바뀐 것:** multi4 tree Makefile / `hls.tcl` / `vivado.tcl` `GEMM=2clk`(EVTA마다 `gemm_2clk_bd`, `pll_clk` 둘째 출력). 새 `utils/hwver/bit_readme.py`: 보관 dir의 `README.md`(사람이 쓰는 위 부분 + 파일 / md5 / 이름 풀이 / build_info / WNS / 자원). [evta_gemm_2clk.md](evta_gemm_2clk.md) §8, [evta_hw_versions.md](evta_hw_versions.md) §2.
 - **다른 쪽이 할 일:**

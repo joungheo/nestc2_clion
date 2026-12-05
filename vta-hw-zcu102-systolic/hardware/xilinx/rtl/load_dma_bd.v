@@ -211,8 +211,8 @@ module load_dma_bd #(
   assign m_axi_data_port_AWADDR = 0; assign m_axi_data_port_AWLEN = 0; assign m_axi_data_port_AWSIZE = 3'd4; assign m_axi_data_port_AWBURST = 2'b01;
   assign m_axi_data_port_AWCACHE = AXI_CACHE[3:0]; assign m_axi_data_port_AWPROT = AXI_PROT[2:0]; assign m_axi_data_port_AWVALID = 0;
   assign m_axi_data_port_WDATA = 0; assign m_axi_data_port_WSTRB = 0; assign m_axi_data_port_WLAST = 0; assign m_axi_data_port_WVALID = 0; assign m_axi_data_port_BREADY = 1;
-  wire [15:0] inp_a, wgt_a; wire inp_we; wire [15:0] wgt_we; wire [127:0] inp_d, wgt_d;
-  load_dma #(.MAX_OUT(MAX_OUT), .TOK_DELAY(BANK_REG ? 2 : 0), .AXI_CACHE(AXI_CACHE[3:0]), .AXI_PROT(AXI_PROT[2:0])) core (
+  wire [15:0] inp_a, wgt_a, wgt_a1; wire inp_we; wire [15:0] wgt_we, wgt_we1; wire [127:0] inp_d, wgt_d, wgt_d1;
+  load_dma #(.MAX_OUT(MAX_OUT), .TOK_DELAY(BANK_REG ? 2 : 0), .AXI_CACHE(AXI_CACHE[3:0]), .AXI_PROT(AXI_PROT[2:0]), .WP2(0)) core (
     .clk(ap_clk), .rstn(ap_rst_n),
     .insn_tdata(load_queue_V_V_TDATA), .insn_tvalid(load_queue_V_V_TVALID), .insn_tready(load_queue_V_V_TREADY),
     .g2l_tdata(g2l_dep_queue_V_TDATA), .g2l_tvalid(g2l_dep_queue_V_TVALID), .g2l_tready(g2l_dep_queue_V_TREADY),
@@ -221,7 +221,9 @@ module load_dma_bd #(
     .araddr(m_axi_data_port_ARADDR), .arlen(m_axi_data_port_ARLEN), .arvalid(m_axi_data_port_ARVALID), .arready(m_axi_data_port_ARREADY), .arsize(m_axi_data_port_ARSIZE),
     .arburst(m_axi_data_port_ARBURST), .arcache(m_axi_data_port_ARCACHE), .arprot(m_axi_data_port_ARPROT), .rdata(m_axi_data_port_RDATA), .rvalid(m_axi_data_port_RVALID),
     .rlast(m_axi_data_port_RLAST), .rready(m_axi_data_port_RREADY),
-    .inp_addr(inp_a), .inp_we(inp_we), .inp_din(inp_d), .wgt_addr(wgt_a), .wgt_we(wgt_we), .wgt_din(wgt_d));
+    .araddr1(), .arlen1(), .arvalid1(), .arready1(1'b0), .rdata1(128'd0), .rvalid1(1'b0), .rlast1(1'b0), .rready1(),
+    .inp_addr(inp_a), .inp_we(inp_we), .inp_din(inp_d), .wgt_addr(wgt_a), .wgt_we(wgt_we), .wgt_din(wgt_d),
+    .wgt_addr1(wgt_a1), .wgt_we1(wgt_we1), .wgt_din1(wgt_d1));
   // SRAM ports: straight from the core, or (BANK_REG) through a kept register per bank
   (* keep = "true" *) reg [15:0] r_ia; (* keep = "true" *) reg [127:0] r_id; (* keep = "true" *) reg r_iw;
   always @(posedge ap_clk) begin r_ia <= inp_a; r_id <= inp_d; r_iw <= inp_we; end
@@ -229,67 +231,83 @@ module load_dma_bd #(
   assign inp_mem_V_PORTA_addr = {12'd0, ia, 4'd0}; assign inp_mem_V_PORTA_clk = ap_clk; assign inp_mem_V_PORTA_din = id;
   assign inp_mem_V_PORTA_en = iw; assign inp_mem_V_PORTA_we = {16{iw}}; assign inp_mem_V_PORTA_rst = 1'b0;
   (* keep = "true" *) reg [15:0] r_wa0; (* keep = "true" *) reg [127:0] r_wd0; (* keep = "true" *) reg r_ww0;
-  always @(posedge ap_clk) begin r_wa0 <= wgt_a; r_wd0 <= wgt_d; r_ww0 <= wgt_we[0]; end
-  assign wgt_mem_0_V_PORTA_addr = {12'd0, BANK_REG ? r_wa0 : wgt_a, 4'd0}; assign wgt_mem_0_V_PORTA_clk = ap_clk; assign wgt_mem_0_V_PORTA_din = BANK_REG ? r_wd0 : wgt_d;
-  assign wgt_mem_0_V_PORTA_en = BANK_REG ? r_ww0 : wgt_we[0]; assign wgt_mem_0_V_PORTA_we = {16{BANK_REG ? r_ww0 : wgt_we[0]}}; assign wgt_mem_0_V_PORTA_rst = 1'b0;
+  wire [15:0] ba0 = wgt_a; wire [127:0] bd0 = wgt_d; wire bw0 = wgt_we[0];
+  always @(posedge ap_clk) begin r_wa0 <= ba0; r_wd0 <= bd0; r_ww0 <= bw0; end
+  assign wgt_mem_0_V_PORTA_addr = {12'd0, BANK_REG ? r_wa0 : ba0, 4'd0}; assign wgt_mem_0_V_PORTA_clk = ap_clk; assign wgt_mem_0_V_PORTA_din = BANK_REG ? r_wd0 : bd0;
+  assign wgt_mem_0_V_PORTA_en = BANK_REG ? r_ww0 : bw0; assign wgt_mem_0_V_PORTA_we = {16{BANK_REG ? r_ww0 : bw0}}; assign wgt_mem_0_V_PORTA_rst = 1'b0;
   (* keep = "true" *) reg [15:0] r_wa1; (* keep = "true" *) reg [127:0] r_wd1; (* keep = "true" *) reg r_ww1;
-  always @(posedge ap_clk) begin r_wa1 <= wgt_a; r_wd1 <= wgt_d; r_ww1 <= wgt_we[1]; end
-  assign wgt_mem_1_V_PORTA_addr = {12'd0, BANK_REG ? r_wa1 : wgt_a, 4'd0}; assign wgt_mem_1_V_PORTA_clk = ap_clk; assign wgt_mem_1_V_PORTA_din = BANK_REG ? r_wd1 : wgt_d;
-  assign wgt_mem_1_V_PORTA_en = BANK_REG ? r_ww1 : wgt_we[1]; assign wgt_mem_1_V_PORTA_we = {16{BANK_REG ? r_ww1 : wgt_we[1]}}; assign wgt_mem_1_V_PORTA_rst = 1'b0;
+  wire [15:0] ba1 = wgt_a; wire [127:0] bd1 = wgt_d; wire bw1 = wgt_we[1];
+  always @(posedge ap_clk) begin r_wa1 <= ba1; r_wd1 <= bd1; r_ww1 <= bw1; end
+  assign wgt_mem_1_V_PORTA_addr = {12'd0, BANK_REG ? r_wa1 : ba1, 4'd0}; assign wgt_mem_1_V_PORTA_clk = ap_clk; assign wgt_mem_1_V_PORTA_din = BANK_REG ? r_wd1 : bd1;
+  assign wgt_mem_1_V_PORTA_en = BANK_REG ? r_ww1 : bw1; assign wgt_mem_1_V_PORTA_we = {16{BANK_REG ? r_ww1 : bw1}}; assign wgt_mem_1_V_PORTA_rst = 1'b0;
   (* keep = "true" *) reg [15:0] r_wa2; (* keep = "true" *) reg [127:0] r_wd2; (* keep = "true" *) reg r_ww2;
-  always @(posedge ap_clk) begin r_wa2 <= wgt_a; r_wd2 <= wgt_d; r_ww2 <= wgt_we[2]; end
-  assign wgt_mem_2_V_PORTA_addr = {12'd0, BANK_REG ? r_wa2 : wgt_a, 4'd0}; assign wgt_mem_2_V_PORTA_clk = ap_clk; assign wgt_mem_2_V_PORTA_din = BANK_REG ? r_wd2 : wgt_d;
-  assign wgt_mem_2_V_PORTA_en = BANK_REG ? r_ww2 : wgt_we[2]; assign wgt_mem_2_V_PORTA_we = {16{BANK_REG ? r_ww2 : wgt_we[2]}}; assign wgt_mem_2_V_PORTA_rst = 1'b0;
+  wire [15:0] ba2 = wgt_a; wire [127:0] bd2 = wgt_d; wire bw2 = wgt_we[2];
+  always @(posedge ap_clk) begin r_wa2 <= ba2; r_wd2 <= bd2; r_ww2 <= bw2; end
+  assign wgt_mem_2_V_PORTA_addr = {12'd0, BANK_REG ? r_wa2 : ba2, 4'd0}; assign wgt_mem_2_V_PORTA_clk = ap_clk; assign wgt_mem_2_V_PORTA_din = BANK_REG ? r_wd2 : bd2;
+  assign wgt_mem_2_V_PORTA_en = BANK_REG ? r_ww2 : bw2; assign wgt_mem_2_V_PORTA_we = {16{BANK_REG ? r_ww2 : bw2}}; assign wgt_mem_2_V_PORTA_rst = 1'b0;
   (* keep = "true" *) reg [15:0] r_wa3; (* keep = "true" *) reg [127:0] r_wd3; (* keep = "true" *) reg r_ww3;
-  always @(posedge ap_clk) begin r_wa3 <= wgt_a; r_wd3 <= wgt_d; r_ww3 <= wgt_we[3]; end
-  assign wgt_mem_3_V_PORTA_addr = {12'd0, BANK_REG ? r_wa3 : wgt_a, 4'd0}; assign wgt_mem_3_V_PORTA_clk = ap_clk; assign wgt_mem_3_V_PORTA_din = BANK_REG ? r_wd3 : wgt_d;
-  assign wgt_mem_3_V_PORTA_en = BANK_REG ? r_ww3 : wgt_we[3]; assign wgt_mem_3_V_PORTA_we = {16{BANK_REG ? r_ww3 : wgt_we[3]}}; assign wgt_mem_3_V_PORTA_rst = 1'b0;
+  wire [15:0] ba3 = wgt_a; wire [127:0] bd3 = wgt_d; wire bw3 = wgt_we[3];
+  always @(posedge ap_clk) begin r_wa3 <= ba3; r_wd3 <= bd3; r_ww3 <= bw3; end
+  assign wgt_mem_3_V_PORTA_addr = {12'd0, BANK_REG ? r_wa3 : ba3, 4'd0}; assign wgt_mem_3_V_PORTA_clk = ap_clk; assign wgt_mem_3_V_PORTA_din = BANK_REG ? r_wd3 : bd3;
+  assign wgt_mem_3_V_PORTA_en = BANK_REG ? r_ww3 : bw3; assign wgt_mem_3_V_PORTA_we = {16{BANK_REG ? r_ww3 : bw3}}; assign wgt_mem_3_V_PORTA_rst = 1'b0;
   (* keep = "true" *) reg [15:0] r_wa4; (* keep = "true" *) reg [127:0] r_wd4; (* keep = "true" *) reg r_ww4;
-  always @(posedge ap_clk) begin r_wa4 <= wgt_a; r_wd4 <= wgt_d; r_ww4 <= wgt_we[4]; end
-  assign wgt_mem_4_V_PORTA_addr = {12'd0, BANK_REG ? r_wa4 : wgt_a, 4'd0}; assign wgt_mem_4_V_PORTA_clk = ap_clk; assign wgt_mem_4_V_PORTA_din = BANK_REG ? r_wd4 : wgt_d;
-  assign wgt_mem_4_V_PORTA_en = BANK_REG ? r_ww4 : wgt_we[4]; assign wgt_mem_4_V_PORTA_we = {16{BANK_REG ? r_ww4 : wgt_we[4]}}; assign wgt_mem_4_V_PORTA_rst = 1'b0;
+  wire [15:0] ba4 = wgt_a; wire [127:0] bd4 = wgt_d; wire bw4 = wgt_we[4];
+  always @(posedge ap_clk) begin r_wa4 <= ba4; r_wd4 <= bd4; r_ww4 <= bw4; end
+  assign wgt_mem_4_V_PORTA_addr = {12'd0, BANK_REG ? r_wa4 : ba4, 4'd0}; assign wgt_mem_4_V_PORTA_clk = ap_clk; assign wgt_mem_4_V_PORTA_din = BANK_REG ? r_wd4 : bd4;
+  assign wgt_mem_4_V_PORTA_en = BANK_REG ? r_ww4 : bw4; assign wgt_mem_4_V_PORTA_we = {16{BANK_REG ? r_ww4 : bw4}}; assign wgt_mem_4_V_PORTA_rst = 1'b0;
   (* keep = "true" *) reg [15:0] r_wa5; (* keep = "true" *) reg [127:0] r_wd5; (* keep = "true" *) reg r_ww5;
-  always @(posedge ap_clk) begin r_wa5 <= wgt_a; r_wd5 <= wgt_d; r_ww5 <= wgt_we[5]; end
-  assign wgt_mem_5_V_PORTA_addr = {12'd0, BANK_REG ? r_wa5 : wgt_a, 4'd0}; assign wgt_mem_5_V_PORTA_clk = ap_clk; assign wgt_mem_5_V_PORTA_din = BANK_REG ? r_wd5 : wgt_d;
-  assign wgt_mem_5_V_PORTA_en = BANK_REG ? r_ww5 : wgt_we[5]; assign wgt_mem_5_V_PORTA_we = {16{BANK_REG ? r_ww5 : wgt_we[5]}}; assign wgt_mem_5_V_PORTA_rst = 1'b0;
+  wire [15:0] ba5 = wgt_a; wire [127:0] bd5 = wgt_d; wire bw5 = wgt_we[5];
+  always @(posedge ap_clk) begin r_wa5 <= ba5; r_wd5 <= bd5; r_ww5 <= bw5; end
+  assign wgt_mem_5_V_PORTA_addr = {12'd0, BANK_REG ? r_wa5 : ba5, 4'd0}; assign wgt_mem_5_V_PORTA_clk = ap_clk; assign wgt_mem_5_V_PORTA_din = BANK_REG ? r_wd5 : bd5;
+  assign wgt_mem_5_V_PORTA_en = BANK_REG ? r_ww5 : bw5; assign wgt_mem_5_V_PORTA_we = {16{BANK_REG ? r_ww5 : bw5}}; assign wgt_mem_5_V_PORTA_rst = 1'b0;
   (* keep = "true" *) reg [15:0] r_wa6; (* keep = "true" *) reg [127:0] r_wd6; (* keep = "true" *) reg r_ww6;
-  always @(posedge ap_clk) begin r_wa6 <= wgt_a; r_wd6 <= wgt_d; r_ww6 <= wgt_we[6]; end
-  assign wgt_mem_6_V_PORTA_addr = {12'd0, BANK_REG ? r_wa6 : wgt_a, 4'd0}; assign wgt_mem_6_V_PORTA_clk = ap_clk; assign wgt_mem_6_V_PORTA_din = BANK_REG ? r_wd6 : wgt_d;
-  assign wgt_mem_6_V_PORTA_en = BANK_REG ? r_ww6 : wgt_we[6]; assign wgt_mem_6_V_PORTA_we = {16{BANK_REG ? r_ww6 : wgt_we[6]}}; assign wgt_mem_6_V_PORTA_rst = 1'b0;
+  wire [15:0] ba6 = wgt_a; wire [127:0] bd6 = wgt_d; wire bw6 = wgt_we[6];
+  always @(posedge ap_clk) begin r_wa6 <= ba6; r_wd6 <= bd6; r_ww6 <= bw6; end
+  assign wgt_mem_6_V_PORTA_addr = {12'd0, BANK_REG ? r_wa6 : ba6, 4'd0}; assign wgt_mem_6_V_PORTA_clk = ap_clk; assign wgt_mem_6_V_PORTA_din = BANK_REG ? r_wd6 : bd6;
+  assign wgt_mem_6_V_PORTA_en = BANK_REG ? r_ww6 : bw6; assign wgt_mem_6_V_PORTA_we = {16{BANK_REG ? r_ww6 : bw6}}; assign wgt_mem_6_V_PORTA_rst = 1'b0;
   (* keep = "true" *) reg [15:0] r_wa7; (* keep = "true" *) reg [127:0] r_wd7; (* keep = "true" *) reg r_ww7;
-  always @(posedge ap_clk) begin r_wa7 <= wgt_a; r_wd7 <= wgt_d; r_ww7 <= wgt_we[7]; end
-  assign wgt_mem_7_V_PORTA_addr = {12'd0, BANK_REG ? r_wa7 : wgt_a, 4'd0}; assign wgt_mem_7_V_PORTA_clk = ap_clk; assign wgt_mem_7_V_PORTA_din = BANK_REG ? r_wd7 : wgt_d;
-  assign wgt_mem_7_V_PORTA_en = BANK_REG ? r_ww7 : wgt_we[7]; assign wgt_mem_7_V_PORTA_we = {16{BANK_REG ? r_ww7 : wgt_we[7]}}; assign wgt_mem_7_V_PORTA_rst = 1'b0;
+  wire [15:0] ba7 = wgt_a; wire [127:0] bd7 = wgt_d; wire bw7 = wgt_we[7];
+  always @(posedge ap_clk) begin r_wa7 <= ba7; r_wd7 <= bd7; r_ww7 <= bw7; end
+  assign wgt_mem_7_V_PORTA_addr = {12'd0, BANK_REG ? r_wa7 : ba7, 4'd0}; assign wgt_mem_7_V_PORTA_clk = ap_clk; assign wgt_mem_7_V_PORTA_din = BANK_REG ? r_wd7 : bd7;
+  assign wgt_mem_7_V_PORTA_en = BANK_REG ? r_ww7 : bw7; assign wgt_mem_7_V_PORTA_we = {16{BANK_REG ? r_ww7 : bw7}}; assign wgt_mem_7_V_PORTA_rst = 1'b0;
   (* keep = "true" *) reg [15:0] r_wa8; (* keep = "true" *) reg [127:0] r_wd8; (* keep = "true" *) reg r_ww8;
-  always @(posedge ap_clk) begin r_wa8 <= wgt_a; r_wd8 <= wgt_d; r_ww8 <= wgt_we[8]; end
-  assign wgt_mem_8_V_PORTA_addr = {12'd0, BANK_REG ? r_wa8 : wgt_a, 4'd0}; assign wgt_mem_8_V_PORTA_clk = ap_clk; assign wgt_mem_8_V_PORTA_din = BANK_REG ? r_wd8 : wgt_d;
-  assign wgt_mem_8_V_PORTA_en = BANK_REG ? r_ww8 : wgt_we[8]; assign wgt_mem_8_V_PORTA_we = {16{BANK_REG ? r_ww8 : wgt_we[8]}}; assign wgt_mem_8_V_PORTA_rst = 1'b0;
+  wire [15:0] ba8 = wgt_a; wire [127:0] bd8 = wgt_d; wire bw8 = wgt_we[8];
+  always @(posedge ap_clk) begin r_wa8 <= ba8; r_wd8 <= bd8; r_ww8 <= bw8; end
+  assign wgt_mem_8_V_PORTA_addr = {12'd0, BANK_REG ? r_wa8 : ba8, 4'd0}; assign wgt_mem_8_V_PORTA_clk = ap_clk; assign wgt_mem_8_V_PORTA_din = BANK_REG ? r_wd8 : bd8;
+  assign wgt_mem_8_V_PORTA_en = BANK_REG ? r_ww8 : bw8; assign wgt_mem_8_V_PORTA_we = {16{BANK_REG ? r_ww8 : bw8}}; assign wgt_mem_8_V_PORTA_rst = 1'b0;
   (* keep = "true" *) reg [15:0] r_wa9; (* keep = "true" *) reg [127:0] r_wd9; (* keep = "true" *) reg r_ww9;
-  always @(posedge ap_clk) begin r_wa9 <= wgt_a; r_wd9 <= wgt_d; r_ww9 <= wgt_we[9]; end
-  assign wgt_mem_9_V_PORTA_addr = {12'd0, BANK_REG ? r_wa9 : wgt_a, 4'd0}; assign wgt_mem_9_V_PORTA_clk = ap_clk; assign wgt_mem_9_V_PORTA_din = BANK_REG ? r_wd9 : wgt_d;
-  assign wgt_mem_9_V_PORTA_en = BANK_REG ? r_ww9 : wgt_we[9]; assign wgt_mem_9_V_PORTA_we = {16{BANK_REG ? r_ww9 : wgt_we[9]}}; assign wgt_mem_9_V_PORTA_rst = 1'b0;
+  wire [15:0] ba9 = wgt_a; wire [127:0] bd9 = wgt_d; wire bw9 = wgt_we[9];
+  always @(posedge ap_clk) begin r_wa9 <= ba9; r_wd9 <= bd9; r_ww9 <= bw9; end
+  assign wgt_mem_9_V_PORTA_addr = {12'd0, BANK_REG ? r_wa9 : ba9, 4'd0}; assign wgt_mem_9_V_PORTA_clk = ap_clk; assign wgt_mem_9_V_PORTA_din = BANK_REG ? r_wd9 : bd9;
+  assign wgt_mem_9_V_PORTA_en = BANK_REG ? r_ww9 : bw9; assign wgt_mem_9_V_PORTA_we = {16{BANK_REG ? r_ww9 : bw9}}; assign wgt_mem_9_V_PORTA_rst = 1'b0;
   (* keep = "true" *) reg [15:0] r_wa10; (* keep = "true" *) reg [127:0] r_wd10; (* keep = "true" *) reg r_ww10;
-  always @(posedge ap_clk) begin r_wa10 <= wgt_a; r_wd10 <= wgt_d; r_ww10 <= wgt_we[10]; end
-  assign wgt_mem_10_V_PORTA_addr = {12'd0, BANK_REG ? r_wa10 : wgt_a, 4'd0}; assign wgt_mem_10_V_PORTA_clk = ap_clk; assign wgt_mem_10_V_PORTA_din = BANK_REG ? r_wd10 : wgt_d;
-  assign wgt_mem_10_V_PORTA_en = BANK_REG ? r_ww10 : wgt_we[10]; assign wgt_mem_10_V_PORTA_we = {16{BANK_REG ? r_ww10 : wgt_we[10]}}; assign wgt_mem_10_V_PORTA_rst = 1'b0;
+  wire [15:0] ba10 = wgt_a; wire [127:0] bd10 = wgt_d; wire bw10 = wgt_we[10];
+  always @(posedge ap_clk) begin r_wa10 <= ba10; r_wd10 <= bd10; r_ww10 <= bw10; end
+  assign wgt_mem_10_V_PORTA_addr = {12'd0, BANK_REG ? r_wa10 : ba10, 4'd0}; assign wgt_mem_10_V_PORTA_clk = ap_clk; assign wgt_mem_10_V_PORTA_din = BANK_REG ? r_wd10 : bd10;
+  assign wgt_mem_10_V_PORTA_en = BANK_REG ? r_ww10 : bw10; assign wgt_mem_10_V_PORTA_we = {16{BANK_REG ? r_ww10 : bw10}}; assign wgt_mem_10_V_PORTA_rst = 1'b0;
   (* keep = "true" *) reg [15:0] r_wa11; (* keep = "true" *) reg [127:0] r_wd11; (* keep = "true" *) reg r_ww11;
-  always @(posedge ap_clk) begin r_wa11 <= wgt_a; r_wd11 <= wgt_d; r_ww11 <= wgt_we[11]; end
-  assign wgt_mem_11_V_PORTA_addr = {12'd0, BANK_REG ? r_wa11 : wgt_a, 4'd0}; assign wgt_mem_11_V_PORTA_clk = ap_clk; assign wgt_mem_11_V_PORTA_din = BANK_REG ? r_wd11 : wgt_d;
-  assign wgt_mem_11_V_PORTA_en = BANK_REG ? r_ww11 : wgt_we[11]; assign wgt_mem_11_V_PORTA_we = {16{BANK_REG ? r_ww11 : wgt_we[11]}}; assign wgt_mem_11_V_PORTA_rst = 1'b0;
+  wire [15:0] ba11 = wgt_a; wire [127:0] bd11 = wgt_d; wire bw11 = wgt_we[11];
+  always @(posedge ap_clk) begin r_wa11 <= ba11; r_wd11 <= bd11; r_ww11 <= bw11; end
+  assign wgt_mem_11_V_PORTA_addr = {12'd0, BANK_REG ? r_wa11 : ba11, 4'd0}; assign wgt_mem_11_V_PORTA_clk = ap_clk; assign wgt_mem_11_V_PORTA_din = BANK_REG ? r_wd11 : bd11;
+  assign wgt_mem_11_V_PORTA_en = BANK_REG ? r_ww11 : bw11; assign wgt_mem_11_V_PORTA_we = {16{BANK_REG ? r_ww11 : bw11}}; assign wgt_mem_11_V_PORTA_rst = 1'b0;
   (* keep = "true" *) reg [15:0] r_wa12; (* keep = "true" *) reg [127:0] r_wd12; (* keep = "true" *) reg r_ww12;
-  always @(posedge ap_clk) begin r_wa12 <= wgt_a; r_wd12 <= wgt_d; r_ww12 <= wgt_we[12]; end
-  assign wgt_mem_12_V_PORTA_addr = {12'd0, BANK_REG ? r_wa12 : wgt_a, 4'd0}; assign wgt_mem_12_V_PORTA_clk = ap_clk; assign wgt_mem_12_V_PORTA_din = BANK_REG ? r_wd12 : wgt_d;
-  assign wgt_mem_12_V_PORTA_en = BANK_REG ? r_ww12 : wgt_we[12]; assign wgt_mem_12_V_PORTA_we = {16{BANK_REG ? r_ww12 : wgt_we[12]}}; assign wgt_mem_12_V_PORTA_rst = 1'b0;
+  wire [15:0] ba12 = wgt_a; wire [127:0] bd12 = wgt_d; wire bw12 = wgt_we[12];
+  always @(posedge ap_clk) begin r_wa12 <= ba12; r_wd12 <= bd12; r_ww12 <= bw12; end
+  assign wgt_mem_12_V_PORTA_addr = {12'd0, BANK_REG ? r_wa12 : ba12, 4'd0}; assign wgt_mem_12_V_PORTA_clk = ap_clk; assign wgt_mem_12_V_PORTA_din = BANK_REG ? r_wd12 : bd12;
+  assign wgt_mem_12_V_PORTA_en = BANK_REG ? r_ww12 : bw12; assign wgt_mem_12_V_PORTA_we = {16{BANK_REG ? r_ww12 : bw12}}; assign wgt_mem_12_V_PORTA_rst = 1'b0;
   (* keep = "true" *) reg [15:0] r_wa13; (* keep = "true" *) reg [127:0] r_wd13; (* keep = "true" *) reg r_ww13;
-  always @(posedge ap_clk) begin r_wa13 <= wgt_a; r_wd13 <= wgt_d; r_ww13 <= wgt_we[13]; end
-  assign wgt_mem_13_V_PORTA_addr = {12'd0, BANK_REG ? r_wa13 : wgt_a, 4'd0}; assign wgt_mem_13_V_PORTA_clk = ap_clk; assign wgt_mem_13_V_PORTA_din = BANK_REG ? r_wd13 : wgt_d;
-  assign wgt_mem_13_V_PORTA_en = BANK_REG ? r_ww13 : wgt_we[13]; assign wgt_mem_13_V_PORTA_we = {16{BANK_REG ? r_ww13 : wgt_we[13]}}; assign wgt_mem_13_V_PORTA_rst = 1'b0;
+  wire [15:0] ba13 = wgt_a; wire [127:0] bd13 = wgt_d; wire bw13 = wgt_we[13];
+  always @(posedge ap_clk) begin r_wa13 <= ba13; r_wd13 <= bd13; r_ww13 <= bw13; end
+  assign wgt_mem_13_V_PORTA_addr = {12'd0, BANK_REG ? r_wa13 : ba13, 4'd0}; assign wgt_mem_13_V_PORTA_clk = ap_clk; assign wgt_mem_13_V_PORTA_din = BANK_REG ? r_wd13 : bd13;
+  assign wgt_mem_13_V_PORTA_en = BANK_REG ? r_ww13 : bw13; assign wgt_mem_13_V_PORTA_we = {16{BANK_REG ? r_ww13 : bw13}}; assign wgt_mem_13_V_PORTA_rst = 1'b0;
   (* keep = "true" *) reg [15:0] r_wa14; (* keep = "true" *) reg [127:0] r_wd14; (* keep = "true" *) reg r_ww14;
-  always @(posedge ap_clk) begin r_wa14 <= wgt_a; r_wd14 <= wgt_d; r_ww14 <= wgt_we[14]; end
-  assign wgt_mem_14_V_PORTA_addr = {12'd0, BANK_REG ? r_wa14 : wgt_a, 4'd0}; assign wgt_mem_14_V_PORTA_clk = ap_clk; assign wgt_mem_14_V_PORTA_din = BANK_REG ? r_wd14 : wgt_d;
-  assign wgt_mem_14_V_PORTA_en = BANK_REG ? r_ww14 : wgt_we[14]; assign wgt_mem_14_V_PORTA_we = {16{BANK_REG ? r_ww14 : wgt_we[14]}}; assign wgt_mem_14_V_PORTA_rst = 1'b0;
+  wire [15:0] ba14 = wgt_a; wire [127:0] bd14 = wgt_d; wire bw14 = wgt_we[14];
+  always @(posedge ap_clk) begin r_wa14 <= ba14; r_wd14 <= bd14; r_ww14 <= bw14; end
+  assign wgt_mem_14_V_PORTA_addr = {12'd0, BANK_REG ? r_wa14 : ba14, 4'd0}; assign wgt_mem_14_V_PORTA_clk = ap_clk; assign wgt_mem_14_V_PORTA_din = BANK_REG ? r_wd14 : bd14;
+  assign wgt_mem_14_V_PORTA_en = BANK_REG ? r_ww14 : bw14; assign wgt_mem_14_V_PORTA_we = {16{BANK_REG ? r_ww14 : bw14}}; assign wgt_mem_14_V_PORTA_rst = 1'b0;
   (* keep = "true" *) reg [15:0] r_wa15; (* keep = "true" *) reg [127:0] r_wd15; (* keep = "true" *) reg r_ww15;
-  always @(posedge ap_clk) begin r_wa15 <= wgt_a; r_wd15 <= wgt_d; r_ww15 <= wgt_we[15]; end
-  assign wgt_mem_15_V_PORTA_addr = {12'd0, BANK_REG ? r_wa15 : wgt_a, 4'd0}; assign wgt_mem_15_V_PORTA_clk = ap_clk; assign wgt_mem_15_V_PORTA_din = BANK_REG ? r_wd15 : wgt_d;
-  assign wgt_mem_15_V_PORTA_en = BANK_REG ? r_ww15 : wgt_we[15]; assign wgt_mem_15_V_PORTA_we = {16{BANK_REG ? r_ww15 : wgt_we[15]}}; assign wgt_mem_15_V_PORTA_rst = 1'b0;
+  wire [15:0] ba15 = wgt_a; wire [127:0] bd15 = wgt_d; wire bw15 = wgt_we[15];
+  always @(posedge ap_clk) begin r_wa15 <= ba15; r_wd15 <= bd15; r_ww15 <= bw15; end
+  assign wgt_mem_15_V_PORTA_addr = {12'd0, BANK_REG ? r_wa15 : ba15, 4'd0}; assign wgt_mem_15_V_PORTA_clk = ap_clk; assign wgt_mem_15_V_PORTA_din = BANK_REG ? r_wd15 : bd15;
+  assign wgt_mem_15_V_PORTA_en = BANK_REG ? r_ww15 : bw15; assign wgt_mem_15_V_PORTA_we = {16{BANK_REG ? r_ww15 : bw15}}; assign wgt_mem_15_V_PORTA_rst = 1'b0;
 endmodule

@@ -29,6 +29,7 @@ ZCU102에서 우리 EVTA와 AMD의 DPU(Vitis AI의 NPU IP)를 **같은 float 모
 | | 우리 EVTA 1개 `MobileNetV2TfTest` | 69.5 | 45.7 | **22 %** | 71.80 → **68.43 %** (−3.37 %p) |
 | | 우리 EVTA 4개 `MultiEVTAMobileNetV2TfTest` (`_amul`, 11-24) | 235.6 | 155 | **19 %** | 같은 bundle |
 
+- **2026-12-04: ResNet50 처리량이 DPU S와 같아졌다.** EVTA 3개 p2c2(`..._3evta_sa_amul_p2c2_dma2_379mhz_hp333_rq.bin`) 80.7 fps, EVTA 4개 2clk 77.7 fps 대 DPU S 79.9 fps다. MobileNetV2Tf는 EVTA 4개 2clk 343 fps(DPU S의 127 %)다. 1장 지연은 아직 DPU S의 2.9배다(§6.11).
 - **2026-11-25: depthwise 창 장치를 넣은 multi4(`..._4evta_sa_amul_dw_400mhz_hp304_rq.bin`)로 MobileNetV2Tf 4개 동시 287.4 fps, DPU S 270.0 fps보다 빠르다**(같은 날 `_amul` 260.1 fps; [evta_dw_unit.md](evta_dw_unit.md) §9).
 - **가동률은 우리가 같거나 높다.** 곱셈기를 놀리지 않는 효율은 뒤지지 않는다.
 - **절대 성능은 DPU가 3.3–5.5배다.** peak 차이만큼이다.
@@ -612,6 +613,49 @@ sudo /bin/sh -c "PROF_INPUT=/tmp/i8/cat_285.i8 hw_multievtax4/script/run_prof.sh
   - 같은 때 번갈아 잰 위 표가 비교 기준이다.
 - **줄어든 몫이 묶기 줄어든 몫보다 작다.** 혼자일 때 묶기는 0.5 ms 줄었지만 1장은 0.22 ms 줄었다. 묶기가 conv0의 EVTA run과 겹쳐 돌기 때문이다(§6.8).
 - **DPU와 견줄 때:** DPU 수치가 미리 int8로 만든 입력으로 잰 것인지는 확인하지 못했다(§7). 두 경우를 함께 적는다.
+
+### 6.11 2-clock GEMM, GEMM 4배(p2c2), RTL DMA 뒤 다시 잼 (2026-12-04, ubuntu2)
+
+**무엇이 바뀌었나(11-24 뒤):**
+- RTL load / store(`_dma2`, [evta_dma.md](evta_dma.md)).
+- GEMM을 EVTA 클럭의 2배에서(`_2clk`, [evta_gemm_2clk.md](evta_gemm_2clk.md)).
+- GEMM 4배(`_p2c2`, [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §10–12). EVTA 4개에는 DSP가 모자라 EVTA 3개(multi3)로 넣었다.
+
+**측정 조건:**
+- 보드가 조용할 때(새벽, 다른 사용자 없음) 판을 번갈아 2번 쟀다. 두 번의 차이는 1 % 안이다.
+- 실행 파일은 PC cross build이고 vtalib-systolic `782864f`, bundle은 11-25 컴파일러다.
+- EVTA 1개는 `_pcsysU`(`run_prof.sh -n 25`, 1장 ms), 여러 개는 `_pcsysuop`(`MULTI_RUNS` 25, `MULTI_MASK=7`로 copy 3개)로 쟀다.
+- fps = copy 수 / copy당 1장 시간이다. GOPS = 8.178 GOP × fps, 가동률 = GOPS / peak다.
+- top-1(ImageNet val 50,000) 75.29 %는 출력 byte가 같은 판의 값이다. p2c2 판은 x 제한(−127) 때문에 출력이 조금 다르다(cat 신뢰도 0.832563 대 0.832588). 50,000장은 아직 재지 않았다.
+
+| ResNet50 (torchvision) | 클럭당 op | 클럭<br>MHz | peak<br>GOPS | 1장<br>ms | fps | GOPS | 가동률<br>% | DPU S 대비<br>fps % |
+|---|---|---|---|---|---|---|---|---|
+| DPU S (B4096 1개, 1 thread) | 4,096 | 281 | 1,151 | 12.5 | 79.9 | 655 | 57 | 100 |
+| DPU T (B4096 3개) | 12,288 | 281 | 3,453 | – | 189.7 | 1,555 | 45 | 237 |
+| EVTA 1개 `_alux3_dma2` | 512 | 400 | 204.8 | 56.48 | 17.7 | 145 | 71 | 22 |
+| EVTA 1개 `_amul_dw_2clk_dma2` | 512 | 556.25 (밖 278.1) | 284.8 | 47.65 | 21.0 | 172 | 60 | 26 |
+| EVTA 1개 `_amul_dw_p2c2_dma2` | 2,048 | 391.7 | 802.2 | 36.64 | 27.3 | 223 | 28 | 34 |
+| EVTA 4개 `_amul_dw_dma2` (기본판) | 4 × 512 | 395.8 | 810.6 | 57.34 | 69.8 | 571 | 70 | 87 |
+| EVTA 4개 `_amul_dw_2clk_dma2` | 4 × 512 | 525 (밖 262.5) | 1,075 | 51.48 | 77.7 | 635 | 59 | 97 |
+| **EVTA 3개 `_amul_p2c2_dma2`** | 3 × 2,048 | 379.2 | 2,330 | 37.19 | **80.7** | **660** | 28 | **101** |
+
+| MobileNetV2 (TF-slim) | fps | DPU S 270.0 대비 % |
+|---|---|---|
+| EVTA 1개 `_amul_dw_2clk_dma2` | 97.8 (10.22 ms) | 36 |
+| EVTA 1개 `_amul_dw_p2c2_dma2` | 99.0 (10.10 ms) | 37 |
+| EVTA 4개 `_amul_dw_dma2` | 338.5 | 125 |
+| **EVTA 4개 `_amul_dw_2clk_dma2`** | **343.2** | **127** |
+| EVTA 3개 `_amul_p2c2_dma2`(DWU 없음) | 262.5 | 97 |
+
+**읽을 것**
+- **ResNet50 처리량은 DPU S와 같아졌다.** EVTA 3개 p2c2 80.7 fps, EVTA 4개 2clk 77.7 fps 대 DPU S 79.9 fps다.
+  - 11-24에는 71 %(56.6 fps)였다.
+  - DPU T(B4096 3개)에는 43 %다.
+- **격차가 남은 곳은 1장 지연과 가동률이다.**
+  - 1장 지연: DPU S 12.5 ms 대 우리 EVTA 1개 최선 36.6 ms(p2c2)로 2.9배다.
+  - 가동률: p2c2는 peak가 커졌지만 28 %다. 밖의 시간(load / store, ALU, CPU)이 남아 있기 때문이다([evta_gemm_2clk.md](evta_gemm_2clk.md) §9).
+- **EVTA 3개 p2c2는 copy당 37.19 ms로 혼자(36.64 ms)와 거의 같다.** 서로 늦추지 않는다. HP 포트 0, 1, 3을 쓰고 DDR 포트가 겹치지 않는다.
+- **MobileNetV2는 EVTA 4개 2clk가 DPU S의 127 %다.** p2c2 multi3는 DWU가 없어(DSP 부족) 97 %다.
 
 ## 7. 조건이 다른 점 (해석할 때 주의)
 

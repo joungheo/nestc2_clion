@@ -1,6 +1,8 @@
 // #### JO added (2026-12-03, docs/evta_gemm_2clk.md §6): the HLS compute RTL (the exported compute.v of a GEMM=2clk IP) with
 // gemm_2clk_bd, BRAM models and AXI read models, running a program of sim/g2sys_gen.cc; acc / out and the token counts are compared
 // with the C model's at the end. clk_f = 2 x clk_s (clk_s 4 ns). run_g2sys.sh builds it.  plusargs: dir=<generator output>
+// #### JO added (2026-12-05, docs/evta_gemm_2clk.md §10): ASYNC = 1 (xelab -generic_top): gemm_2clk_bd with gemm_2clka and the HLS
+// compute of a GEMM=2clka IP (acc latency LH); clocks from plusargs tf / ts / ph (ns; default 1.798 / 2.5 / 0.37)
 `timescale 1ns / 1ps
 
 // byte-addressed BRAM, two ports, read latency 1 or 2 (output register moves only while EN, as blk_mem_gen)
@@ -48,10 +50,22 @@ module g2_axi_rd #(parameter W = 64, parameter LN = 1024, parameter [31:0] BASE 
 endmodule
 
 module tb_g2sys;
+  parameter ASYNC = 0, LH = 9;
   localparam NWG = 16;
   reg clk_f = 0, clk_s = 0;
-  always #1 clk_f = !clk_f;
-  initial begin #1 clk_s = 1; forever #2 clk_s = !clk_s; end
+  real tf = 1.798, ts = 2.5, ph = 0.37;
+  generate if (ASYNC) begin : ck_a
+    initial begin
+      if ($value$plusargs("tf=%f", tf)) ; if ($value$plusargs("ts=%f", ts)) ; if ($value$plusargs("ph=%f", ph)) ;
+      fork
+        forever begin #(tf / 2) clk_f = !clk_f; end
+        begin #(ph) forever begin #(ts / 2) clk_s = !clk_s; end end
+      join
+    end
+  end else begin : ck_s
+    always #1 clk_f = !clk_f;
+    initial begin #1 clk_s = 1; forever #2 clk_s = !clk_s; end
+  end endgenerate
   reg rstn = 0;
   string dir;
 
@@ -132,7 +146,7 @@ module tb_g2sys;
   wire [31:0] aa_addr, ab_addr, o_addr, i_addr; wire aa_en, ab_en, o_en, i_en; wire [63:0] aa_we, ab_we; wire [15:0] o_we, i_we;
   wire [511:0] aa_din, ab_din, aa_dout, ab_dout; wire [127:0] o_din, i_din, i_dout;
   wire [31:0] w_addr [0:NWG-1]; wire w_en [0:NWG-1]; wire [127:0] w_dout [0:NWG-1];
-  gemm_2clk_bd #(.DW(12), .SW(12), .WW(11), .UB(160), .DWU(1)) g (
+  gemm_2clk_bd #(.DW(12), .SW(12), .WW(11), .UB(160), .DWU(1), .ASYNC(ASYNC), .LH(LH)) g (
     .clk(clk_s), .clk_f(clk_f), .rstn(rstn),
     .s_uop_tdata(c_uop_d), .s_uop_tvalid(c_uop_v), .s_uop_tready(c_uop_r),
     .m_done_tdata(c_done_d), .m_done_tvalid(c_done_v), .m_done_tready(c_done_r),
@@ -171,6 +185,22 @@ module tb_g2sys;
   reg [127:0] out_exp [0:4095];
   integer np, ntl, nts, fd, k, errs = 0, sent = 0, dl = 0, ds = 0, idle;
   always @(posedge clk_s) begin if (m_g2l_v) dl = dl + 1; if (m_g2s_v) ds = ds + 1; end
+  //#### JO added (2026-12-04): uop_ext writes while gemm_2clk has work (uop LOADs that did not wait, vta.cc sa_ulo / sa_uhi) and
+  //#### the clk_s cycles until gemm_2clk was last busy
+  integer uw_busy = 0, cyc = 0, last_busy = 0;
+  wire gbusy;
+  wire [1:0] gerr;
+  generate if (ASYNC) begin : gb_a
+    assign gbusy = g.ga.g.sel || g.ga.g.busy_r || g.ga.g.ibv || g.ga.g.q_rv;
+    assign gerr = g.ga.g.err;
+  end else begin : gb_s
+    assign gbusy = g.gs.g.sel || g.gs.g.busy_r || g.gs.g.ibv;
+    assign gerr = 2'b00;
+  end endgenerate
+  always @(posedge clk_s) begin
+    cyc = cyc + 1;
+    if (gbusy) begin last_busy = cyc; if (c_uop_en && c_uop_we != 0) uw_busy = uw_busy + 1; end
+  end
 
   task automatic lite_wr(input [5:0] a, input [31:0] d);
     s_awaddr <= a; s_awvalid <= 1; s_wdata <= d; s_wvalid <= 1;
@@ -210,13 +240,15 @@ module tb_g2sys;
     end
     // wait until gemm_2clk has been idle for 5000 clk_s cycles
     idle = 0;
-    while (idle < 5000) begin @(posedge clk_s); idle = (g.g.sel || g.g.busy_r || g.g.ibv) ? 0 : idle + 1; end
+    while (idle < 5000) begin @(posedge clk_s); idle = gbusy ? 0 : idle + 1; end
     for (k = 0; k < 4096; k = k + 1) begin
       if (acc.m[k] !== acc_exp[k]) begin if (errs < 8) $display("ERR acc[%0d] dut %h exp %h", k, acc.m[k], acc_exp[k]); errs = errs + 1; end
       if (out.m[k] !== out_exp[k]) begin if (errs < 8) $display("ERR out[%0d] dut %h exp %h", k, out.m[k], out_exp[k]); errs = errs + 1; end
     end
+    if (gerr != 0) begin $display("ERR gemm_2clka err %b", gerr); errs = errs + 1; end
     if (dl != ntl || ds != nts) begin $display("ERR tokens g2l %0d / %0d g2s %0d / %0d", dl, ntl, ds, nts); errs = errs + 1; end
-    $display("RESULT %s: %0d instructions, %0d entries differ -> %s", dir, np, errs, errs == 0 ? "PASS" : "FAIL");
+    $display("RESULT %s: %0d instructions, %0d entries differ -> %s (%0d cycles, %0d uop writes beside a busy GEMM)", dir, np, errs,
+             errs == 0 ? "PASS" : "FAIL", last_busy, uw_busy);
     $finish;
   end
   initial begin #50000000; $display("TIMEOUT sent %0d / %0d", sent, np); $finish; end

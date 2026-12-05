@@ -31,6 +31,7 @@ EVTA의 load / store 모듈을 HLS에서 RTL로 바꿔, DMA 행 사이의 기다
 - **순서 보장:** writer는 issuer가 g2l token을 받은 명령만 시작한다. 그래서 덮어쓰는 SRAM은 HLS 때처럼 compute가 다 쓴 자리다. l2g token은 그 명령의 마지막 SRAM 쓰기 뒤에 나간다.
 - **Vivado 연결:** `load_dma_bd.v`(`gen_load_dma_bd.py`가 만듦)가 HLS load IP와 같은 interface 이름(`m_axi_data_port`, `load_queue_V_V`, `inp_mem_V_PORTA`, `wgt_mem_<i>_V_PORTA`, `s_axi_CONTROL_BUS`, `ap_clk`, `ap_rst_n`)을 가진다. `vivado.tcl`은 `VTA_RTL_LOAD=1`이면 HLS IP 대신 이 모듈을 `load_0`으로 넣는다.
 - **빌드:** `make bin SYSTOLIC=1 ALUX=3 DMA=1 FREQ=400 ...`. 이름에 `_dma`가 붙는다. HLS IP는 같은 것을 쓴다.
+- **wgt를 포트 2개로**(2026-12-04, `LOAD2P=1`, `WP2`, `_w2`): wgt entry를 HP0(짝)과 HP3(홀)에 번갈아 읽고 두 lane이 bank마다 동시에 쓴다. 400 MHz용으로 `w_width`와 홀짝 entry가 남았는지(`a0` / `a1`)를 레지스터로 미리 계산한다(2026-12-05). [evta_gemm_2clk.md](evta_gemm_2clk.md) §9.4, [evta_gemm_2clk_code_review.md](evta_gemm_2clk_code_review.md) §11.
 
 ## 3. 시험 (`rtl/tb/tb_load_dma.sv`, `rtl/tb/run_load_dma.sh`)
 
