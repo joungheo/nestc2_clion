@@ -414,6 +414,7 @@ pe      ‾‾‾‾‾‾‾‾‾‾‾|_______|‾‾‾‾‾‾‾|_______|
 - 가장 큰 것은 conv0(packed 입력 115 × 112 × 48, 4 × 1)이다. 2, 16, 16 → 1, 8, 28(Resnet50은 1, 28, 28)로 3.03 → 2.74 ms다.
 - 다른 것은 1 × 1 conv의 tile을 좁게(2, 8, 56 → 2, 8, 28), 3 × 3 conv를 넓게(2, 8, 56 → 2, 28, 28) 하는 쪽이다.
 - 400 MHz 판(A)에서는 거의 같거나 MobileNetV2Tf가 0.05 ms 느리다. 그래서 `VTASchedules.h`는 바꾸지 않았다. 2clk 판에서는 아래 `EVTA_SCHED`로 넣는다.
+  - 2026-12-06: B 판에서 다시 찾은 값은 `VTASchedules.h`에 넣었다(§10.4). 아래 문자열은 2clk 판 기록이다.
   - Resnet50의 conv0 1, 28, 28은 입력 tile이 VTASave `getConv0Pack`의 1,024 entry를 넘어 bundle로는 넣을 수 없다. 실행할 때 `EVTA_SCHED`로만 쓴다.
 
 ```sh
@@ -666,6 +667,64 @@ B의 성능(single EVTA, GEMM 256 MAC / clk × 579.41 MHz, 최고 296.7 GOPS):
   - VGG16: weight 15 MB를 한 번 읽는 것 자체다. → wgt LOAD 포트를 더.
 - 평균 DDR 사용은 약 2 GB/s로 포트 최고(약 5 GB/s)보다 낮다. 대역폭보다 GEMM 뒤에 숨지 못하는 시간이다.
 - 순서(2026-12-05): ① schedule 다시 찾기 ② MobileNetV2 inverted residual 층 묶기 ③ STORE 포트 따로, VGG16 wgt 포트 4개.
+
+### 10.4 B 판에서 schedule 다시 찾기, `VTASchedules.h`와 기본 판 (2026-12-05 / 06)
+
+- **찾기:** B 판에서 `sched_search.py`로 5개 모델의 모든 conv 모양을 다시 찾았다.
+  - 실행 파일은 §10.2의 `EVTA_BIAS_KEEP`이 들어간 PC 빌드다(`_pcsysTB` = `build_pc_systimedB`, `SCHED_SUFFIX`).
+  - 22개 모양이 바뀌었다: Resnet50 / Resnet50Tv 8개, Resnet18 4개(3개는 Resnet50과 같은 모양), MobileNetV2Tf 11개, VGG16 2개.
+  - conv0(packed 115 × 112 × 48)은 두 Resnet50 모두 1, 8, 28이다. §9.3의 1, 28, 28과 달리 입력 tile이 924 entry라 `getConv0Pack`의 1,024 안에 든다.
+- **`EVTA_SCHED`로 검증(`vsched.sh`):** 모든 EVTA conv dump가 bundle의 schedule과 byte까지 같다.
+  - Resnet50Tv / Resnet50 212, Resnet18 80, MobileNetV2Tf / MobileNetV2 208, VGG16 52개다(MobileNetV2는 MobileNetV2Tf의 문자열).
+- **`VTASchedules.h`에 넣음(2026-12-06):** 줄마다 `was <예전 값>`을 달았다.
+  - 6개 Dir의 bundle을 `gen_calib_bundle.sh`(지금 쓰는 profile)로 다시 만들었다: Resnet18, Resnet50, Resnet50Tv, MobileNetV2, MobileNetV2Tf, VGG16.
+  - weights는 6개 모두 보드의 것과 byte까지 같다. `.cpp`는 conv 호출의 schedule 인자(`vtaCmdH` 뒤)만 다르다.
+  - 새 실행 파일(`_pcsyssch`)과 지금 실행 파일(`_pcsysbk`)의 conv dump가 6개 모두 같다. 분류와 confidence도 같다.
+  - 다시 만들지 않은 것: multi4 bundle(`gen_multi4_bundles.sh`), `MobileNetV2ValTest`. 다음에 만들 때 새 schedule이 들어간다.
+
+B 판 1장 시간(single EVTA, OMP 1, `_pcsysbk` / `_pcsyssch` 번갈아 2번, 25장씩, 평균):
+
+| 모델 | op/clk<br>MAC | GEMM 클럭<br>MHz | 최고<br>GOPS | 지금 → 새<br>ms | fps | GOPS | top-1 float → int8<br>% (%p) |
+|---|---|---|---|---|---|---|---|
+| Resnet18 | 256 | 579.4 | 296.7 | 16.84 → **16.53**<br>(−1.8 %) | 60.5 | 224 | 58.16 → 55.67<br>(−2.49) |
+| Resnet50 | 256 | 579.4 | 296.7 | 43.06 → **42.16**<br>(−2.1 %) | 23.7 | 194 | 57.50 → 52.92<br>(−4.58) |
+| Resnet50Tv | 256 | 579.4 | 296.7 | 42.19 → **41.34**<br>(−2.0 %) | 24.2 | 198 | 76.15 → 75.29<br>(−0.86) |
+| VGG16 CIFAR-10 | 256 | 579.4 | 296.7 | 4.54 → **4.54**<br>(0.0 %) | 220.3 | 139 | 86.58 → 86.41<br>(−0.17) |
+| MobileNetV2 | 256 | 579.4 | 296.7 | 8.65 → **8.37**<br>(−3.2 %) | 119.5 | 79 | 58.71 → 56.27<br>(−2.44) |
+| MobileNetV2Tf | 256 | 579.4 | 296.7 | 8.68 → **8.40**<br>(−3.2 %) | 119.0 | 78 | 71.80 → 68.43<br>(−3.37) |
+
+- fps와 GOPS는 새 schedule의 값이다. GOPS = GOP × fps(§10.1 표 아래의 GOP).
+- top-1: conv 출력이 정확도를 잰 판과 byte까지 같아 그 값이다(§0 "정확도").
+- 12-05 아침 B(§10.1)부터 보면 bias(§10.2)와 schedule로 Resnet50Tv 42.28 → 41.34, MobileNetV2Tf 8.88 → 8.40 ms(−5.4 %)다.
+
+다른 판에서 같은 schedule(기존 실행 파일에 `EVTA_SCHED`, 지금 / 새 번갈아 2번 평균):
+
+| 모델 | `_alux3_400`<br>(RTL DMA 없음)<br>ms | `_alux3_dma2_400`<br>ms | multi4 `_amul_dw_dma2_396`<br>4개 동시 images/s |
+|---|---|---|---|
+| Resnet18 | 23.28 → 23.92 | 22.53 → 22.57 | 182.9 → 182.8 |
+| Resnet50 | 62.13 → 68.39 | 57.21 → 56.95 | 69.8 → 69.6 |
+| Resnet50Tv | 61.27 → 67.53 | 56.44 → 56.14 | 70.1 → 70.4 |
+| VGG16 CIFAR-10 | 7.97 → 8.08 | 6.21 → 6.21 | 587.8 → 589.5 |
+| MobileNetV2 | 13.39 → 16.89 | 12.08 → 11.98 | – |
+| MobileNetV2Tf | 13.35 → 16.96 | 12.10 → 12.01 | 339.5 → 331.0 |
+
+- top-1은 위 표와 같다(dump가 같다).
+- RTL DMA가 없는 `_alux3_400`에서는 크게 느리다(MobileNetV2 +27 %, Resnet50 +10 %). 새 schedule은 tile이 좁은 것(예: 2, 56, 14)이 많아 짧은 DMA가 늘고, HLS load / store는 그것이 느리다.
+- RTL DMA 판(`_alux3_dma2_400`)에서는 같거나 조금 빠르다. multi4는 MobileNetV2Tf만 −2.5 %고 나머지는 흔들림 안이다.
+- **결정(2026-12-06): 기본 single 판 `SYS_BIN`을 B로 바꾼다**(`hw/script/run_all.sh`, `collect_hw_bundles.py`). 예전 기본은 `..._sa_alux3_400mhz_rq.bin`이다.
+  - 이유: 가장 빠르고, 2clk / w2u 구조로 더 키울 수 있고, 새 schedule이 맞는 판이다.
+  - 약점: B에는 ALU 확장 3이 없어 DeiT의 softmax / layer norm이 CPU로 간다(75.5 ms). DeiT는 `BIN=vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_alux3_dma2_400mhz_rq.bin`으로 잰다.
+  - DMA 없는 예전 판에서 예전 schedule로 재려면 아래 `EVTA_SCHED`(예전 값)를 준다.
+
+```sh
+# DMA 없는 예전 판(_alux3_400 등)에서 예전 schedule로 (새 bundle에)
+Resnet50TvTest / Resnet50Test: EVTA_SCHED='115,112,48,64,4,1:2,16,16;56,56,64,64,3,1:2,8,56;56,56,64,256,1,1:2,8,56;56,56,256,128,1,1:2,8,56;28,28,128,512,1,1:2,7,28;28,28,512,128,1,1:2,7,28;28,28,128,128,3,1:2,14,28;28,28,512,256,1,1:2,14,28'
+Resnet18Test:      EVTA_SCHED='115,112,48,64,4,1:2,16,16;56,56,64,64,3,1:2,8,56;28,28,128,128,3,1:2,14,28;28,28,128,256,3,2:2,14,14'
+MobileNetV2TfTest / MobileNetV2Test: EVTA_SCHED='112,112,32,16,1,1:1,16,112;112,112,96,0,3,2:2,4,56;56,56,96,32,1,1:2,14,56;56,56,144,0,3,1:1,28,56;56,56,144,32,1,1:2,14,56;28,28,32,192,1,1:2,14,28;28,28,192,0,3,1:2,28,28;28,28,192,0,3,2:2,14,14;14,14,64,384,1,1:2,14,14;14,14,96,576,1,1:2,14,14;14,14,576,0,3,2:2,7,7'
+Vgg16Cifar10Test:  EVTA_SCHED='34,32,16,64,3,1:1,16,32;16,16,64,128,3,1:2,16,16'
+```
+
+- 명령과 기록: 보드 `/home/xilinx/JO/sched/gB/`(`run_bsched.sh`, `vsched.sh`, `vsched4.sh`, `vexe.sh`, `vlist.txt`, 로그 `vsched.log`, `run400.log`, `vexe.log`).
 
 ## 11. 다음 순서
 

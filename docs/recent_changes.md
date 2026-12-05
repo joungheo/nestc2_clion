@@ -21,6 +21,13 @@
 
 ---
 
+### 2026-12-06 ubuntu2 — B 판에서 찾은 conv schedule을 `VTASchedules.h`에, single `SYS_BIN` 기본을 B로
+- **바뀐 것:** `include/Backends/VTA/VTASchedules.h` 22개 모양(Resnet18 / 50 / 50Tv, MobileNetV2 / Tf, VGG16)의 schedule. `vtabundles_xcmpl/hw/script/run_all.sh`와 `collect_hw_bundles.py`의 single `SYS_BIN` = `vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clka9_dma2_w2_403mhz_g580_rq.bin`(B, 예전 `..._sa_alux3_400mhz_rq.bin`). 결과 byte 같음, B에서 2–3 % 빠름. RTL DMA 없는 판에서는 최대 27 % 느림. DeiT는 B에 ALU 확장 3이 없어 `BIN=..._sa_alux3_dma2_400mhz_rq.bin`으로 잰다([evta_gemm_2clk.md](evta_gemm_2clk.md) §10.4).
+- **다른 쪽이 할 일:**
+  - `model-compiler 다시 빌드`(보드 `Debug2_remote`, PC `nestc-build`).
+  - `bundle 다시 생성`: Resnet18Test, Resnet50Test, Resnet50TvTest, MobileNetV2Test, MobileNetV2TfTest, Vgg16Cifar10Test(`gen_calib_bundle.sh <Dir> <지금 profile>`, weights는 그대로). ubuntu2 `hw/<Dir>`과 보드 `hw/<Dir>`의 `.cpp`는 이미 바꿨다. multi4 bundle과 MobileNetV2ValTest는 아직이다.
+  - `실행 파일 다시 빌드`: 위 Dir의 systolic build dir(보드 `build_sys*`, PC `build_pc*sys*`). 보드 `hw/<Dir>/*_pcsyssch`가 새 schedule + `EVTA_BIAS_KEEP`의 실행 파일이다.
+
 ### 2026-12-05 ubuntu2 — vtalib-systolic: conv tile마다 bias / depthwise shift 다시 LOAD하지 않기(`EVTA_BIAS_KEEP`)
 - **바뀐 것:** `vtalib-zcu102-systolic/lib/Bundle/VTABundle.cpp` `conv_kernel`: 앞 tile이 같은 bias / shift 행을 같은 acc entry에 두었으면 LOAD를 넣지 않는다. 결과 byte 같음, B 판 MobileNetV2Tf 8.81 → 8.66 ms([evta_gemm_2clk.md](evta_gemm_2clk.md) §10.2).
 - **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir: 보드 `build_sys*`, PC `build_pc*sys*`). 다시 빌드하지 않아도 결과는 같다(시간만 조금 느림).

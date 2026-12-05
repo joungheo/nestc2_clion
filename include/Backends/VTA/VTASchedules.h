@@ -60,20 +60,20 @@ convTune.ConvolutionTune_.push_back({1, 224, 224, 16, 64, 7, 7, 16, 2, 3, 2, 8,
                                      16});
 //#### JO added (2026-11-02): the same conv0 over its packed input (VTASave.cpp -vta-conv0-pack: 4 x 1 / stride 1 over
 //#### 115 x 112 x 48): input tile 19 x 16 x 3 blocks = 912 entries (half of the multi-EVTA inp SRAM is 1024)
-convTune.ConvolutionTune_.push_back({1, 115, 112, 48, 64, 4, 1, 48, 1, 0, 2, 16,
-                                     16});
-convTune.ConvolutionTune_.push_back({1, 56, 56, 64, 64, 3, 3, 64, 1, 1, 2, 8,
-                                     56});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 16, 16
+convTune.ConvolutionTune_.push_back({1, 115, 112, 48, 64, 4, 1, 48, 1, 0, 1, 8, 28});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 8, 56
+convTune.ConvolutionTune_.push_back({1, 56, 56, 64, 64, 3, 3, 64, 1, 1, 2, 28, 28});
 convTune.ConvolutionTune_.push_back({1, 56, 56, 64, 128, 1, 1, 64, 2, 0, 2, 7,
                                      28});
 //#### JO changed (2026-11-22, sched_search.py): was 2, 8, 28
 convTune.ConvolutionTune_.push_back({1, 56, 56, 64, 128, 3, 3, 64, 2, 1, 2, 7, 28});
-convTune.ConvolutionTune_.push_back({1, 28, 28, 128, 128, 3, 3, 128, 1, 1, 2,
-                                     14, 28});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 14, 28
+convTune.ConvolutionTune_.push_back({1, 28, 28, 128, 128, 3, 3, 128, 1, 1, 2, 28, 28});
 convTune.ConvolutionTune_.push_back({1, 28, 28, 128, 256, 1, 1, 128, 2, 0, 2, 7,
                                      14});
-convTune.ConvolutionTune_.push_back({1, 28, 28, 128, 256, 3, 3, 128, 2, 1, 2,
-                                     14, 14});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 14, 14
+convTune.ConvolutionTune_.push_back({1, 28, 28, 128, 256, 3, 3, 128, 2, 1, 2, 7, 14});
 convTune.ConvolutionTune_.push_back({1, 14, 14, 256, 256, 3, 3, 256, 1, 1, 2,
                                      14, 14});
 convTune.ConvolutionTune_.push_back({1, 14, 14, 256, 512, 3, 3, 256, 2, 0, 2, 7,
@@ -95,16 +95,21 @@ convTune.ConvolutionTune_.push_back({1, 7, 7, 512, 512, 3, 3, 512, 1, 1, 2, 7,
 //#### the vtalib fix of the dummy-padded tiles (vtalib 020d041); with it and the systolic vtalib's minimum tile 1 (EVTA_MIN_TILE)
 //#### VGG16 EVTA 13.3 -> 7.0 ms, dumps identical.
 convTune.ConvolutionTune_.push_back({1, 56, 56, 64, 64, 1, 1, 64, 1, 0, 2, 8, 56});
-convTune.ConvolutionTune_.push_back({1, 56, 56, 64, 256, 1, 1, 64, 1, 0, 2, 8, 56});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 8, 56
+convTune.ConvolutionTune_.push_back({1, 56, 56, 64, 256, 1, 1, 64, 1, 0, 2, 4, 28});
 convTune.ConvolutionTune_.push_back({1, 56, 56, 256, 64, 1, 1, 256, 1, 0, 2, 8, 56});
-convTune.ConvolutionTune_.push_back({1, 56, 56, 256, 128, 1, 1, 256, 1, 0, 2, 8, 56});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 8, 56
+convTune.ConvolutionTune_.push_back({1, 56, 56, 256, 128, 1, 1, 256, 1, 0, 2, 14, 14});
 convTune.ConvolutionTune_.push_back({1, 56, 56, 128, 128, 3, 3, 128, 2, 1, 2, 7, 28});
-convTune.ConvolutionTune_.push_back({1, 28, 28, 128, 512, 1, 1, 128, 1, 0, 2, 7, 28});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 7, 28
+convTune.ConvolutionTune_.push_back({1, 28, 28, 128, 512, 1, 1, 128, 1, 0, 2, 2, 28});
 //#### JO changed (2026-11-22, sched_search.py): was 2, 7, 28
 convTune.ConvolutionTune_.push_back({1, 56, 56, 256, 512, 1, 1, 256, 2, 0, 2, 2, 28});
-convTune.ConvolutionTune_.push_back({1, 28, 28, 512, 128, 1, 1, 512, 1, 0, 2, 7, 28});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 7, 28
+convTune.ConvolutionTune_.push_back({1, 28, 28, 512, 128, 1, 1, 512, 1, 0, 2, 28, 7});
 //#### JO changed (2026-11-22, sched_search.py): was 2, 7, 28
-convTune.ConvolutionTune_.push_back({1, 28, 28, 512, 256, 1, 1, 512, 1, 0, 2, 14, 28});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 14, 28
+convTune.ConvolutionTune_.push_back({1, 28, 28, 512, 256, 1, 1, 512, 1, 0, 2, 14, 7});
 convTune.ConvolutionTune_.push_back({1, 28, 28, 256, 256, 3, 3, 256, 2, 1, 2, 7, 14});
 //#### JO changed (2026-11-22, sched_search.py): was 2, 7, 14
 convTune.ConvolutionTune_.push_back({1, 14, 14, 256, 1024, 1, 1, 256, 1, 0, 2, 14, 14});
@@ -118,9 +123,11 @@ convTune.ConvolutionTune_.push_back({1, 7, 7, 512, 2048, 1, 1, 512, 1, 0, 2, 7, 
 convTune.ConvolutionTune_.push_back({1, 14, 14, 1024, 2048, 1, 1, 1024, 2, 0, 2, 7, 7});
 convTune.ConvolutionTune_.push_back({1, 7, 7, 2048, 512, 1, 1, 2048, 1, 0, 2, 7, 7});
 //#### JO changed (2026-11-22, sched_search.py): was 2, 16, 32
-convTune.ConvolutionTune_.push_back({1, 34, 32, 16, 64, 3, 1, 16, 1, 0, 1, 16, 32});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 1, 16, 32
+convTune.ConvolutionTune_.push_back({1, 34, 32, 16, 64, 3, 1, 16, 1, 0, 1, 16, 8});
 convTune.ConvolutionTune_.push_back({1, 32, 32, 64, 64, 3, 3, 64, 1, 1, 2, 8, 32});
-convTune.ConvolutionTune_.push_back({1, 16, 16, 64, 128, 3, 3, 64, 1, 1, 2, 16, 16});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 16, 16
+convTune.ConvolutionTune_.push_back({1, 16, 16, 64, 128, 3, 3, 64, 1, 1, 2, 4, 16});
 //#### JO changed (2026-11-22, sched_search.py): was 2, 16, 16
 convTune.ConvolutionTune_.push_back({1, 16, 16, 128, 128, 3, 3, 128, 1, 1, 2, 8, 16});
 convTune.ConvolutionTune_.push_back({1, 8, 8, 128, 256, 3, 3, 128, 1, 1, 2, 8, 8});
@@ -153,29 +160,35 @@ convTune.ConvolutionTune_.push_back({1, 18, 11, 64, 208, 1, 1, 64, 1, 0, 2, 9, 1
 //#### JO changed (2026-11-22, sched_search.py): was 1, 16, 56
 // convTune.ConvolutionTune_.push_back({1, 112, 112, 32, 16, 1, 1, 32, 1, 0, 1, 14, 112});
 //#### JO changed (2026-11-24, sched_search.py with 4 copies at once on multi4, docs/evta_sched_search.md 5): was 1, 14, 112
-convTune.ConvolutionTune_.push_back({1, 112, 112, 32, 16, 1, 1, 32, 1, 0, 1, 16, 112});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 1, 16, 112
+convTune.ConvolutionTune_.push_back({1, 112, 112, 32, 16, 1, 1, 32, 1, 0, 1, 56, 28});
 //#### JO changed (2026-11-22, sched_search.py): was 2, 16, 28
 // convTune.ConvolutionTune_.push_back({1, 112, 112, 16, 96, 1, 1, 16, 1, 0, 2, 8, 112});
 //#### JO changed (2026-11-24, sched_search.py with 4 copies at once on multi4, docs/evta_sched_search.md 5): was 2, 8, 112
 convTune.ConvolutionTune_.push_back({1, 112, 112, 16, 96, 1, 1, 16, 1, 0, 2, 2, 112});
 //#### JO changed (2026-11-22, sched_search.py): was 2, 8, 56
-convTune.ConvolutionTune_.push_back({1, 56, 56, 96, 32, 1, 1, 96, 1, 0, 2, 14, 56});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 14, 56
+convTune.ConvolutionTune_.push_back({1, 56, 56, 96, 32, 1, 1, 96, 1, 0, 2, 56, 14});
 //#### JO changed (2026-11-22, sched_search.py): was 1, 8, 56
 convTune.ConvolutionTune_.push_back({1, 56, 56, 32, 144, 1, 1, 32, 1, 0, 1, 4, 56});
 //#### JO changed (2026-11-22, sched_search.py): was 2, 8, 56
-convTune.ConvolutionTune_.push_back({1, 56, 56, 144, 32, 1, 1, 144, 1, 0, 2, 14, 56});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 14, 56
+convTune.ConvolutionTune_.push_back({1, 56, 56, 144, 32, 1, 1, 144, 1, 0, 2, 56, 14});
 //#### JO changed (2026-11-22, sched_search.py): was 2, 14, 28
 convTune.ConvolutionTune_.push_back({1, 28, 28, 144, 32, 1, 1, 144, 1, 0, 2, 28, 28});
 //#### JO changed (2026-11-22, sched_search.py): was 2, 7, 28
-convTune.ConvolutionTune_.push_back({1, 28, 28, 32, 192, 1, 1, 32, 1, 0, 2, 14, 28});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 14, 28
+convTune.ConvolutionTune_.push_back({1, 28, 28, 32, 192, 1, 1, 32, 1, 0, 2, 4, 28});
 //#### JO changed (2026-11-22, sched_search.py): was 2, 14, 28
 convTune.ConvolutionTune_.push_back({1, 28, 28, 192, 32, 1, 1, 192, 1, 0, 2, 28, 28});
 convTune.ConvolutionTune_.push_back({1, 14, 14, 192, 64, 1, 1, 192, 1, 0, 2, 14, 14});
-convTune.ConvolutionTune_.push_back({1, 14, 14, 64, 384, 1, 1, 64, 1, 0, 2, 14, 14});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 14, 14
+convTune.ConvolutionTune_.push_back({1, 14, 14, 64, 384, 1, 1, 64, 1, 0, 2, 7, 7});
 convTune.ConvolutionTune_.push_back({1, 14, 14, 384, 64, 1, 1, 384, 1, 0, 2, 14, 14});
 convTune.ConvolutionTune_.push_back({1, 14, 14, 384, 96, 1, 1, 384, 1, 0, 2, 14, 14});
 //#### JO changed (2026-11-22, sched_search.py): was 2, 7, 14
-convTune.ConvolutionTune_.push_back({1, 14, 14, 96, 576, 1, 1, 96, 1, 0, 2, 14, 14});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 14, 14
+convTune.ConvolutionTune_.push_back({1, 14, 14, 96, 576, 1, 1, 96, 1, 0, 2, 7, 7});
 convTune.ConvolutionTune_.push_back({1, 14, 14, 576, 96, 1, 1, 576, 1, 0, 2, 14, 14});
 convTune.ConvolutionTune_.push_back({1, 7, 7, 576, 160, 1, 1, 576, 1, 0, 2, 7, 7});
 convTune.ConvolutionTune_.push_back({1, 7, 7, 160, 960, 1, 1, 160, 1, 0, 2, 7, 7});
@@ -188,12 +201,17 @@ convTune.ConvolutionTune_.push_back({1, 7, 7, 320, 1280, 1, 1, 320, 1, 0, 2, 7, 
 // convTune.ConvolutionTune_.push_back({1, 112, 112, 32, 0, 3, 3, 32, 1, 1, 2, 14, 56});
 //#### JO changed (2026-11-24, sched_search.py with 4 copies at once on multi4, docs/evta_sched_search.md 5): was 2, 14, 56
 convTune.ConvolutionTune_.push_back({1, 112, 112, 32, 0, 3, 3, 32, 1, 1, 2, 4, 112});
-convTune.ConvolutionTune_.push_back({1, 112, 112, 96, 0, 3, 3, 96, 2, 0, 2, 4, 56});
-convTune.ConvolutionTune_.push_back({1, 56, 56, 144, 0, 3, 3, 144, 1, 1, 1, 28, 56});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 4, 56
+convTune.ConvolutionTune_.push_back({1, 112, 112, 96, 0, 3, 3, 96, 2, 0, 2, 2, 28});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 1, 28, 56
+convTune.ConvolutionTune_.push_back({1, 56, 56, 144, 0, 3, 3, 144, 1, 1, 1, 4, 28});
 convTune.ConvolutionTune_.push_back({1, 56, 56, 144, 0, 3, 3, 144, 2, 0, 1, 14, 28});
-convTune.ConvolutionTune_.push_back({1, 28, 28, 192, 0, 3, 3, 192, 1, 1, 2, 28, 28});
-convTune.ConvolutionTune_.push_back({1, 28, 28, 192, 0, 3, 3, 192, 2, 0, 2, 14, 14});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 28, 28
+convTune.ConvolutionTune_.push_back({1, 28, 28, 192, 0, 3, 3, 192, 1, 1, 2, 7, 14});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 14, 14
+convTune.ConvolutionTune_.push_back({1, 28, 28, 192, 0, 3, 3, 192, 2, 0, 2, 2, 14});
 convTune.ConvolutionTune_.push_back({1, 14, 14, 384, 0, 3, 3, 384, 1, 1, 2, 14, 14});
 convTune.ConvolutionTune_.push_back({1, 14, 14, 576, 0, 3, 3, 576, 1, 1, 2, 14, 14});
-convTune.ConvolutionTune_.push_back({1, 14, 14, 576, 0, 3, 3, 576, 2, 0, 2, 7, 7});
+//#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 7, 7
+convTune.ConvolutionTune_.push_back({1, 14, 14, 576, 0, 3, 3, 576, 2, 0, 1, 7, 7});
 convTune.ConvolutionTune_.push_back({1, 7, 7, 960, 0, 3, 3, 960, 1, 1, 2, 7, 7});

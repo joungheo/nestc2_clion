@@ -306,7 +306,9 @@ sudo cp /home/xilinx/JO/npuprg/bit/<목적>_<YYMMDD>/vtahw_<dir>.bin /lib/firmwa
 
 - **HLS GEMM:** `vtahw_zcu102_1x16_i8w8a32_16_16_19_18_380mhz.bin`(10-28, `BIN` 기본). `vta/vtalib` 실행 파일(`build`, `build_prof`, `build_timed`)용.
 - **systolic, single EVTA:** 가장 최근은 `..._sa_alux3_400mhz_rq.bin`(11-15)이다. 모든 기능(requantize, bias reset, ALU 확장 1~3단계)이 들어 있다.
-  - `SYS_BIN` 기본은 2026-11-22부터 이 판이다(그 전 `..._sa_400mhz_rq.bin`, ALU 확장 없음). 옛 판은 `BIN=`으로 준다.
+  - `SYS_BIN` 기본은 2026-11-22 ~ 12-05 이 판이었다(그 전 `..._sa_400mhz_rq.bin`, ALU 확장 없음). 옛 판은 `BIN=`으로 준다.
+  - **2026-12-06부터 `SYS_BIN` 기본은 2-clock 기준판 B** `..._sa_amul_dw_2clka9_dma2_w2_403mhz_g580_rq.bin`(EVTA 403 / GEMM 580 MHz, RTL DMA, wgt HP 2개; [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.1, §10.4).
+    CNN은 가장 빠르다. ALU 확장 3이 없어 DeiT는 `BIN=..._sa_alux3_dma2_400mhz_rq.bin`(RTL DMA + ALU 확장 3)으로 잰다.
   - `..._sa_amul_400mhz_rq.bin`(11-23): ALU 확장 중 MUL immediate만(`_amul`, avgpool on EVTA). MobileNetV2가 `_alux3`보다 0.26 ms 느리다.
   - `..._sa_amul_bc_400mhz_rq2.bin`(11-24): `_amul` + broadcast vector 연산 II 1(`_amul_bc`). CNN 다섯 모델은 `_alux3`와 같은 시간, LUT 45.0k(`_alux3` 69.8k). DeiT 확장 연산은 없다.
     `rq2`는 고쳐서 다시 합성한 두 번째 판이다. 첫 판 `..._sa_amul_bc_400mhz_rq.bin`은 depthwise가 틀려 쓰지 않는다.
@@ -793,7 +795,8 @@ sudo /bin/sh -c "BIN=<file in /lib/firmware> hw/script/run_all.sh Resnet18Test" 
 - `<file in /lib/firmware>`: `<bin>`. 보드에서 `ls /lib/firmware | grep vtahw`로 본다. 예:
   - `vtahw_zcu102_1x16_i8w8a32_16_16_19_18_380mhz.bin`: HLS GEMM 380 MHz(`BIN` 기본)
   - `vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_400mhz_rq.bin`: systolic 400 MHz, requantize(11-21까지 `SYS_BIN` 기본)
-  - `vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_alux3_400mhz_rq.bin`: 위 + ALU 확장 3단계(DeiT layer norm / softmax on EVTA). 11-22부터 `SYS_BIN` 기본
+  - `vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_alux3_400mhz_rq.bin`: 위 + ALU 확장 3단계(DeiT layer norm / softmax on EVTA). 11-22 ~ 12-05 `SYS_BIN` 기본
+  - `vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clka9_dma2_w2_403mhz_g580_rq.bin`: 2-clock 기준판 B. 12-06부터 `SYS_BIN` 기본
   - `vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_400mhz_rq.bin`: EVTA 4개(hw_multievtax4/)
 
 출력 예: `hw/result/results.txt`에 Dir마다 한 줄씩 남는다.

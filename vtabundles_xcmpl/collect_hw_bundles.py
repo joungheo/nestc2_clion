@@ -116,7 +116,11 @@ RUN_ALL_HDR = r'''#### JO added (2026-11-04): what this run is, at the start of 
 ####     (fd1a93b set it in hw/script/run_all.sh by hand only, so the next collect wrote the old one back)
 SYS_BINS = {
     #'single': 'vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_400mhz_rq.bin',
-    'single': 'vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_alux3_400mhz_rq.bin',
+    #'single': 'vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_alux3_400mhz_rq.bin',
+    #### JO changed (2026-12-06): single = the 2-clock baseline B (EVTA 403 / GEMM 580 MHz, RTL DMA, wgt over 2 HP ports;
+    #### docs/evta_gemm_2clk.md 10.1, 10.4). No ALU extension 3: DeiT's softmax / layer norm run on the CPU there (75.5 ms);
+    #### DeiT with them on the EVTA: BIN=..._sa_alux3_dma2_400mhz_rq.bin
+    'single': 'vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clka9_dma2_w2_403mhz_g580_rq.bin',
     #### JO changed (2026-11-24): multi4 = the ALU MUL immediate build, HP ports 321.7 MHz (docs/evta_isa_ext.md 5)
     #'multievtax4': 'vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_400mhz_rq.bin',
     #### JO changed (2026-11-26): + the depthwise window unit (_dw, HP 304.3 MHz; docs/evta_dw_unit.md 9)
