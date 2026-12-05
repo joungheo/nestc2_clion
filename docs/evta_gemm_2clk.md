@@ -622,10 +622,55 @@ B의 성능(single EVTA, GEMM 256 MAC / clk × 579.41 MHz, 최고 296.7 GOPS):
 - 만드는 명령(B): `make ip bin SYSTOLIC=1 ALUMUL=1 DWU=1 DMA=2 LOAD2P=1 GEMM=2clka ACCLAT=9 FREQ=403 GFREQ=580 IMPL_STRATEGY=Performance_ExplorePostRoutePhysOpt`, `VTA_FENCE_EDGE=1`. 출력 이름에 `_rq`를 붙여 `/lib/firmware`에 둔다. 실행 파일은 2clk 판과 같다(vtalib-systolic, `_pcsys*`).
 - 남은 일: bias LOAD를 GEMM과 겹치기. 다리는 HLS를 멈출 수 없어 고리가 차면 안 된다. 그래서 bias 쓰기는 따로 길이 필요하다(HLS가 stream으로 넘기고 RTL이 빈 포트 cycle에 쓰기).
 
+### 10.2 bias를 tile마다 다시 LOAD하지 않기 (`EVTA_BIAS_KEEP`, 2026-12-05)
+
+- 왜: GEMM을 더 빠르게 해도 compute 모듈 안의 bias(acc) LOAD는 그대로 남는다. RTL로 겹치기(§10.1 끝) 전에 소프트웨어로 줄일 수 있는 만큼 줄였다.
+- 바꾼 것(vtalib-systolic `VTABundle.cpp` `conv_kernel`, `accKeepHit`):
+  - bias reset의 bias LOAD와 depthwise의 shift LOAD는 tile마다 같은 DRAM 행을 같은 acc entry로 다시 LOAD했다(필터 묶음이 하나이고 tile 크기가 같을 때).
+  - 이제 EVTA·thread·종류마다 마지막 LOAD(버퍼, offset, 행 수, acc 주소)를 기억하고 같으면 LOAD를 넣지 않는다.
+  - 그 사이에 이 entry를 쓰는 것은 없다. tile GEMM은 `biasAt` 아래에, shift / residual Y / pool 결과는 그 뒤에 쓴다.
+  - 기억은 conv 호출의 첫 tile(offset 0, 0)과 출력 LUT LOAD(acc 0..15)에서 지운다. depthwise shift는 multiplied add(Y가 `afterBias`에서 시작)일 때 늘 LOAD한다.
+  - `EVTA_BIAS_KEEP=0`이면 예전처럼 tile마다 LOAD한다. 필터 묶음이 여럿인 conv는 묶음마다 bias가 달라 그대로 LOAD한다.
+- 보드(B 판, `_pcsysbk` 실행 파일 하나로 `EVTA_BIAS_KEEP=0` / `1`):
+  - 7개 모델 conv dump 1,267개가 byte까지 같다. 분류와 confidence도 같다.
+  - 시간은 번갈아 2번(100장씩) 잰 평균이다.
+
+| 모델 | 끔<br>ms | 켬<br>ms | 차이<br>ms | top-1 float → int8<br>% (%p) |
+|---|---|---|---|---|
+| Resnet18 | 16.90 | 16.84 | −0.06 | 58.16 → 55.67<br>(−2.49) |
+| Resnet50 | 43.10 | 43.00 | −0.10 | 57.50 → 52.92<br>(−4.58) |
+| Resnet50Tv | 42.28 | 42.16 | −0.11 | 76.15 → 75.29<br>(−0.86) |
+| VGG16 CIFAR-10 | 4.56 | 4.56 | 0.00 | 86.58 → 86.41<br>(−0.17) |
+| MobileNetV2 | 8.79 | 8.64 | −0.15 | 58.71 → 56.27<br>(−2.44) |
+| MobileNetV2Tf | 8.81 | 8.66 | −0.15 | 71.80 → 68.43<br>(−3.37) |
+| DeiT-tiny | 75.69 | 75.53 | −0.17 | 62.41 → 60.50<br>(−1.91) |
+
+- 비용 모델이 본 남은 bias 몫(0.06–0.26 ms)과 맞는다. MobileNetV2는 depthwise shift LOAD도 빠져 가장 크다(−1.7 %).
+
+### 10.3 GEMM이 2배 빨라지면 밖에서 무엇이 남나 (비용 모델, 2026-12-05)
+
+- 2clk 판 dump(`build/g2clk/runsim_g2`)를 B의 클럭(403 / 579 MHz)과 wgt HP 2개로 돌리고, GEMM 시간을 반으로 둔 것(H)에서 하나씩 0으로 했다. EVTA run 합, CPU 시간 빼고.
+
+| H에서 0으로 | Resnet18<br>ms | Resnet50Tv<br>ms | VGG16<br>ms | MobileNetV2Tf<br>ms | DeiT<br>ms |
+|---|---|---|---|---|---|
+| H 그대로 | 8.38 | 23.68 | 2.20 | 5.17 | 6.92 |
+| uop + bias LOAD | −0.39 | −0.64 | −0.04 | −0.29 | −0.24 |
+| inp LOAD | −0.06 | −1.27 | −0.01 | −0.48 | −0.18 |
+| wgt LOAD | −0.07 | −0.95 | −0.62 | −0.20 | −0.42 |
+| out STORE | −0.26 | −1.35 | −0.03 | −1.00 | −1.01 |
+| inp + wgt + STORE | −0.38 | −3.61 | −0.66 | −1.75 | −1.65 |
+
+- 1장의 byte로 보면 모델마다 다르다.
+  - Resnet50Tv: inp를 30 MB 읽어 출력(10.5 MB)의 2.9배다. filter 묶음마다 입력을 다시 읽고 tile 경계를 다시 읽는다. → schedule로 줄인다.
+  - MobileNetV2Tf / DeiT: STORE byte는 출력 크기 그대로(6.7 MB)다. run이 많아(60 / 98개) run 끝 STORE가 겹치지 못한다. → 층 묶기(inverted residual)나 STORE 포트.
+  - VGG16: weight 15 MB를 한 번 읽는 것 자체다. → wgt LOAD 포트를 더.
+- 평균 DDR 사용은 약 2 GB/s로 포트 최고(약 5 GB/s)보다 낮다. 대역폭보다 GEMM 뒤에 숨지 못하는 시간이다.
+- 순서(2026-12-05): ① schedule 다시 찾기 ② MobileNetV2 inverted residual 층 묶기 ③ STORE 포트 따로, VGG16 wgt 포트 4개.
+
 ## 11. 다음 순서
 
 0. multi4 2clk: HP 포트를 따로 클럭에(`hp_split`을 FREQ와 떼기) 두고 다시 빌드, 보드가 조용할 때 fps 다시 재기.
 1. 600 MHz에 가깝게: `sa_dw` 창 → 곱, `sa_ctrl` FIFO 포인터 → LUT RAM WE에 레지스터.
-2. ~~밖을 400 MHz로(§7 ①).~~ 2026-12-05 B(403 / 579 MHz, §10.1)로 했다. 남은 것: bias LOAD를 GEMM과 겹치기(HLS → RTL 따로 쓰는 길).
+2. ~~밖을 400 MHz로(§7 ①).~~ 2026-12-05 B(403 / 579 MHz, §10.1)로 했다. 남은 것: bias LOAD를 GEMM과 겹치기(HLS → RTL 따로 쓰는 길). 소프트웨어 쪽(tile마다 다시 LOAD 안 하기)은 §10.2에서 했다.
 3. ALU를 RTL로 `clk_f`에(§7 ②), 또는 ALU 확장(`_alux3`)을 더해 DeiT도.
 4. p2c2(GEMM 4배)와 합치기: DSP 최대 약 644 MHz라 p2c2 배열은 556 MHz가 어렵다.

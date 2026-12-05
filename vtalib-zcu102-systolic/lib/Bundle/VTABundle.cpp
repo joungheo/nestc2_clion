@@ -925,6 +925,30 @@ static bool evtaBiasReset() {
   }
   return on;
 }
+//#### JO added (2026-12-05, EVTA_BIAS_KEEP): the bias (bias reset) and depthwise shift entries a conv tile LOADs into acc
+//#### stay there for the next tile of the same call when the next tile LOADs the same DRAM rows to the same acc entries
+//#### (one filter group, same tile size): nothing between writes them (the tile GEMMs write below biasAt, the shift /
+//#### residual Y / pooled area lie after them). One record per EVTA, thread and kind; cleared at a call's first tile
+//#### (offset 0, 0) and by the output LUT LOAD into acc 0..15. EVTA_BIAS_KEEP=0: LOAD every tile as before.
+struct AccKeep {
+  const void *buf;
+  uint32_t off, n, sram;
+};
+static AccKeep gAccKeep[4][4][2];   // [idEVTA][thread][0 bias, 1 dw shift]
+static bool evtaBiasKeep() {
+  static const bool on = !getenv("EVTA_BIAS_KEEP") || atoi(getenv("EVTA_BIAS_KEEP")) != 0;
+  return on;
+}
+static void accKeepClear(uint32_t idEVTA) { memset(gAccKeep[idEVTA & 3], 0, sizeof(gAccKeep[0])); }
+// true: the entries already hold these rows (skip the LOAD); else records them (the caller LOADs)
+static bool accKeepHit(uint32_t idEVTA, uint32_t thread, int kind, const void *buf, uint32_t off, uint32_t n,
+                       uint32_t sram) {
+  if (!evtaBiasKeep() || thread >= 4) return false;
+  AccKeep &k = gAccKeep[idEVTA & 3][thread][kind];
+  if (k.buf == buf && k.off == off && k.n == n && k.sram == sram) return true;
+  k = {buf, off, n, sram};
+  return false;
+}
 //#### JO added (2026-11-04): declared here: this file includes vta/vtalib's runtime.h (not this copy's include/zcu102/vta/runtime.h,
 //#### where it is declared); defined in this copy's lib/zcu102/api.cc
 extern "C" void VTARequant(VTACommandHandle cmd, int en, int round, int shift, int lo, int hi);
@@ -1540,6 +1564,8 @@ void conv_kernel(uint32_t sizeOutTileH,
   //#### (overwritten by the tiles below) and one LUTSET of 16 steps
   //#### JO changed (2026-11-14): the table of the epilogue (ConvEpi T; VTASetOutputLut is one too)
   // const bool outLut = gOutLut && !res && !pool && !dw;
+  //#### JO added (2026-12-05, EVTA_BIAS_KEEP): a call's first tile and the LUT LOAD (acc 0..15) forget the kept entries
+  if ((outputHOffset == 0 && outputWOffset == 0) || (res && res->T)) accKeepClear(idEVTA);
   if (res && res->T) {
     VTALoadBuffer2D(vtaCmdH, (int32_t *)outLutBuffer(res->T), 0, 16, 1, 16 * 16, 0, 0, 0, 0, 0, 3);
     pushAlu(vtaCmdH, idEVTA, 0, 0, 16, VTA_ALUX_LUTSET, 1, 0);
@@ -1624,9 +1650,11 @@ void conv_kernel(uint32_t sizeOutTileH,
         //#### JO changed (2026-12-02): biasRep4: the 4 copies of each block (biasAt, biasRep4)
         const uint32_t R = rep4 ? 4 : 1;
         uint32_t sram_offset = outputSramBaseAddr + biasAt;
-        VTALoadBuffer2D(vtaCmdH, (int32_t *)vta_bias_buf,
-                        R * (filterIdx * nVirtualThread * nFilterinLoop + threadIdx * nFilterinLoop),
-                        R * nFilterinLoop, 1, 16 * R * nFilterinLoop, 0, 0, 0, 0, sram_offset, 3);
+        const uint32_t bOff = R * (filterIdx * nVirtualThread * nFilterinLoop + threadIdx * nFilterinLoop);
+        //#### JO changed (2026-12-05, EVTA_BIAS_KEEP): not when the previous tile left the same rows there
+        if (!accKeepHit(idEVTA, threadIdx, 0, vta_bias_buf, bOff, R * nFilterinLoop, sram_offset))
+          VTALoadBuffer2D(vtaCmdH, (int32_t *)vta_bias_buf, bOff,
+                          R * nFilterinLoop, 1, 16 * R * nFilterinLoop, 0, 0, 0, 0, sram_offset, 3);
         pushBiasReset(vtaCmdH, idEVTA, outputSramBaseAddr, sram_offset, T, nFilterinLoop, R);
         if (tokIn) VTADepPush(vtaCmdH, 2, 1);   //#### JO: tokIn (2026-11-16, EVTA_LOAD_AHEAD)
         continue;
@@ -1972,8 +2000,10 @@ void conv_kernel(uint32_t sizeOutTileH,
       if (dw) {
         const uint32_t T = KS;   //#### JO: KS (2026-11-29)
         const uint32_t shiftSram = outputSramBaseAddr + afterBias;   //#### JO: afterBias (2026-12-02)
-        VTALoadBuffer2D(vtaCmdH, dw->shift, filterIdx * nVirtualThread * nFilterinLoop + threadIdx * nFilterinLoop,
-                        nFilterinLoop, 1, 16 * nFilterinLoop, 0, 0, 0, 0, shiftSram, 3);
+        const uint32_t sOff = filterIdx * nVirtualThread * nFilterinLoop + threadIdx * nFilterinLoop;
+        //#### JO: EVTA_BIAS_KEEP (2026-12-05); not with the multiplied add (its Y starts at afterBias too)
+        if ((res && res->madd) || !accKeepHit(idEVTA, threadIdx, 1, dw->shift, sOff, nFilterinLoop, shiftSram))
+          VTALoadBuffer2D(vtaCmdH, dw->shift, sOff, nFilterinLoop, 1, 16 * nFilterinLoop, 0, 0, 0, 0, shiftSram, 3);
         if (evtaRequant()) {
           VTARequant(vtaCmdH, 1, 0, 0, dw->lo, dw->hi);
           pushDwShr(vtaCmdH, idEVTA, outputSramBaseAddr, shiftSram, T, nFilterinLoop);

@@ -986,6 +986,7 @@ diff -r /tmp/dumpA /tmp/dumpB && echo same; sudo rm -rf /tmp/dumpA /tmp/dumpB   
 | `EVTA_ALU_INP=0` | 1 | systolic: layer norm / softmax의 int8 입력을 inp + identity GEMM 대신 int32로 acc에 |
 | `EVTA_AVGPOOL=0` | 1 | systolic: `avgpool_evta`를 끄고 CPU avgpool |
 | `EVTA_LOAD_AHEAD` | 2 | systolic: 다음 filter group / tile의 LOAD를 앞당김. `0` 끔, `2`는 1x1 conv 상주 weight 재LOAD도 생략([evta_load_ahead_guide.md](evta_load_ahead_guide.md)) |
+| `EVTA_BIAS_KEEP=0` | 1 | systolic: conv tile마다 bias(bias reset) / depthwise shift를 다시 LOAD. 기본은 앞 tile이 같은 것을 같은 acc entry에 두었으면 생략([evta_gemm_2clk.md](evta_gemm_2clk.md) §10.2) |
 | `EVTA_CONV_BURST=0` | 1 | systolic: conv DMA를 길게 묶는 것을 끔 |
 | `EVTA_1X1_XINNER=0` | 1 | systolic: 1x1 conv GEMM uop를 옛 순서(줄 y가 안쪽)로. 기본은 x가 안쪽(이웃 step이 dst+1): 픽셀 2개 GEMM 실험용, 결과·시간 같음(2026-11-29) |
 | `EVTA_ACC_KMOD=M`, `EVTA_ACC_KRES=R` | 0, M/2 | systolic: conv의 acc / out에서 filter block 사이 간격 KS를 tile 크기 T 이상이면서 KS % M == R인 값으로(채널 묶기 GEMM의 bank 배치: 채널 2개 `2`, 픽셀 2 × 채널 2 `4`). 결과·시간 같음(2026-11-29, [evta_gemm_scaling.md](evta_gemm_scaling.md)) |

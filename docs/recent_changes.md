@@ -21,6 +21,10 @@
 
 ---
 
+### 2026-12-05 ubuntu2 — vtalib-systolic: conv tile마다 bias / depthwise shift 다시 LOAD하지 않기(`EVTA_BIAS_KEEP`)
+- **바뀐 것:** `vtalib-zcu102-systolic/lib/Bundle/VTABundle.cpp` `conv_kernel`: 앞 tile이 같은 bias / shift 행을 같은 acc entry에 두었으면 LOAD를 넣지 않는다. 결과 byte 같음, B 판 MobileNetV2Tf 8.81 → 8.66 ms([evta_gemm_2clk.md](evta_gemm_2clk.md) §10.2).
+- **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir: 보드 `build_sys*`, PC `build_pc*sys*`). 다시 빌드하지 않아도 결과는 같다(시간만 조금 느림).
+
 ### 2026-12-05 ubuntu2 — 2-clock GEMM 기준판 B: EVTA 403 / GEMM 580 MHz 비동기(`GEMM=2clka`), wgt LOAD HP 2개(`LOAD2P=1`)
 - **바뀐 것:** 새 RTL `gemm_2clka.v`(두 클럭 다리), `load_dma.v` `WP2`(+ `load_dma2p_bd.v`), `vta.cc` `VTA_ACC_LAT` / uop LOAD가 겹치지 않으면 GEMM을 기다리지 않음, systolic Makefile `GEMM=2clka GFREQ= ACCLAT=`, `LOAD2P=1`, `vivado.tcl` `VTA_GEMM_ASYNC` / `VTA_INCR_DCP`, `bit_readme.py` 이름 조각. 시험 `rtl/tb/run_gemm_2clka.sh`, `run_g2sys.sh ASYNC=1`. [evta_gemm_2clk.md](evta_gemm_2clk.md) §9.2, §9.4, §10.1.
 - **다른 쪽이 할 일:**
