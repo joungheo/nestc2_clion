@@ -35,7 +35,8 @@ module gemm_2clk_bd #(
   parameter UB = 160,                    // instruction TDATA width of the HLS stream (bits, whole bytes)
   parameter DWU = 1,
   parameter ASYNC = 0,                   // 1: gemm_2clka (rtl/gemm_2clka.v)
-  parameter LH = 9                       // ASYNC: the HLS compute's acc read latency (vta.cc VTA_ACC_LAT)
+  parameter LH = 9,                      // ASYNC: the HLS compute's acc read latency (vta.cc VTA_ACC_LAT)
+  parameter BN = 0                       // ASYNC: acc B write data as one 128-bit lane in the request ring (gemm_2clka.v, 2026-12-07)
 ) (
   (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_uop:m_done:s_g2l:m_g2l:s_g2s:m_g2s:hls_acc_a:hls_acc_b:hls_out:hls_uop, ASSOCIATED_RESET rstn" *)
   input  wire                 clk,
@@ -83,7 +84,7 @@ body = '''
   // tokens: compute's go through gemm_2clka's request ring (after its acc / out writes) and come back merged with gemm_sa's
   assign m_g2l_tvalid = g_l_vv;
   assign m_g2s_tvalid = g_s_vv;
-  gemm_2clka #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(2), .DWU(DWU), .UA(UA), .IT(IT), .LH(LH)) g (
+  gemm_2clka #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(2), .DWU(DWU), .UA(UA), .IT(IT), .LH(LH), .BN(BN)) g (
     .clk_f(clk_f), .clk_s(clk), .rstn(rstn),
     .s_insn_tdata(s_uop_tdata[IW-1:0]), .s_insn_tvalid(s_uop_tvalid), .s_insn_tready(s_uop_tready),
     .s_g2l_tvalid(s_g2l_tvalid), .s_g2l_tready(s_g2l_tready), .s_g2s_tvalid(s_g2s_tvalid), .s_g2s_tready(s_g2s_tready),

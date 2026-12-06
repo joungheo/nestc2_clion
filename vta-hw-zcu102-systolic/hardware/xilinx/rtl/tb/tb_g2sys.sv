@@ -50,7 +50,7 @@ module g2_axi_rd #(parameter W = 64, parameter LN = 1024, parameter [31:0] BASE 
 endmodule
 
 module tb_g2sys;
-  parameter ASYNC = 0, LH = 9;
+  parameter ASYNC = 0, LH = 9, BN = 0;   // BN: gemm_2clka narrow acc B (2026-12-07)
   localparam NWG = 16;
   reg clk_f = 0, clk_s = 0;
   real tf = 1.798, ts = 2.5, ph = 0.37;
@@ -146,7 +146,7 @@ module tb_g2sys;
   wire [31:0] aa_addr, ab_addr, o_addr, i_addr; wire aa_en, ab_en, o_en, i_en; wire [63:0] aa_we, ab_we; wire [15:0] o_we, i_we;
   wire [511:0] aa_din, ab_din, aa_dout, ab_dout; wire [127:0] o_din, i_din, i_dout;
   wire [31:0] w_addr [0:NWG-1]; wire w_en [0:NWG-1]; wire [127:0] w_dout [0:NWG-1];
-  gemm_2clk_bd #(.DW(12), .SW(12), .WW(11), .UB(160), .DWU(1), .ASYNC(ASYNC), .LH(LH)) g (
+  gemm_2clk_bd #(.DW(12), .SW(12), .WW(11), .UB(160), .DWU(1), .ASYNC(ASYNC), .LH(LH), .BN(BN)) g (
     .clk(clk_s), .clk_f(clk_f), .rstn(rstn),
     .s_uop_tdata(c_uop_d), .s_uop_tvalid(c_uop_v), .s_uop_tready(c_uop_r),
     .m_done_tdata(c_done_d), .m_done_tvalid(c_done_v), .m_done_tready(c_done_r),

@@ -28,7 +28,11 @@ module gemm_2clka #(
   parameter UA = 13, IT = 14,
   parameter IW = UA + (UA + 1) + 2 * IT + 2 * DW + 2 * SW + 2 * WW + 29,
   parameter LH = 9,                       // read latency the HLS compute is built with (vta.cc VTA_ACC_LAT)
-  parameter FA = 5                        // request / response ring: 2^FA entries
+  parameter FA = 5,                       // request / response ring: 2^FA entries
+  //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.7): BN 1 = the acc B write data in the request ring as one 128-bit lane
+  //#### (+ lane number, write flag): the HLS compute writes acc B only in its acc LOAD, one AXI beat with we = 16'hFFFF << 16 lane;
+  //#### ring 1,492 -> 1,048 bit. Any other B write enable sets err[0] (sticky). Needs N = 16.
+  parameter BN = 0
 ) (
   input  wire              clk_f,
   input  wire              clk_s,
@@ -56,7 +60,7 @@ module gemm_2clka #(
   input  wire [32*N-1:0]   hls_acc_b_din, output reg [32*N-1:0] hls_acc_b_dout,
   input  wire              hls_out_en, input wire [15:0] hls_out_we, input wire [DW-1:0] hls_out_addr,
   input  wire [8*N-1:0]    hls_out_din, output wire [8*N-1:0] hls_out_dout,
-  output wire [1:0]        err,               // sticky, clk_s: [0] request ring overflow, [1] (simulation) a response read too early
+  output wire [1:0]        err,               // sticky, clk_s: [0] request ring overflow (or with BN an acc B write enable not one lane), [1] (simulation) a response read too early
   // ---- clk_f side: BRAM ports ----
   output wire [SW-1:0]     inp_addr,
   input  wire [8*N-1:0]    inp_data,
@@ -70,8 +74,8 @@ module gemm_2clka #(
   output wire [8*N-1:0]    out_a_din
 );
   localparam QD = 1 << FA;
-  reg e_ovf = 1'b0, e_late = 1'b0;
-  assign err = {e_late, e_ovf};
+  reg e_ovf = 1'b0, e_late = 1'b0, e_bwe = 1'b0;
+  assign err = {e_late, e_ovf || e_bwe};
   function automatic [FA:0] b2g(input [FA:0] b); b2g = b ^ (b >> 1); endfunction
   function automatic [FA:0] g2b(input [FA:0] g); integer i; begin g2b[FA] = g[FA]; for (i = FA - 1; i >= 0; i = i - 1) g2b[i] = g2b[i+1] ^ g[i]; end endfunction
   function automatic [7:0] b2g8(input [7:0] b); b2g8 = b ^ (b >> 1); endfunction
@@ -89,28 +93,49 @@ module gemm_2clka #(
   // entry: {s, l, i, insn, o_en, o_we, o_addr, o_din, b_en, b_we, b_addr, b_din, a_en, a_we, a_addr, a_din}
   localparam AF = 1 + 64 + DW + 32 * N;
   localparam OF = 1 + 16 + DW + 8 * N;
-  localparam RW = AF + AF + OF + IW + 3;
-  localparam PB = AF, PO = 2 * AF, PI = 2 * AF + OF;
+  localparam RWF = AF + AF + OF + IW + 3;            // the request as the HLS side gives it (p_wd)
+  localparam FPB = AF, FPO = 2 * AF;
+  //#### JO added (2026-12-07): the ring entry; with BN the B field is {en, wr, lane[1:0], addr, data[127:0]}
+  localparam BD = BN ? 128 : 32 * N;
+  localparam BF = BN ? 1 + 3 + DW + 128 : AF;
+  localparam RW = AF + BF + OF + IW + 3;
+  localparam PB = AF, PO = AF + BF, PI = AF + BF + OF;
   wire i_push = s_insn_tvalid && s_insn_tready;
   wire l_push = s_g2l_tvalid && s_g2l_tready;
   wire s_push = s_g2s_tvalid && s_g2s_tready;
   wire o_w    = hls_out_en && hls_out_we != 0;
   wire q_push = hls_acc_a_en || hls_acc_b_en || o_w || i_push || l_push || s_push;
-  wire [RW-1:0] q_wd = {s_push, l_push, i_push, s_insn_tdata,
+  wire [RWF-1:0] q_wd = {s_push, l_push, i_push, s_insn_tdata,
                         o_w, hls_out_we, hls_out_addr, hls_out_din,
                         hls_acc_b_en, hls_acc_b_we, hls_acc_b_addr, hls_acc_b_din,
                         hls_acc_a_en, hls_acc_a_we, hls_acc_a_addr, hls_acc_a_din};
   // p: the request registered once (the HLS FSM -> 1,490 LUT RAM data / WE pins was too far for 400 MHz)
   (* max_fanout = 24 *) reg p_v = 1'b0;
-  reg [RW-1:0] p_wd;
+  reg [RWF-1:0] p_wd;
   always @(posedge clk_s) begin p_v <= q_push && !rst_s; p_wd <= q_wd; end
   // head flags {s, l, i, o, b, a} also in a small ring of their own (the clk_f decision reads only these)
-  wire [5:0] p_f = {p_wd[RW-1], p_wd[RW-2], p_wd[RW-3], p_wd[PO+OF-1], p_wd[PB+AF-1], p_wd[AF-1]};
+  wire [5:0] p_f = {p_wd[RWF-1], p_wd[RWF-2], p_wd[RWF-3], p_wd[FPO+OF-1], p_wd[FPB+AF-1], p_wd[AF-1]};
+  //#### JO added (2026-12-07): the ring entry from p (the lane mux after p: HLS -> p stays one register)
+  wire          pb_en  = p_wd[FPB+AF-1];
+  wire [63:0]   pb_we  = p_wd[FPB+32*N+DW +: 64];
+  wire          pb_wr  = |pb_we;
+  wire [1:0]    pb_ln  = pb_we[48] ? 2'd3 : pb_we[32] ? 2'd2 : pb_we[16] ? 2'd1 : 2'd0;
+  wire [32*N-1:0] pb_d = p_wd[FPB +: 32*N];
+  wire [BF-1:0] pb_f;
+  generate if (BN) begin : g_bn
+    assign pb_f = {pb_en, pb_wr, pb_ln, p_wd[FPB+32*N +: DW], pb_d[128*pb_ln +: 128]};
+    always @(posedge clk_s)
+      if (rst_s) e_bwe <= 1'b0;
+      else if (p_v && pb_en && pb_wr && pb_we != (64'hFFFF << {pb_ln, 4'd0})) e_bwe <= 1'b1;
+  end else begin : g_bw
+    assign pb_f = p_wd[FPB +: AF];
+  end endgenerate
+  wire [RW-1:0] r_wd = {p_wd[FPO +: RWF-FPO], pb_f, p_wd[0 +: AF]};
   (* ram_style = "distributed" *) reg [RW-1:0] xa_qm [0:QD-1];
   (* ram_style = "distributed" *) reg [5:0] xa_qf [0:QD-1];
   reg [FA:0] qwb = 0;
   (* DONT_TOUCH = "true" *) reg [FA:0] xa_qwg = 0;   // a register of its own (else synthesis makes it b2g(qwb) in logic)
-  always @(posedge clk_s) if (p_v) begin xa_qm[qwb[FA-1:0]] <= p_wd; xa_qf[qwb[FA-1:0]] <= p_f; end
+  always @(posedge clk_s) if (p_v) begin xa_qm[qwb[FA-1:0]] <= r_wd; xa_qf[qwb[FA-1:0]] <= p_f; end
   wire [FA:0] qrg;                                  // clk_f
   (* ASYNC_REG = "TRUE" *) reg [FA:0] xa_qrg1 = 0, xa_qrg2 = 0;
   wire [FA:0] q_used = qwb + p_v - g2b(xa_qrg2);   // as clk_s sees it (>= the true count)
@@ -207,11 +232,12 @@ module gemm_2clka #(
     x_l <= q_go && h_f[4];
     x_s <= q_go && h_f[5];
     x_awe <= (q_go && h_f[0]) ? q_h[32*N+DW +: 64] : 64'd0;
-    x_bwe <= (q_go && h_f[1]) ? q_h[PB+32*N+DW +: 64] : 64'd0;
+    x_bwe <= !(q_go && h_f[1]) ? 64'd0 :
+             BN ? (q_h[PB+BD+DW+2] ? 64'hFFFF << {q_h[PB+BD+DW +: 2], 4'd0} : 64'd0) : q_h[PB+32*N+DW +: 64];
     x_owe <= (q_go && h_f[2]) ? q_h[PO+8*N+DW +: 16] : 16'd0;
   end
-  wire [DW-1:0]  xa_ad = x[32*N +: DW],         xb_ad = x[PB+32*N +: DW];
-  wire [32*N-1:0] xa_d = x[0 +: 32*N],          xb_d = x[PB +: 32*N];
+  wire [DW-1:0]  xa_ad = x[32*N +: DW],         xb_ad = x[PB+BD +: DW];
+  wire [32*N-1:0] xa_d = x[0 +: 32*N],          xb_d = {(32*N/BD){x[PB +: BD]}};
   wire [DW-1:0]  xo_ad = x[PO+8*N +: DW];
   wire [8*N-1:0] xo_d  = x[PO +: 8*N];
   // both acc ports always enabled: the BRAM output registers move every cycle, so a read's data is on dout two cycles after x

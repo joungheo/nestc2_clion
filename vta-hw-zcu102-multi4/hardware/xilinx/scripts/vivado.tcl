@@ -99,13 +99,16 @@ if {$sa_mx && !($rtl_load && $rtl_store)} { puts "ERROR: GEMM=p2c2 needs DMA=2";
 set g2clk [expr {[info exists ::env(VTA_GEMM_2CLK)] && $::env(VTA_GEMM_2CLK) eq "1"}]
 puts "GEMM on its own clock (gemm_2clk) $g2clk"
 if {$g2clk && $sa_mx} { puts "ERROR: GEMM=2clk is for gemm_sa (not p2c2)"; exit 1 }
-#### JO added (2026-12-06, as vta-hw-zcu102-systolic, docs/evta_gemm_2clk.md §10.5): Makefile GEMM=2clka -> VTA_GEMM_ASYNC=1: gemm_2clka per
+#### JO added (2026-12-06, as vta-hw-zcu102-systolic, docs/evta_gemm_2clk.md §10.6): Makefile GEMM=2clka -> VTA_GEMM_ASYNC=1: gemm_2clka per
 #### EVTA (acc / out through a bridge), the GEMM clock at VTA_GFREQ MHz (clk_out2 of pll_clk, any ratio), HLS acc read latency VTA_ACC_LAT
 set g2async [expr {$g2clk && [info exists ::env(VTA_GEMM_ASYNC)] && $::env(VTA_GEMM_ASYNC) eq "1"}]
 if {$g2async} {
   set gfreq $::env(VTA_GFREQ)
   set acclat $::env(VTA_ACC_LAT)
   puts "gemm_2clka: GEMM clock $gfreq MHz, HLS acc latency $acclat"
+  #### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.7): Makefile G2ABN=1 -> the narrow acc B request field (gemm_2clka BN)
+  set g2abn [expr {[info exists ::env(VTA_G2A_BN)] && $::env(VTA_G2A_BN) eq "1" ? 1 : 0}]
+  puts "gemm_2clka: BN $g2abn"
 }
 if { $TARGET ne "zcu102" } {
   puts "this script supports TARGET zcu102 only"
@@ -336,7 +339,8 @@ proc add_evta {i} {
     set_property -dict [ list CONFIG.DW $sa_dw CONFIG.SW $sa_sw CONFIG.WW $sa_ww CONFIG.DWU $sa_dwu \
       CONFIG.UB [expr {(($sa_iw + 7) / 8) * 8}] ] $sa
     #### JO added (2026-12-06): GEMM=2clka -> the bridge (gemm_2clka) inside gemm_2clk_bd, HLS acc latency LH
-    if {$::g2async} { set_property -dict [ list CONFIG.ASYNC 1 CONFIG.LH $::acclat ] $sa }
+    #if {$::g2async} { set_property -dict [ list CONFIG.ASYNC 1 CONFIG.LH $::acclat ] $sa }
+    if {$::g2async} { set_property -dict [ list CONFIG.ASYNC 1 CONFIG.LH $::acclat CONFIG.BN $::g2abn ] $sa }
     set acc [ create_bd_cell -type ip -vlnv xilinx.com:ip:blk_mem_gen:8.4 acc_mem_$i ]
     init_bram_property $acc 512 $OUT_MEM_DEPTH true true
     connect_bd_intf_net [get_bd_intf_pins gemm_sa_$i/mem_acc_a] [get_bd_intf_pins acc_mem_$i/BRAM_PORTA]

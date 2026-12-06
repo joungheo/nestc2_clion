@@ -117,11 +117,15 @@ ifeq ($(FREQ),)
 $(error GEMM=2clk needs FREQ=<MHz of the EVTA clock>)
 endif
 endif
-#### JO added (2026-12-06, as vta-hw-zcu102-systolic, docs/evta_gemm_2clk.md §10.5): GEMM=2clka GFREQ=<MHz> -> gemm_2clka per EVTA (acc / out
+#### JO added (2026-12-06, as vta-hw-zcu102-systolic, docs/evta_gemm_2clk.md §10.6): GEMM=2clka GFREQ=<MHz> -> gemm_2clka per EVTA (acc / out
 #### through a bridge, the GEMM clock at GFREQ, any ratio to FREQ with clk_f >= 9 / 7 x FREQ), HLS acc read latency ACCLAT (default 9),
 #### "_2clka<ACCLAT>" in the IP name, "_g<GFREQ>" in the build name
 ACCLAT ?= 9
 GFREQ ?=
+#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.7): G2ABN=1 -> gemm_2clka BN (acc B write data as one 128-bit lane in the request
+#### ring, 1,492 -> 1,048 bit), "_bn" in the build name (the HLS IP is the same)
+G2ABN ?= 0
+export VTA_G2A_BN := $(G2ABN)
 ifeq ($(GEMM),2clka)
 ifneq ($(SYSTOLIC),1)
 $(error GEMM=2clka needs SYSTOLIC=1)
@@ -140,7 +144,8 @@ export VTA_ACC_LAT := $(if $(filter 2clka,$(GEMM)),$(ACCLAT))
 export VTA_GFREQ := $(GFREQ)
 #BUILD_NAME := $(IP_NAME)$(if $(FREQ),_$(FREQ)mhz)$(if $(BUILD_TAG),_$(BUILD_TAG))
 #BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(FREQ),_$(FREQ)mhz)$(if $(BUILD_TAG),_$(BUILD_TAG))
-BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ))$(if $(BUILD_TAG),_$(BUILD_TAG))
+#BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ))$(if $(BUILD_TAG),_$(BUILD_TAG))
+BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(BUILD_TAG),_$(BUILD_TAG))
 export VTA_RTL_LOAD := $(if $(filter 1 2,$(DMA)),1,0)
 export VTA_RTL_STORE := $(if $(filter 2,$(DMA)),1,0)
 export VTA_SYSTOLIC := $(SYSTOLIC)

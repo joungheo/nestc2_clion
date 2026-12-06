@@ -27,6 +27,7 @@ PIECES = [
     (r'w2', lambda m: 'wgt LOAD를 HP 포트 2개로 (`LOAD2P=1`, HP0 + HP3; docs/evta_gemm_2clk.md §9)'),
     (r'w2u', lambda m: 'w2 + compute의 uop LOAD가 보낸 GEMM을 다 기다리지 않음 (`BUILD_TAG=w2u`; docs/evta_gemm_2clk.md §9.2)'),
     (r'g(\d+)', lambda m: 'GEMM 클럭 약 %s MHz (`GFREQ=`)' % m.group(1)),
+    (r'bn', lambda m: 'gemm_2clka request ring의 acc B 쓰기를 128-bit lane 하나로 (`G2ABN=1`; docs/evta_gemm_2clk.md §10.7)'),
     (r'dma', lambda m: 'RTL load DMA (`DMA=1`)'),
     (r'(\d+)mhz', lambda m: 'EVTA 클럭 약 %s MHz (`FREQ=` 또는 배선 뒤 MMCM 조정)' % m.group(1)),
     (r'hp(\d+)', lambda m: 'HP 포트 클럭 약 %s MHz (multi)' % m.group(1)),

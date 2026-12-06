@@ -28,7 +28,9 @@ MHZ = float(os.environ.get('MHZ', '579.41')); F = float(os.environ.get('F', '17'
 ALUMHZ = float(os.environ.get('ALUMHZ', '403.07')); NINF = int(os.environ.get('NINF', '4'))
 BW = float(os.environ.get('BW', '4800')); OTHER = float(os.environ.get('OTHER', '0.5')); WP = float(os.environ.get('WP', '2')); V = int(os.environ.get('V', '0'))
 G.F = F
-CONFS = ['16x16', 'p2c2', '16x32', '32x32A', '32x32B']
+#CONFS = ['16x16', 'p2c2', '16x32', '32x32A', '32x32B']
+#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.5 step 0): 32x16 = input blocks in pairs only (32 x 16 block, 512 MAC / cycle)
+CONFS = ['16x16', 'p2c2', '32x16', '16x32', '32x32A', '32x32B']
 
 
 def fl(t):
@@ -106,9 +108,9 @@ def seg_cycles(lines, sram, shp, mode_a_vt1):
             per_a = [[r] for r in rl] if span else list(per_a.values())
             cyc['p2c2'] += G.insn_cycles(per_a, 2, 2) if not span else sum(max(G.groups(r, 2), F) for r in rl)
             if not shp:
-                for c in ('16x32', '32x32A', '32x32B'): cyc[c] += c16 * OTHER
+                for c in ('32x16', '16x32', '32x32A', '32x32B'): cyc[c] += c16 * OTHER
                 continue
-            for c, (q, s), kk in (('16x32', qb, 1.0), ('32x32A', qa, rk), ('32x32B', qb, rk)):
+            for c, (q, s), kk in (('32x16', (1.0, 1.0), rk), ('16x32', qb, 1.0), ('32x32A', qa, rk), ('32x32B', qb, rk)):
                 if reset: cyc[c] += c16 * q * s
                 else: cyc[c] += sum(max(len(r) * s, F32) for r in rl) * q * kk
     return cyc
