@@ -78,7 +78,21 @@ MobileNetV2 / MobileNetV2Tf 0.658, DeiT 2.182(`run_prof.sh`가 찍는 값).
 
 - multi4 두 판은 [evta_gemm_2clk.md](evta_gemm_2clk.md) §8(번갈아 2번 평균), multi3 p2c2는 [evta_dpu_compare.md](evta_dpu_compare.md) §6.11(조용할 때, copy 3개).
   같은 dpu_compare §6.11의 조용할 때 값: Resnet50Tv multi4 기본 69.8, 2clk 77.7 fps, MobileNetV2Tf 338.5 / 343.2 fps.
-- multi4 기본은 `_amul_dw_dma2` 그대로다. B 구조(비동기 다리)를 넣은 multi4 판은 아직 없다.
+- multi4 기본은 `_amul_dw_dma2` 그대로다.
+
+B 구조(비동기 다리)를 넣은 multi4 판(2026-12-07, [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.6; 4개 동시 fps, 보드 조용할 때 번갈아 2번 평균):
+
+| 모델 | multi4 `_amul_dw_dma2`<br>396 MHz (기본) | multi4 `_amul_dw_2clka9_dma2`<br>309.8 / 445.2 MHz | top-1 float → int8<br>% (%p) |
+|---|---|---|---|
+| Resnet18 | 182.9 | **194.1** | 58.16 → 55.67<br>(−2.49) |
+| Resnet50 | 69.6 | **73.5** | 57.50 → 52.92<br>(−4.58) |
+| Resnet50Tv | 70.0 | **74.1** | 76.15 → 75.29<br>(−0.86) |
+| VGG16 CIFAR-10 | 588.7 | **597.0** | 86.58 → 86.41<br>(−0.17) |
+| MobileNetV2Tf | 341.5 | **345.3** | 71.80 → 68.43<br>(−3.37) |
+| DeiT-tiny | 46.5 | **47.4** | 62.41 → 60.50<br>(−1.91) |
+
+- op/clk: 둘 다 EVTA마다 256 MAC. top-1: EVTA 4개 모두 conv dump가 기본판과 같다.
+- 기본은 아직 바꾸지 않았다(같은 구조로 EVTA 360 MHz 근처를 다시 빌드하는 중).
 
 ## 1. 조건 (2026-11-26 측정)
 

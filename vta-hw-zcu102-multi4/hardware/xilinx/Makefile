@@ -117,11 +117,30 @@ ifeq ($(FREQ),)
 $(error GEMM=2clk needs FREQ=<MHz of the EVTA clock>)
 endif
 endif
-IP_NAME := $(IP_NAME)$(if $(filter p2c2,$(GEMM)),_p2c2)$(if $(filter 2clk,$(GEMM)),_2clk)
+#### JO added (2026-12-06, as vta-hw-zcu102-systolic, docs/evta_gemm_2clk.md §10.5): GEMM=2clka GFREQ=<MHz> -> gemm_2clka per EVTA (acc / out
+#### through a bridge, the GEMM clock at GFREQ, any ratio to FREQ with clk_f >= 9 / 7 x FREQ), HLS acc read latency ACCLAT (default 9),
+#### "_2clka<ACCLAT>" in the IP name, "_g<GFREQ>" in the build name
+ACCLAT ?= 9
+GFREQ ?=
+ifeq ($(GEMM),2clka)
+ifneq ($(SYSTOLIC),1)
+$(error GEMM=2clka needs SYSTOLIC=1)
+endif
+ifeq ($(and $(FREQ),$(GFREQ)),)
+$(error GEMM=2clka needs FREQ=<MHz of the EVTA clock> GFREQ=<MHz of the GEMM clock>)
+endif
+endif
+#IP_NAME := $(IP_NAME)$(if $(filter p2c2,$(GEMM)),_p2c2)$(if $(filter 2clk,$(GEMM)),_2clk)
+IP_NAME := $(IP_NAME)$(if $(filter p2c2,$(GEMM)),_p2c2)$(if $(filter 2clk,$(GEMM)),_2clk)$(if $(filter 2clka,$(GEMM)),_2clka$(ACCLAT))
 export VTA_SA_MX := $(if $(filter p2c2,$(GEMM)),1,0)
-export VTA_GEMM_2CLK := $(if $(filter 2clk,$(GEMM)),1,0)
+#export VTA_GEMM_2CLK := $(if $(filter 2clk,$(GEMM)),1,0)
+export VTA_GEMM_2CLK := $(if $(filter 2clk 2clka,$(GEMM)),1,0)
+export VTA_GEMM_ASYNC := $(if $(filter 2clka,$(GEMM)),1,0)
+export VTA_ACC_LAT := $(if $(filter 2clka,$(GEMM)),$(ACCLAT))
+export VTA_GFREQ := $(GFREQ)
 #BUILD_NAME := $(IP_NAME)$(if $(FREQ),_$(FREQ)mhz)$(if $(BUILD_TAG),_$(BUILD_TAG))
-BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(FREQ),_$(FREQ)mhz)$(if $(BUILD_TAG),_$(BUILD_TAG))
+#BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(FREQ),_$(FREQ)mhz)$(if $(BUILD_TAG),_$(BUILD_TAG))
+BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ))$(if $(BUILD_TAG),_$(BUILD_TAG))
 export VTA_RTL_LOAD := $(if $(filter 1 2,$(DMA)),1,0)
 export VTA_RTL_STORE := $(if $(filter 2,$(DMA)),1,0)
 export VTA_SYSTOLIC := $(SYSTOLIC)

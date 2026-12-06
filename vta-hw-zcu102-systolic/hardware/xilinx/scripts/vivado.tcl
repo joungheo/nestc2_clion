@@ -819,8 +819,12 @@ set_property used_in_synthesis false [get_files $dt_xdc]
 if {![info exists ::env(VTA_RESET_MC)] || $::env(VTA_RESET_MC) ne "0"} {
   set mc_xdc $proj_path/$proj_name.srcs/constrs_1/new/reset_multicycle.xdc
   set f [open $mc_xdc w]
-  puts $f {set rst_ffs [get_cells -quiet -hier -filter {IS_SEQUENTIAL && (NAME =~ vta_i/proc_sys_reset*/U0/ACTIVE_LOW_PR_OUT_DFF* || NAME =~ vta_i/axi_smc*/*areset_reg*)}]}
-  puts $f {if {[llength $rst_ffs]} { set_multicycle_path -setup 2 -from $rst_ffs; set_multicycle_path -hold 1 -from $rst_ffs }}
+  #### JO changed (2026-12-06): XDC has no 'if' (CRITICAL WARNING Designutils 20-1307: the whole line was dropped, so no build since
+  #### 2026-11-14 had these multicycles); the cells inline in the two commands, was
+  #puts $f {set rst_ffs [get_cells -quiet -hier -filter {IS_SEQUENTIAL && (NAME =~ vta_i/proc_sys_reset*/U0/ACTIVE_LOW_PR_OUT_DFF* || NAME =~ vta_i/axi_smc*/*areset_reg*)}]}
+  #puts $f {if {[llength $rst_ffs]} { set_multicycle_path -setup 2 -from $rst_ffs; set_multicycle_path -hold 1 -from $rst_ffs }}
+  puts $f "set_multicycle_path -setup 2 -from \[get_cells -quiet -hier -filter {IS_SEQUENTIAL && (NAME =~ vta_i/proc_sys_reset*/U0/ACTIVE_LOW_PR_OUT_DFF* || NAME =~ vta_i/axi_smc*/*areset_reg*)}\]"
+  puts $f "set_multicycle_path -hold 1 -from \[get_cells -quiet -hier -filter {IS_SEQUENTIAL && (NAME =~ vta_i/proc_sys_reset*/U0/ACTIVE_LOW_PR_OUT_DFF* || NAME =~ vta_i/axi_smc*/*areset_reg*)}\]"
   close $f
   add_files -fileset constrs_1 $mc_xdc
   set_property used_in_synthesis false [get_files $mc_xdc]

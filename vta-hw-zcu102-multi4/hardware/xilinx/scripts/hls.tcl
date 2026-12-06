@@ -74,6 +74,10 @@ if {[info exists ::env(VTA_ALU_BC)] && $::env(VTA_ALU_BC) eq "1"} {
 if {[info exists ::env(VTA_GEMM_2CLK)] && $::env(VTA_GEMM_2CLK) eq "1"} {
     append cflags " -DVTA_GEMM_2CLK"
 }
+#### JO added (2026-12-06, as vta-hw-zcu102-systolic): Makefile GEMM=2clka -> acc read latency VTA_ACC_LAT (gemm_2clka's bridge)
+if {[info exists ::env(VTA_ACC_LAT)] && $::env(VTA_ACC_LAT) ne ""} {
+    append cflags " -DVTA_ACC_LAT=$::env(VTA_ACC_LAT)"
+}
 #### JO added (2026-12-03, as vta-hw-zcu102-systolic): Makefile GEMM=p2c2 -> the gemm_sa_mx uops (vta.cc VTA_SA_MX)
 if {[info exists ::env(VTA_SA_MX)] && $::env(VTA_SA_MX) eq "1"} {
     append cflags " -DVTA_SA_MX"

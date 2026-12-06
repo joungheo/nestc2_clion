@@ -51,6 +51,13 @@ EVTA 400 MHz WNS 0.000, HP +0.009, WHS +0.004 ns, board pass (`docs/evta_multi4_
 `pb_lo` with the crossbar / width converter / PS reset below the row): multi4 amuldw had 549 nets with a PIP in the row, half of them
 EVTA 1 nets between cells below it; with it 29, RapidWright then only moves those, `route_s.tcl opt` and the HP clock at 304.3 MHz
 (`mmcm_hp_set.tcl ... 43.75`) give WNS +0.002 ns, board pass (`docs/evta_dw_unit.md` §8). Use it for the next multi4 builds.
+Two clocks (`GEMM=2clka`, 2026-12-06 / 07, `docs/evta_gemm_2clk.md` §10.6): `flow/g2a_retime.tcl` lowers both PLL outputs together
+(`CLKFBOUT_MULT_F`) and sets the `gemm_2clka` max delays again to the new GEMM period (they are numbers in the XDC, not scaled with the
+MMCM); `flow/mmcm_slow_s.tcl` lowers only the EVTA clock (`CLKOUT0_DIVIDE_F` in 0.125 steps) when the GEMM clock already passes. A hold
+violation that `holdnets.tcl` / `holdpin.tcl` cannot fix (route_design -pins -delay could not add 11 ps there, moving the flop found no
+legal slot with routable nets): `flow/hold_netreroute.tcl` unroutes the whole source net and runs the incremental route_design (hold fix);
+it may move nets into the row, then `Y219RWRoute.java -Dtd=0` / `route_s.tcl` again. Sequence of the 310 / 445 MHz multi4 2clka bitstream:
+retime -> RW -Dtd=0 -> route_s -> holdpin -> hold_netreroute -> RW -> route_s opt -> RW -> route_s -> mmcm_slow_s.
 
 ## Tools
 - `Y219RWRoute.java` reroute the nets with a PIP in the row (`-Dpips=stuck_int_pips.txt`: only stuck-cell PIPs,

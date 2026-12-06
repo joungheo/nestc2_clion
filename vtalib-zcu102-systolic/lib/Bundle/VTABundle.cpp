@@ -4352,7 +4352,11 @@ static void schedOverride(int H, int W, int C, int KN, int KH, int stride, int &
   int vt0 = vt, th0 = th, tw0 = tw;
   for (auto &t : table)
     if (!memcmp(t.key, key, sizeof(key))) { vt = t.vt; th = t.th; tw = t.tw; break; }
-  if (log) {
+  //#### JO added (2026-12-06): EVTA_SCHED_LOG=2 prints every call on stderr, in order with the replay records'
+  //#### "EVTA <i> replay <n>" lines (stderr too), so a record of EVTA_REPLAY_DUMP can be matched to its conv shape
+  if (log && atoi(getenv("EVTA_SCHED_LOG")) >= 2) {
+    fprintf(stderr, "EVTA_SCHED_CALL %d,%d,%d,%d,%d,%d:%d,%d,%d\n", H, W, C, KN, KH, stride, vt, th, tw);
+  } else if (log) {
     static std::vector<std::vector<int>> seen;
     std::vector<int> k = {H, W, C, KN, KH, stride, vt, th, tw};
     bool first = true;

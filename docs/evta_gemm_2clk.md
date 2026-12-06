@@ -13,7 +13,7 @@
 
 - **무엇:** GEMM(`gemm_sa`)과 uop loop 펼치기(`sa_uexp`)를 EVTA 클럭의 2배 클럭(`clk_f`)에서 돌린다. fetch, HLS compute(ALU, bias LOAD), RTL load / store, AXI는 EVTA 클럭(`clk_s`)에 남는다.
 - **지금 기준판 (2026-12-05, §10.1):** `..._sa_amul_dw_2clka9_dma2_w2_403mhz_g580_rq.bin`(B). EVTA 403.07 MHz, GEMM 579.41 MHz, 서로 비동기(`gemm_2clka` 다리), wgt LOAD HP 포트 2개. Resnet18 16.90, Resnet50Tv 42.28, VGG16 4.56, MobileNetV2Tf 8.88, DeiT 75.64 ms.
-- **어디까지 왔나 (12-03):** single `_amul_dw_2clk_dma2`가 보드에서 맞게 돈다(golden 13, 7개 모델 dump 1,267개가 같음). 600 MHz는 못 맞추고 **278.1 / 556.25 MHz**에서 맞췄다. GEMM이 많은 CNN은 `_alux3_dma2`(400 MHz)보다 14–18 % 빠르다. multi4에도 4개가 들어갔다: 262.5 / 525 MHz, 7개 모델 dump가 EVTA 4개 모두 같다(§8).
+- **어디까지 왔나 (12-03):** single `_amul_dw_2clk_dma2`가 보드에서 맞게 돈다(golden 13, 7개 모델 dump 1,267개가 같음). 600 MHz는 못 맞추고 **278.1 / 556.25 MHz**에서 맞췄다. GEMM이 많은 CNN은 `_alux3_dma2`(400 MHz)보다 14–18 % 빠르다. multi4에도 4개가 들어갔다: 262.5 / 525 MHz, 7개 모델 dump가 EVTA 4개 모두 같다(§8). B 구조의 multi4(2026-12-07, §10.6): 309.8 / 445.2 MHz, 4개 동시 Resnet18 182.9 → 194.1, Resnet50Tv 70.0 → 74.1 fps(기본판 대비).
 
 ```
              clk_s (278 MHz)                         clk_f = 2 x clk_s (556 MHz)
@@ -726,9 +726,80 @@ Vgg16Cifar10Test:  EVTA_SCHED='34,32,16,64,3,1:1,16,32;16,16,64,128,3,1:2,16,16'
 
 - 명령과 기록: 보드 `/home/xilinx/JO/sched/gB/`(`run_bsched.sh`, `vsched.sh`, `vsched4.sh`, `vexe.sh`, `vlist.txt`, 로그 `vsched.log`, `run400.log`, `vexe.log`).
 
+### 10.5 GEMM 32 × 32와 DSP 한 개에 두 곱 넣기 (생각, 2026-12-06)
+
+- **추정 도구:** `vtalib-zcu102-systolic/tests/gemm32_est.py`. 16 × 16 판의 `EVTA_REPLAY_DUMP`에서 conv마다 32 × 32 블록(입력 32채널 × 출력 32채널, 1,024 MAC/clk)의 GEMM cycle을 세고 run 시간에 바꿔 넣는다.
+  - 어느 기록이 어느 conv 모양인지는 `EVTA_SCHED_LOG=2`(이번에 넣음: `schedOverride`가 호출마다 `EVTA_SCHED_CALL H,W,C,KN,KH,s:vt,th,tw`를 stderr에)로 맞춘다.
+  - GEMM이 밖 시간과 다 겹친다고 보는 낙관적인 상한이다.
+- **DSP 한 개에 두 곱(패킹):** 27-bit A 포트에 두 값을 2^19 간격으로 넣고 같은 B를 곱한다.
+  - 입력 둘을 묶으려면 둘이 같은 weight를 곱해야 한다. 그러니 옆 픽셀이나 batch 2개만 된다(= p2c2의 p2, [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §10).
+  - weight(출력 채널) 둘을 묶으면 같은 입력을 곱하므로 어느 두 채널이든 된다. `w[o]`와 `w[o+1]`도 되지만, `w[o]`와 `w[o+16]`이면 16채널 layout을 그대로 두고 한 step에 블록 둘을 낸다. p2c2의 c2, `EVTA_ACC_KMOD`를 다시 쓴다.
+  - −128을 빼는 제한(−127까지)은 A 포트에 들어가는 쪽에만 필요하다. weight면 compile 때 하므로 공짜다. 입력이면 실행 때 비교기 하나(0 cycle)다. p2c2에서 잰 정확도 변화는 0 – +0.11 %p였다.
+  - 32단 cascade는 DSP 열 길이 때문에 16 + 16으로 끊어야 한다. 16단 p2c2는 끊을 필요가 없다.
+
+### 10.6 multi4에 2clka (2026-12-06 / 07)
+
+- **무엇:** multi4 tree에 `GEMM=2clka`를 넣었다. EVTA 4개 각각에 single B의 `gemm_2clka`(비동기 두 클럭 다리, acc 읽기 지연 9)가 들어간다.
+  - multi4 Makefile(`GEMM=2clka`, `ACCLAT`, `GFREQ`, 이름 `_2clka9`, `_g<GFREQ>`), `hls.tcl`(`VTA_ACC_LAT`), `vivado.tcl`(EVTA마다 `CONFIG.ASYNC 1`, `CONFIG.LH`, EVTA 4개의 `gemm_2clka.xdc`).
+  - `vta.cc`는 systolic tree 것을 그대로 가져왔다(acc 지연 pragma, `_w2u`의 uop LOAD 범위 검사).
+- **빌드:** `VTA_CONTAIN=1 VTA_PLACE_DIRECTIVE=ExtraNetDelay_high m4_build.sh g2a SYSTOLIC=1 ALUMUL=1 DWU=1 DMA=2 GEMM=2clka ACCLAT=9 FREQ=396 GFREQ=550 IMPL_STRATEGY=Performance_ExtraTimingOpt`.
+  - 자원: LUT 189.7k(69.8 %), LUT RAM 24.7k, FF 247k, BRAM 632, DSP 1,328. multi4 2clk(§8)보다 LUT 13k, LUT RAM 5.6k, FF 29k 더 쓴다. 대부분 request ring(1,490 bit × 32)과 그 레지스터다.
+  - 396 / 550 MHz는 못 맞췄다. EVTA 클럭 WNS −0.737 ns, GEMM 클럭 −0.277 ns였다. PS 가까이(INT X8–55, Y159–211)의 배선 혼잡이 레벨 5 / 6이었다.
+- **reset multicycle 버그:** `vivado.tcl`이 쓰는 `reset_multicycle.xdc`에 Tcl `if`가 있었다. XDC는 `if`를 못 읽어 그 줄을 통째로 버렸다(CRITICAL WARNING Designutils 20-1307).
+  - 그래서 systolic 빌드는 2026-11-14부터, multi4 빌드는 2026-11-22부터 reset 경로 multicycle 2가 없었다. timing을 더 엄하게 잰 것이므로 그동안의 bitstream은 안전하다.
+  - 고침(두 tree): cell 찾기를 `set_multicycle_path -from [get_cells -quiet ...]` 안에 바로 넣었다. 이번 빌드의 가장 나쁜 EVTA 클럭 경로가 이 reset 경로였다.
+- **손으로 맞추기:** 배치 / 배선은 그대로 두고 클럭만 낮추고, hold와 row Y219를 정리했다. 스크립트는 `vta-hw-zcu102-multi4/hardware/xilinx/scripts/y219route/flow/`에 있다(README).
+
+| 단계 | EVTA / GEMM 클럭<br>MHz | WNS / WHS<br>ns | row Y219 net |
+|---|---|---|---|
+| 빌드 그대로 | 396 / 550 | −0.737 / – | – |
+| `g2a_retime.tcl`: reset multicycle 넣기, MMCM mult 71.25<br>(`gemm_2clka` max delay를 새 GEMM 주기로 다시) | 323.8 / 445.2 | 맞음 | – |
+| `Y219RWRoute.java -Dtd=0` + `route_s.tcl`, `holdpin.tcl` | 323.8 / 445.2 | +0.004 / −0.011 | 0 |
+| `hold_netreroute.tcl`: hold 경로의 출발 net(fanout 6)을 통째로 다시 배선 | 323.8 / 445.2 | +0.027 / +0.007 | 2 |
+| RW + `route_s.tcl`, `route_s.tcl opt`, RW + `route_s.tcl` | 323.8 / 445.2 | −0.136 / +0.007 | 0 |
+| `mmcm_slow_s.tcl`: EVTA 클럭만 `CLKOUT0_DIVIDE_F` 2.75 → 2.875 | **309.8 / 445.2** | **+0.003 / +0.007** | **0** |
+
+- 남은 hold 위반(−0.011 ns, `gemm_sa_0` `rmw/s4_reg[15]` → `p3_reg[15]`)은 클럭을 낮춰도 그대로다. hold는 주기와 상관없이 경로 지연과 클럭 skew(0.207 ns)로 정해지기 때문이다.
+  - 플롭을 옆 slice로 옮기기(96곳)는 못 했다. 대부분 control set(CLK / SR / CE)이 달라 배치가 거부됐고, 들어간 곳은 주변이 붐벼 net이 이어지지 않았다.
+  - `route_design -pins -delay -min_delay`로는 지연을 더하지 못했다.
+- 마지막 setup 경로는 `store_3/bv_reg` → `axi_xbar` `s_bresp_acc_reg/CE`다. EVTA 3(row 위)과 crossbar(row 아래) 사이로, RapidWright가 row를 비켜 돌아간 길이다.
+- 9 Tf ≤ 7 Ts(GEMM 클럭 ≥ EVTA 클럭 × 9/7)는 445.2 / 309.8 = 1.44로 맞다. stuckchk는 base 밖 0이다.
+- **bitstream:** `vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_amul_dw_2clka9_dma2_310mhz_g445_hp333_rq.bin`(HP 333 MHz). 보관 `bit/evta_multi4_amul_dw_2clka9_dma2_310MHz_g445_261207/`(README, `build_info.txt`에 위 단계).
+- **보드 결과(2026-12-07):** 7개 multi4 Dir(`_pcsysuop`, 12-02 빌드)을 copy i만 EVTA i에서(`MULTI_MASK` 1 2 4 8) 돌렸다. conv dump가 multi4 기본판 copy 0과 모두 같다(Resnet18 20, Resnet50 / Tv 53, VGG16 13, MobileNetV2 / Tf 52, DeiT 76 파일 × EVTA 4개, 다른 것 0). 그래서 top-1은 기본판과 같다.
+
+4개 동시(`build/g2clk/m4perf.sh`, `-n 25`, 두 판 번갈아 2번 평균; 보드에 다른 사용자 없음, 두 번의 차이 1 % 안):
+
+| 모델 | GOP | 기본 396 (HP 333)<br>copy당 ms / fps / GOPS | 2clka 309.8 / 445.2<br>copy당 ms / fps / GOPS | fps 차 | top-1 float → int8<br>% (%p) |
+|---|---|---|---|---|---|
+| Resnet18 | 3.700 | 21.88 / 182.9 / 677 | 20.61 / **194.1** / 718 | +6.1 % | 58.16 → 55.67<br>(−2.49) |
+| Resnet50 | 8.178 | 57.47 / 69.6 / 569 | 54.47 / **73.5** / 601 | +5.6 % | 57.50 → 52.92<br>(−4.58) |
+| Resnet50Tv | 8.178 | 57.12 / 70.0 / 572 | 53.97 / **74.1** / 606 | +5.9 % | 76.15 → 75.29<br>(−0.86) |
+| VGG16 | 0.630 | 6.79 / 588.7 / 371 | 6.70 / **597.0** / 376 | +1.4 % | 86.58 → 86.41<br>(−0.17) |
+| MobileNetV2Tf | 0.658 | 11.71 / 341.5 / 225 | 11.58 / **345.3** / 227 | +1.1 % | 71.80 → 68.43<br>(−3.37) |
+| DeiT | 2.182 | 86.04 / 46.5 / 101 | 84.48 / **47.4** / 103 | +1.9 % | 62.41 → 60.50<br>(−1.91) |
+
+- op/clk: 둘 다 EVTA마다 256 MAC(512 op)/clk. 최대 성능 4개 합: 기본 512 × 395.8 × 4 = 811 GOPS, 2clka 512 × 445.2 × 4 = 912 GOPS.
+- MultiEVTAMobileNetV2Test는 `_pcsysuop` 실행 파일 문제(§8 끝)로 throughput 줄이 없다.
+- EVTA 클럭이 22 % 낮은데도 빠르다. 4개가 같이 돌 때 밖(LOAD / ALU) 시간은 DDR 대기에 묻히고, GEMM 클럭 +12 %가 그대로 보이는 것으로 본다. `_w2u`(uop LOAD가 GEMM을 기다리지 않음)도 들어 있어 몫을 나누지는 못했다.
+- 다음(②): ring을 좁혀(§10.7) 혼잡을 줄이고, reset multicycle을 고친 채 EVTA 360 MHz 근처로 다시 빌드한다.
+
+### 10.7 request ring 좁히기 (설계, 2026-12-07)
+
+- **ring의 크기:** request ring은 `clk_s`에서 `clk_f`로 가는 LUT RAM 줄이다. 한 줄(entry) 폭이 1,492 bit고 깊이가 32다.
+  - 폭 = acc A 589 + acc B 589 + out 157 + GEMM 명령 154 + 표시 3. acc 포트 하나가 en 1 + we 64 + 주소 12 + 데이터 512다.
+  - 깊이를 줄여서는 얻을 것이 없다. LUT RAM은 LUT 하나가 32(또는 64) 깊이라 32보다 얕게 해도 LUT 수가 같다. 깊이는 왕복 규칙(9 Tf ≤ 7 Ts)과 넘침 여유로 정한 것이다.
+  - 비용은 폭에 비례한다. LUT RAM, 앞뒤 레지스터(`p_wd`, `x`), 그리고 row마다 1,492가닥 넓은 버스가 배선 혼잡을 만든다.
+- **acc B는 128 bit만 쓴다:** HLS compute(`compute.v`)를 보면 B 포트 쓰기는 acc LOAD(`load_2d`의 memcpy)뿐이다.
+  - 쓰기 enable은 늘 `16'hFFFF << (16 × lane)`이다(lane 0–3). AXI 한 beat(128 bit)를 512 bit 줄의 한 lane에 쓴다.
+  - 그래서 ring에는 그 lane의 128 bit와 lane 번호 2 bit만 싣는다. `clk_f` 쪽에서 `{4{d}}`와 `16'hFFFF << 16 lane`으로 되살린다.
+  - B 포트 읽기(ALU)는 응답 ring으로 가므로 그대로다.
+  - 줄 폭 1,492 → 1,048 bit(−30 %). EVTA마다 LUT RAM 약 250개, FF 약 900개가 준다.
+- **안전 장치:** `gemm_2clka` 파라미터 `BN`(기본 0 = 지금 그대로)로 켠다. B 쓰기 enable이 위 모양이 아니면 sticky `err` bit를 세운다. single B 판은 그대로 다시 만들 수 있다.
+- **얼마나 오를지:** 원래 빌드는 EVTA 클럭이 −0.737 ns였다. 그중 가장 나쁜 경로들은 reset 경로였고, 이제 multicycle로 빠진다. ring 폭 −30 %가 PS 근처 혼잡을 얼마나 푸는지는 빌드해 봐야 안다. 목표는 EVTA 360 / GEMM 500 MHz다.
+
 ## 11. 다음 순서
 
-0. multi4 2clk: HP 포트를 따로 클럭에(`hp_split`을 FREQ와 떼기) 두고 다시 빌드, 보드가 조용할 때 fps 다시 재기.
+0. ~~multi4 2clk: HP 포트를 따로 클럭에 두고 다시 빌드.~~ 2026-12-07 multi4 2clka(309.8 / 445.2 MHz, HP 333, §10.6)로 했다. 남은 것: ring을 좁혀(§10.7) EVTA 360 MHz 근처로 다시 빌드, 그 뒤 `_w2`(HPC 포트로 EVTA 2개에).
 1. 600 MHz에 가깝게: `sa_dw` 창 → 곱, `sa_ctrl` FIFO 포인터 → LUT RAM WE에 레지스터.
 2. ~~밖을 400 MHz로(§7 ①).~~ 2026-12-05 B(403 / 579 MHz, §10.1)로 했다. 남은 것: bias LOAD를 GEMM과 겹치기(HLS → RTL 따로 쓰는 길). 소프트웨어 쪽(tile마다 다시 LOAD 안 하기)은 §10.2에서 했다.
 3. ALU를 RTL로 `clk_f`에(§7 ②), 또는 ALU 확장(`_alux3`)을 더해 DeiT도.

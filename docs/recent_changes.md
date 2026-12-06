@@ -21,6 +21,16 @@
 
 ---
 
+### 2026-12-07 ubuntu2 — multi4 `GEMM=2clka`, reset multicycle XDC 버그 고침, multi4 2clka 판
+- **바뀐 것:**
+  - `vta-hw-zcu102-multi4`: Makefile / `hls.tcl` / `vivado.tcl` / `vta.cc`에 `GEMM=2clka ACCLAT= GFREQ=`(systolic tree와 같게).
+  - 두 tree의 `vivado.tcl`: `reset_multicycle.xdc`의 `if`를 XDC가 버려 reset 경로 multicycle이 없었다(systolic 11-14부터, multi4 11-22부터). 고침. 예전 bitstream은 더 엄하게 잰 것이라 그대로 써도 된다.
+  - `y219route/flow/`: `g2a_retime.tcl`, `hold_netreroute.tcl`, `mmcm_slow_s.tcl`.
+  - vtalib-systolic `EVTA_SCHED_LOG=2`(호출마다 conv 모양을 stderr에), `tests/gemm32_est.py`.
+- **다른 쪽이 할 일:**
+  - `bitstream`: 보드 `bit/evta_multi4_amul_dw_2clka9_dma2_310MHz_g445_261207/`, `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_amul_dw_2clka9_dma2_310mhz_g445_hp333_rq.bin`. 기존 multi4 `_pcsys*` 실행 파일 그대로 돈다. multi4 기본(`SYS_BIN`)은 바꾸지 않았다.
+  - 그 밖에는 `pull`만. 다음 hardware 빌드부터 reset multicycle이 들어가 timing이 달라진다([evta_gemm_2clk.md](evta_gemm_2clk.md) §10.6).
+
 ### 2026-12-06 ubuntu2 — B 판에서 찾은 conv schedule을 `VTASchedules.h`에, single `SYS_BIN` 기본을 B로
 - **바뀐 것:** `include/Backends/VTA/VTASchedules.h` 22개 모양(Resnet18 / 50 / 50Tv, MobileNetV2 / Tf, VGG16)의 schedule. `vtabundles_xcmpl/hw/script/run_all.sh`와 `collect_hw_bundles.py`의 single `SYS_BIN` = `vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clka9_dma2_w2_403mhz_g580_rq.bin`(B, 예전 `..._sa_alux3_400mhz_rq.bin`). 결과 byte 같음, B에서 2–3 % 빠름. RTL DMA 없는 판에서는 최대 27 % 느림. DeiT는 B에 ALU 확장 3이 없어 `BIN=..._sa_alux3_dma2_400mhz_rq.bin`으로 잰다([evta_gemm_2clk.md](evta_gemm_2clk.md) §10.4).
 - **다른 쪽이 할 일:**

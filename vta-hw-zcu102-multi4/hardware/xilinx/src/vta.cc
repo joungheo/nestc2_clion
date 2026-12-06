@@ -1291,7 +1291,13 @@ PRAGMA_HLS(HLS INTERFACE s_axilite port = done bundle = CONTROL_BUS offset = VTA
 #pragma HLS INTERFACE bram port = acc_mem
 #pragma HLS INTERFACE axis port = gemm_uop
 #pragma HLS INTERFACE axis port = gemm_done
+//#### JO changed (2026-12-05, docs/evta_gemm_2clk.md §10): Makefile GEMM=2clka -> acc through gemm_2clka's bridge, read latency
+//#### VTA_ACC_LAT (HLS allows at most 9 for this core)
+#ifdef VTA_ACC_LAT
+PRAGMA_HLS(HLS RESOURCE variable = acc_mem core = RAM_T2P_BRAM latency = VTA_ACC_LAT)
+#else
 #pragma HLS RESOURCE variable = acc_mem core = RAM_T2P_BRAM latency = 2
+#endif
 #ifdef VTA_GEMM_2CLK
 #pragma HLS INTERFACE bram port = uop_ext
 #pragma HLS RESOURCE variable = uop_ext core = RAM_1P
@@ -1300,6 +1306,11 @@ PRAGMA_HLS(HLS INTERFACE s_axilite port = done bundle = CONTROL_BUS offset = VTA
 #pragma HLS DEPENDENCE variable = acc_mem inter false
   static ap_uint<16> sa_out = 0;         // GEMM instructions in gemm_sa
   bool sa_deferred = false;
+#ifdef VTA_GEMM_2CLK
+  //#### JO added (2026-12-04, docs/evta_gemm_2clk.md §9.2): [sa_ulo, sa_uhi) holds the uops of every GEMM sent since sa_out
+  //#### was last 0 (a superset of what gemm_2clk may still read); a token-free uop LOAD outside it does not wait
+  static ap_uint<VTA_LOG_UOP_BUFF_DEPTH + 1> sa_ulo = 0, sa_uhi = 0;
+#endif
 #define SA_RETIRE() { gemm_done.read(); sa_out--; }
 #define SA_POLL() { if (sa_out != 0 && !gemm_done.empty()) SA_RETIRE(); }
 
@@ -1321,7 +1332,15 @@ PRAGMA_HLS(HLS INTERFACE s_axilite port = done bundle = CONTROL_BUS offset = VTA
   //#### JO changed (2026-12-03, VTA_GEMM_2CLK): a uop LOAD waits too: gemm_2clk reads the uops of an instruction while it
   //#### expands it, after compute has sent it
 #ifdef VTA_GEMM_2CLK
-  if (insn.generic.opcode != VTA_OPCODE_GEMM) {
+  //#### JO changed (2026-12-04): a token-free uop LOAD whose range misses [sa_ulo, sa_uhi) does not wait: uop_ext is a two-port
+  //#### BRAM (this LOAD writes port A on clk, the expander reads port B on clk_f), only the addresses must differ
+  bool u_free = insn.generic.opcode == VTA_OPCODE_LOAD && insn.mem.memory_type == VTA_MEM_ID_UOP &&
+                !insn.generic.push_prev_dep && !insn.generic.push_next_dep;
+  if (u_free && sa_out != 0) {
+    ap_uint<VTA_LOG_UOP_BUFF_DEPTH + 2> lo = insn.mem.sram_base, hi = lo + insn.mem.x_size;
+    if (hi > VTA_UOP_BUFF_DEPTH || (hi > sa_ulo && lo < sa_uhi)) u_free = false;
+  }
+  if (insn.generic.opcode != VTA_OPCODE_GEMM && !u_free) {
 #else
   if (insn.generic.opcode != VTA_OPCODE_GEMM &&
       !(insn.generic.opcode == VTA_OPCODE_LOAD && insn.mem.memory_type == VTA_MEM_ID_UOP &&
@@ -1398,6 +1417,10 @@ PRAGMA_HLS(HLS INTERFACE s_axilite port = done bundle = CONTROL_BUS offset = VTA
 #ifdef VTA_SYSTOLIC
 #ifdef VTA_GEMM_2CLK
     if (gemm_2clk_issue(raw_copy, gemm_uop)) {
+      //#### JO added (2026-12-04): widen the uop range in use (restart it when nothing is in gemm_2clk)
+      ap_uint<VTA_LOG_UOP_BUFF_DEPTH + 1> ub = insn.gemm.uop_bgn, ue = insn.gemm.uop_end;
+      if (sa_out == 0 || ub < sa_ulo) sa_ulo = ub;
+      if (sa_out == 0 || ue > sa_uhi) sa_uhi = ue;
       sa_out++; sa_deferred = true;   // its pushes ride on the last step
     }
 #ifndef __SYNTHESIS__

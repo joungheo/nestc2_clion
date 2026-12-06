@@ -99,6 +99,14 @@ if {$sa_mx && !($rtl_load && $rtl_store)} { puts "ERROR: GEMM=p2c2 needs DMA=2";
 set g2clk [expr {[info exists ::env(VTA_GEMM_2CLK)] && $::env(VTA_GEMM_2CLK) eq "1"}]
 puts "GEMM on its own clock (gemm_2clk) $g2clk"
 if {$g2clk && $sa_mx} { puts "ERROR: GEMM=2clk is for gemm_sa (not p2c2)"; exit 1 }
+#### JO added (2026-12-06, as vta-hw-zcu102-systolic, docs/evta_gemm_2clk.md §10.5): Makefile GEMM=2clka -> VTA_GEMM_ASYNC=1: gemm_2clka per
+#### EVTA (acc / out through a bridge), the GEMM clock at VTA_GFREQ MHz (clk_out2 of pll_clk, any ratio), HLS acc read latency VTA_ACC_LAT
+set g2async [expr {$g2clk && [info exists ::env(VTA_GEMM_ASYNC)] && $::env(VTA_GEMM_ASYNC) eq "1"}]
+if {$g2async} {
+  set gfreq $::env(VTA_GFREQ)
+  set acclat $::env(VTA_ACC_LAT)
+  puts "gemm_2clka: GEMM clock $gfreq MHz, HLS acc latency $acclat"
+}
 if { $TARGET ne "zcu102" } {
   puts "this script supports TARGET zcu102 only"
   return 1
@@ -135,7 +143,8 @@ if {$systolic} {
   #### JO added (2026-12-01, docs/evta_dma.md): Makefile DMA=1 / 2 -> RTL load / load + store of every EVTA
   if {$::rtl_load} { add_files -norecurse [list $rtl_dir/load_dma.v $rtl_dir/load_dma_bd.v] }
   if {$::rtl_store} { add_files -norecurse [list $rtl_dir/store_dma.v $rtl_dir/store_dma_bd.v] }
-  if {$::g2clk} { add_files -norecurse [list $rtl_dir/sa_uexp.v $rtl_dir/gemm_2clk.v $rtl_dir/gemm_2clk_bd.v] }
+  #if {$::g2clk} { add_files -norecurse [list $rtl_dir/sa_uexp.v $rtl_dir/gemm_2clk.v $rtl_dir/gemm_2clk_bd.v] }
+  if {$::g2clk} { add_files -norecurse [list $rtl_dir/sa_uexp.v $rtl_dir/gemm_2clk.v $rtl_dir/gemm_2clka.v $rtl_dir/gemm_2clk_bd.v] }
   if {$::sa_mx} { add_files -norecurse [list $rtl_dir/sa_pe_px.v $rtl_dir/sa_array_px.v $rtl_dir/sa_ctrl_px.v $rtl_dir/gemm_sa_mx.v \
                                              $rtl_dir/sa_mem_mx.v $rtl_dir/gemm_sa_mx_bd.v] }
   update_compile_order -fileset sources_1
@@ -219,9 +228,11 @@ set_property -dict [ list \
   CONFIG.USE_RESET {false} \
 ] $pll_clk
 #### JO added (2026-12-03): GEMM=2clk -> clk_out2 = 2 x clk_out1 (the GEMM clock of every EVTA)
+#### JO changed (2026-12-06): GEMM=2clka -> clk_out2 at GFREQ
 if {$g2clk} {
-  set_property -dict [ list CONFIG.CLKOUT2_USED {true} CONFIG.CLKOUT2_REQUESTED_OUT_FREQ [expr {2 * $pll_freq}] ] $pll_clk
-  puts "GEMM clock [expr {2 * $pll_freq}] MHz"
+  set g_freq [expr {$g2async ? $gfreq : 2 * $pll_freq}]
+  set_property -dict [ list CONFIG.CLKOUT2_USED {true} CONFIG.CLKOUT2_REQUESTED_OUT_FREQ $g_freq ] $pll_clk
+  puts "GEMM clock $g_freq MHz"
 }
 #### JO changed (2026-10-24, from vta-hw-zcu102-single): no MMCM reset (was CONFIG.RESET_PORT resetn / RESET_TYPE
 #### ACTIVE_LOW on pl_resetn0): a pl_resetn0 pulse stopped the EVTA clock, so proc_sys_reset never reset the HLS
@@ -324,6 +335,8 @@ proc add_evta {i} {
     set sa [ create_bd_cell -type module -reference gemm_2clk_bd gemm_sa_$i ]
     set_property -dict [ list CONFIG.DW $sa_dw CONFIG.SW $sa_sw CONFIG.WW $sa_ww CONFIG.DWU $sa_dwu \
       CONFIG.UB [expr {(($sa_iw + 7) / 8) * 8}] ] $sa
+    #### JO added (2026-12-06): GEMM=2clka -> the bridge (gemm_2clka) inside gemm_2clk_bd, HLS acc latency LH
+    if {$::g2async} { set_property -dict [ list CONFIG.ASYNC 1 CONFIG.LH $::acclat ] $sa }
     set acc [ create_bd_cell -type ip -vlnv xilinx.com:ip:blk_mem_gen:8.4 acc_mem_$i ]
     init_bram_property $acc 512 $OUT_MEM_DEPTH true true
     connect_bd_intf_net [get_bd_intf_pins gemm_sa_$i/mem_acc_a] [get_bd_intf_pins acc_mem_$i/BRAM_PORTA]
@@ -666,8 +679,12 @@ set_property used_in_synthesis false [get_files $dt_xdc]
 if {![info exists ::env(VTA_RESET_MC)] || $::env(VTA_RESET_MC) ne "0"} {
   set mc_xdc $proj_path/$proj_name.srcs/constrs_1/new/reset_multicycle.xdc
   set f [open $mc_xdc w]
-  puts $f {set rst_ffs [get_cells -quiet -hier -filter {IS_SEQUENTIAL && (NAME =~ vta_i/proc_sys_reset*/U0/ACTIVE_LOW_PR_OUT_DFF* || NAME =~ vta_i/hpslice_rst*/U0/ACTIVE_LOW_PR_OUT_DFF* || NAME =~ vta_i/smc_*/*areset_reg* || NAME =~ vta_i/axi_xbar*/*areset_reg*)}]}
-  puts $f {if {[llength $rst_ffs]} { set_multicycle_path -setup 2 -from $rst_ffs; set_multicycle_path -hold 1 -from $rst_ffs }}
+  #### JO changed (2026-12-06): XDC has no 'if' (CRITICAL WARNING Designutils 20-1307: the whole line was dropped, so no multi4 build since
+  #### 2026-11-22 had these multicycles); the cells inline in the two commands, was
+  #puts $f {set rst_ffs [get_cells -quiet -hier -filter {IS_SEQUENTIAL && (NAME =~ vta_i/proc_sys_reset*/U0/ACTIVE_LOW_PR_OUT_DFF* || NAME =~ vta_i/hpslice_rst*/U0/ACTIVE_LOW_PR_OUT_DFF* || NAME =~ vta_i/smc_*/*areset_reg* || NAME =~ vta_i/axi_xbar*/*areset_reg*)}]}
+  #puts $f {if {[llength $rst_ffs]} { set_multicycle_path -setup 2 -from $rst_ffs; set_multicycle_path -hold 1 -from $rst_ffs }}
+  puts $f "set_multicycle_path -setup 2 -from \[get_cells -quiet -hier -filter {IS_SEQUENTIAL && (NAME =~ vta_i/proc_sys_reset*/U0/ACTIVE_LOW_PR_OUT_DFF* || NAME =~ vta_i/hpslice_rst*/U0/ACTIVE_LOW_PR_OUT_DFF* || NAME =~ vta_i/smc_*/*areset_reg* || NAME =~ vta_i/axi_xbar*/*areset_reg*)}\]"
+  puts $f "set_multicycle_path -hold 1 -from \[get_cells -quiet -hier -filter {IS_SEQUENTIAL && (NAME =~ vta_i/proc_sys_reset*/U0/ACTIVE_LOW_PR_OUT_DFF* || NAME =~ vta_i/hpslice_rst*/U0/ACTIVE_LOW_PR_OUT_DFF* || NAME =~ vta_i/smc_*/*areset_reg* || NAME =~ vta_i/axi_xbar*/*areset_reg*)}\]"
   close $f
   add_files -fileset constrs_1 $mc_xdc
   set_property used_in_synthesis false [get_files $mc_xdc]
@@ -675,7 +692,28 @@ if {![info exists ::env(VTA_RESET_MC)] || $::env(VTA_RESET_MC) ne "0"} {
 }
 #### JO added (2026-12-03, as vta-hw-zcu102-systolic): GEMM=2clk multicycles between the EVTA clock and the GEMM clock (gemm_2clk.v pe),
 #### except the phase samplers xs_ts -> ph1 (1 cycle); the handshake registers xs_* -> GEMM clock cells also 2 cycles
-if {$g2clk} {
+#### JO added (2026-12-06, as vta-hw-zcu102-systolic): GEMM=2clka: no multicycle; the paths between the clocks are each gemm_2clka's xa_*
+#### cells and qrg_r and the reset into xa_rn1: datapath max delay of one GEMM clock period, bus skew on the gray codes
+if {$g2async} {
+  set g2_xdc $proj_path/$proj_name.srcs/constrs_1/new/gemm_2clka.xdc
+  set f [open $g2_xdc w]
+  puts $f {set cs [get_clocks -of_objects [get_pins -hier -filter {NAME =~ vta_i/pll_clk/*/CLKOUT0 && REF_PIN_NAME == CLKOUT0}]]}
+  puts $f {set cf [get_clocks -of_objects [get_pins -hier -filter {NAME =~ vta_i/pll_clk/*/CLKOUT1 && REF_PIN_NAME == CLKOUT1}]]}
+  puts $f {set tf [get_property PERIOD $cf]}
+  for {set i 0} {$i < $num_evta} {incr i} {
+    puts $f "set xa \[get_cells -hier -filter {NAME =~ vta_i/gemm_sa_$i/* && (NAME =~ *xa_* || NAME =~ *qrg_r_reg*)}\]"
+    puts $f {set_max_delay -datapath_only $tf -from $xa -to $cf}
+    puts $f {set_max_delay -datapath_only $tf -from $xa -to $cs}
+    puts $f "set_max_delay -datapath_only \$tf -from \$cs -to \[get_cells -hier -filter {NAME =~ vta_i/gemm_sa_$i/*xa_rn1_reg*}\]"
+    foreach {a b} {xa_qwg_reg xa_qwg1_reg qrg_r_reg xa_qrg1_reg xa_dg_reg xa_dg1_reg xa_lg_reg xa_lg1_reg xa_sg_reg xa_sg1_reg} {
+      puts $f "set_bus_skew -from \[get_cells -hier -filter {NAME =~ vta_i/gemm_sa_$i/*/${a}*}\] -to \[get_cells -hier -filter {NAME =~ vta_i/gemm_sa_$i/*/${b}*}\] \$tf"
+    }
+  }
+  close $f
+  add_files -fileset constrs_1 $g2_xdc
+  set_property used_in_synthesis false [get_files $g2_xdc]
+  puts "gemm_2clka constraints: $g2_xdc"
+} elseif {$g2clk} {
   set g2_xdc $proj_path/$proj_name.srcs/constrs_1/new/gemm_2clk.xdc
   set f [open $g2_xdc w]
   puts $f {set cs [get_clocks -of_objects [get_pins -hier -filter {NAME =~ vta_i/pll_clk/*/CLKOUT0 && REF_PIN_NAME == CLKOUT0}]]}
