@@ -891,9 +891,60 @@ Vgg16Cifar10Test:  EVTA_SCHED='34,32,16,64,3,1:1,16,32;16,16,64,128,3,1:2,16,16'
 
 - op/clk 256 / 512: 짝이 아닌 step / 짝 step. DeiT는 B처럼 ALU 확장이 없어 CPU 몫이 크다.
 - 0단계 추정(§10.5)과 맞다. Resnet18은 EVTA run 15.19 → 9.01 ms(−6.18) 추정이었고, 짝 끔 → 켬 실측이 18.10 → 11.80 ms(−6.30)다.
-- 다음:
-  - 클럭을 403 / 580으로 되돌린다. request ring `BN=1`(가장 나쁜 ring 읽기의 64 bit가 빠진다), inp 메모리 cascade 없이(`cascade_height 1`), PISO load에 레지스터.
-  - 2단계(출력 쌍 o, o + 16 DSP 패킹, 32 × 32).
+- **403 / 580으로 다시 빌드(2026-12-07 오후, ②):** 363 / 522 빌드의 실패 경로(GEMM 클럭 끝점 기준)를 고쳤다.
+
+| 실패 경로 묶음 | 363 / 522 빌드를 403 / 580에서<br>끝점 수 | 고친 것 | 다시 빌드<br>끝점 수 |
+|---|---|---|---|
+| request ring 읽기 `qrb` → `x` | 390 | `G2ABN=1`(§10.7, single tree Makefile / `vivado.tcl`에도 넣음, 이름 `_bn`) | 12 |
+| PISO load `gcr` → `piso.sr`(배열 둘) | 258 | `sa_array.v` `gcr`에 `max_fanout 16`(합성이 복제) | 0 |
+| inp BRAM cascade `im` → `im` | 181 | `gen_gemm_2clk_bd.py` `im0` / `im1`에 `cascade_height 1` | 0 |
+| `sa_dw` 곱(LUT 8 × 8) | 50 | 곱을 2단으로, delay line 한 칸 짧게(지연 그대로) | 다음 빌드에서 0 |
+
+  - 첫 빌드(위 세 가지): EVTA +0.015, GEMM −0.042 ns(104: `sa_dw` 46, uop 확장기 → `sa_ctrl` FIFO 16 …). 배선 뒤 `phys_opt_design -directive AggressiveExplore` 한 번으로 0.000이 됐다(`build/arch_k2bn_po/`, 보드 시험만 하고 보관하지 않음).
+  - 둘째 빌드(+ `sa_dw`, `BUILD_TAG=dwp`): 빌드만으로 EVTA 403.07 +0.030, GEMM 579.41 0.000, HP +0.109 ns, WHS +0.010. LUT 53.5k, FF 71.5k, DSP 589, BRAM 287.
+  - 시험: `run_gemm_2clka.sh` K2=1, `run_g2sys.sh` ASYNC=1 BN=1, `run_gemm_sa_k2.sh` PASS; `sa_dw`는 `gen_dw_vectors.py` + `run_xsim.sh` 3 seed PASS.
+  - bitstream `..._sa_amul_dw_2clka9_dma2_w2_403mhz_g580_bn_k2_rq.bin`(이름에서 `_dwp` 뺌), 보관 `bit/evta_single_amul_dw_2clka9_dma2_w2_k2_bn_403MHz_g580_261207/`. **single 기본 `SYS_BIN`(12-07 오후부터).**
+  - 보드: 7개 모델 conv dump 1,267개가 B와 같다. 1장 ms(B / k2 363 / 이 판, 번갈아 2번): Resnet18 16.54 / 11.81 / **10.86**, Resnet50 42.14 / 30.57 / **28.50**, Resnet50Tv 41.34 / 29.84 / **27.85**, VGG16 4.54 / 4.29 / **4.17**, MobileNetV2 8.36 / 7.78 / **7.39**, MobileNetV2Tf 8.38 / 7.80 / **7.37**, DeiT 75.47 / 72.02 / **71.51**([evta_perf_latest.md](evta_perf_latest.md) §0에 op/clk, fps, top-1 표).
+  - 클럭 비(10 %)만큼 줄지 않는 것(Resnet18 −8 %)은 GEMM 밖(LOAD / STORE, CPU) 몫이다.
+- 다음: 2단계 32 × 32(§10.9).
+- **k2 판에서 schedule 다시 찾기(2026-12-07, ③):** `sched_search.py`로 5개 모델(Resnet18, Resnet50 / Tv, MobileNetV2Tf, VGG16)의 모든 conv 모양을 k2 판(363 / 522, 짝 켬, `_pcsysTK` = PC `build_pc_systimedK`)에서 찾았다. 22분 걸렸다.
+  - 가장 빠른 후보와 지금 값(B에서 찾은 `VTASchedules.h`)의 차이가 모양마다 0.04 ms 이하, conv 문장 합으로 0.3 % 이하다(Resnet18 10.400 → 10.374, Resnet50Tv 26.878 → 26.804, MobileNetV2Tf 6.624 → 6.617, VGG16 2.851 → 2.847, Resnet50 27.500 → 27.415 ms).
+  - 흔들림 안이라 바꾸지 않는다. 짝 짓기는 tile 모양이 아니라 입력 블록을 둘씩 묶을 뿐이라, 가장 좋은 tile이 B와 같다.
+  - 기록: 보드 `/home/xilinx/JO/sched/gK/`(`run_ksched.sh`, `run.log`, 모델별 dir; 171 MB).
+
+### 10.9 32 × 32 GEMM 설계 (`O2`, 2단계, 2026-12-07)
+
+- **무엇:** 한 step에 출력 채널 블록 둘(커널 k, k + 1)을 같이 낸다. 32 × 16(입력 블록 c, c + 1)과 합쳐 32 × 32, 1,024 MAC/clk다.
+- **두 단계로 나눈다:**
+  - 2a: 16 × 16 배열 4개(DSP 패킹 없음). 결과가 지금과 byte까지 같아 dump 비교로 검증된다. 출력 쌍에 필요한 acc / out / vtalib 구조를 여기서 다 만든다.
+  - 2b: 배열 안만 DSP 패킹(DSP 하나에 weight 둘, §10.5)으로 바꾼다. weight −127 제한이 bundle에 들어가 출력이 조금 바뀐다. multi4에 넣으려면 이것이 필요하다.
+- **2a의 DSP:** single은 지금 589 / 2,520이다. 배열 2개(+512)를 더하면 약 1,100(44 %)이라 들어간다.
+
+| 부분 | 지금 (`K2`) | 2a (`K2` + `O2`) |
+|---|---|---|
+| 배열 | 2개: (입력 c, 커널 k), (c + 1, k) | 4개: 위 둘 + (c, k + 1), (c + 1, k + 1) |
+| weight 채우기 | bank j를 g + j(wgt), g + j + 1(wgt2)에 읽음, 첫 latch 18 cycle | g + j .. g + j + 3에 wgt, wgt2, wgt + `wks`, wgt2 + `wks`, 첫 latch 20 cycle |
+| 행 합 | 2행 → 1행(register 1단) | 2행 → 1행이 둘(커널 k, k + 1) |
+| acc | BD `acc_mem` 하나(4,096 × 512 bit) | entry % 2로 bank 둘(각 2,048 × 512 bit), RTL 안 |
+| `sa_rmw` | 하나 | bank마다 하나 |
+| out | BD `out_mem` | entry % 2로 bank 둘, RTL 안(K2의 inp처럼) |
+| HLS compute, load, store | acc / out을 한 메모리로 봄 | 그대로: 주소 bit 0으로 bank를 고르고 읽기 데이터를 고름 |
+
+- **acc 배치(vtalib에 이미 있음):** `EVTA_ACC_KMOD=2`(2026-11-29, [evta_gemm_scaling.md](evta_gemm_scaling.md))로 커널마다 출력 tile을 KS entry씩 띄우고 KS를 홀수로 한다.
+  - 커널 k의 pixel i는 dst + i, 커널 k + 1은 dst + i + KS다. KS가 홀수라 둘은 늘 다른 bank다.
+  - 어느 쪽이 bank 0인지는 dst의 bit 0에 따라 바뀐다. 그래서 두 행을 `sa_rmw` 둘에 2:1 mux로 바꿔 넣는다(512 bit × 2, register 1단 더). p2c2의 bank 4개 읽기 crossbar(2,048 bit 4:1, 300 MHz도 못 맞춤; [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §10 bias 버그)보다 작다.
+  - tile은 bank마다 연속이 아니지만, HLS와 store는 평평한 주소로 보므로 ALU / STORE / 다른 conv 길은 그대로다.
+- **짝이 아닌 step(depthwise, 홀수 마지막 커널, matmul, fc):** 행 하나를 dst의 bank 쪽 `sa_rmw`에만 보낸다. 다른 쪽은 쉰다.
+- **명령에 더할 것(GEMM insn의 빈 bit, HLS가 그대로 넘김):** `o2`(1 bit, 짝), `ks`(12 bit, acc 간격 KS), `wks`(11 bit, 커널 k + 1의 weight 간격 = vtalib `mxnWKF()`).
+  - uop는 그대로다(남은 bit 46–60은 이 둘을 다 담기에 모자란다). HLS IP를 다시 만든다.
+- **bias reset:** bank마다 자기 bank에서 bias를 읽는다. p2c2의 `biasRep4`처럼 블록마다 bias를 2번 이어 LOAD한다(`biasRep2`).
+- **vtalib (`evtaO2`, 이름 `_o2`):**
+  - `conv_kernel`이 `nFilterinLoop`의 짝수 커널마다 GEMM을 하나 낸다(커널 loop factor 2 KS / 2 `mxnWKF()`). 홀수면 마지막 커널은 지금처럼 따로.
+  - K2 입력 짝(`wgt_pair_`)과 같이 쓴다. 한 step이 (c, c + 1) × (k, k + 1)이다.
+  - 시뮬레이터가 같은 규칙으로 계산해 PC에서 `run_k2_test.sh`처럼 비교한다.
+- **시험 순서:** `tb_gemm_sa_k2`를 O2로 넓힘 → `tb_gemm_2clka` / `tb_g2sys`(bank, mux, bias) → vtalib 시뮬레이터 비교 → 빌드 → 보드 dump 비교.
+- **얼마나:** 0단계 추정(§10.5, B 판 기준)으로 Resnet18 EVTA run 9.01 ms(32 × 16) → 5.71 ms(32 × 32)다. 32 × 16의 실측이 추정과 맞았으므로(−6.30 / −6.18 ms) 약 −3 ms를 상한으로 본다.
+- **걱정:** 배열 4개와 bank mux가 580 MHz를 지킬지. K2 빌드의 실패 경로(PISO load, ring 읽기)는 ②의 다시 빌드(`G2ABN=1`, `cascade_height 1`, `gcr` max_fanout)로 먼저 본다.
 
 ## 11. 다음 순서
 

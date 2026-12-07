@@ -55,6 +55,11 @@ module sa_dw #(
   endgenerate
 
   // ---------------- products (a+3), sums (a+4) ----------------
+  // #### JO changed (2026-12-07, docs/evta_gemm_2clk.md §10.8): the 8 x 8 products in two stages (q -> p; the K2 BN build at
+  // 580 MHz failed 46 endpoints inside the LUT products), the delay line one shorter: row_out still in cycle a+4+D
+  reg  signed [15:0] q0 [0:N-1];
+  reg  signed [15:0] q1 [0:N-1];
+  reg  signed [15:0] q2 [0:N-1];
   reg  signed [15:0] p0 [0:N-1];
   reg  signed [15:0] p1 [0:N-1];
   reg  signed [15:0] p2 [0:N-1];
@@ -62,19 +67,20 @@ module sa_dw #(
   generate
     for (j = 0; j < N; j = j + 1) begin : ln
       always @(posedge clk) begin
-        p0[j] <= $signed(w0[j]) * $signed(b2[j][7:0]);
-        p1[j] <= $signed(w1[j]) * $signed(b2[j][15:8]);
-        p2[j] <= $signed(w2[j]) * $signed(b2[j][23:16]);
+        q0[j] <= $signed(w0[j]) * $signed(b2[j][7:0]);
+        q1[j] <= $signed(w1[j]) * $signed(b2[j][15:8]);
+        q2[j] <= $signed(w2[j]) * $signed(b2[j][23:16]);
+        p0[j] <= q0[j]; p1[j] <= q1[j]; p2[j] <= q2[j];
         sm[j] <= {{(PW-16){p0[j][15]}}, p0[j]} + {{(PW-16){p1[j][15]}}, p1[j]} + {{(PW-16){p2[j][15]}}, p2[j]};
       end
       // delay line (SRL: no reset)
-      reg [PW-1:0] dl [0:D-1];
+      reg [PW-1:0] dl [0:D-2];
       integer s;
       always @(posedge clk) begin
         dl[0] <= sm[j];
-        for (s = 1; s < D; s = s + 1) dl[s] <= dl[s-1];
+        for (s = 1; s < D - 1; s = s + 1) dl[s] <= dl[s-1];
       end
-      assign row_out[PW*j +: PW] = dl[D-1];
+      assign row_out[PW*j +: PW] = dl[D-2];
     end
   endgenerate
 endmodule

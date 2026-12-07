@@ -89,6 +89,9 @@ if {$g2async} {
   set acclat $::env(VTA_ACC_LAT)
   puts "gemm_2clka: GEMM clock $gfreq MHz, HLS acc latency $acclat"
 }
+#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.8): Makefile G2ABN=1 -> the narrow acc B request field (gemm_2clka BN)
+set g2abn [expr {$g2async && [info exists ::env(VTA_G2A_BN)] && $::env(VTA_G2A_BN) eq "1" ? 1 : 0}]
+puts "gemm_2clka: BN $g2abn"
 #### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.8): Makefile K2=1 -> 32 x 16 GEMM: gemm_2clk_bd K2 (inp inside it, written by the
 #### load through ld_inp)
 set k2 [expr {$g2async && [info exists ::env(VTA_K2)] && $::env(VTA_K2) eq "1" ? 1 : 0}]
@@ -341,7 +344,7 @@ if {$systolic} {
   set sa_iw [expr {2 * 13 + 1 + 2 * 14 + 2 * ($sa_dw + $sa_sw + $sa_ww) + 29}]
   set_property -dict [ list CONFIG.DW $sa_dw CONFIG.SW $sa_sw CONFIG.WW $sa_ww CONFIG.DWU $sa_dwu \
     CONFIG.UB [expr {(($sa_iw + 7) / 8) * 8}] ] [ create_bd_cell -type module -reference gemm_2clk_bd gemm_sa_0 ]
-  if {$g2async} { set_property -dict [ list CONFIG.ASYNC 1 CONFIG.LH $acclat ] [get_bd_cells gemm_sa_0] }
+  if {$g2async} { set_property -dict [ list CONFIG.ASYNC 1 CONFIG.LH $acclat CONFIG.BN $g2abn ] [get_bd_cells gemm_sa_0] }
   if {$k2} {
     set_property CONFIG.K2 1 [get_bd_cells gemm_sa_0]
     connect_bd_intf_net [get_bd_intf_pins load_0/inp_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/ld_inp]

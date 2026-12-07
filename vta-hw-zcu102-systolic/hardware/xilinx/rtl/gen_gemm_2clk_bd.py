@@ -109,8 +109,9 @@ body = '''
     .out_a_en(oa_en), .out_a_we(oa_we), .out_a_addr(oa_addr), .out_a_din(mem_out_din), .err());
   //#### JO added (2026-12-07, K2): the inp memory, two halves written on clk (load), read together on clk_f (latency 2)
   if (K2) begin : gk2
-    (* ram_style = "block" *) reg [127:0] im0 [0:(1<<SW)-1];
-    (* ram_style = "block" *) reg [127:0] im1 [0:(1<<SW)-1];
+    // no BRAM cascade (2026-12-07: the K2 build at 580 MHz failed 181 endpoints im -> im)
+    (* ram_style = "block", cascade_height = 1 *) reg [127:0] im0 [0:(1<<SW)-1];
+    (* ram_style = "block", cascade_height = 1 *) reg [127:0] im1 [0:(1<<SW)-1];
     reg [255:0] ir1, ir2;
     always @(posedge clk)
       if (ld_inp_en && |ld_inp_we) begin

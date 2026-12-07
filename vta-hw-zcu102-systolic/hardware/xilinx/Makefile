@@ -128,6 +128,10 @@ endif
 #### and DMA=2 (the load writes the inp half picked by index bit 15)
 K2 ?= 0
 export VTA_K2 := $(K2)
+#### JO added (2026-12-07, as vta-hw-zcu102-multi4, docs/evta_gemm_2clk.md §10.8): G2ABN=1 -> gemm_2clka BN (acc B write data as one
+#### 128-bit lane in the request ring, 1,492 -> 1,048 bit), "_bn" in the build name (the HLS IP is the same)
+G2ABN ?= 0
+export VTA_G2A_BN := $(G2ABN)
 ifeq ($(K2),1)
 ifneq ($(GEMM)$(DMA),2clka2)
 $(error K2=1 needs GEMM=2clka DMA=2)
@@ -151,7 +155,7 @@ IP_NAME := $(CONF)$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(MEM_OREG))
 IMPL_STRATEGY ?=
 BUILD_TAG ?=
 #BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ))$(if $(BUILD_TAG),_$(BUILD_TAG))
-BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ))$(if $(filter 1,$(K2)),_k2)$(if $(BUILD_TAG),_$(BUILD_TAG))
+BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(BUILD_TAG),_$(BUILD_TAG))
 export VTA_IMPL_STRATEGY := $(IMPL_STRATEGY)
 IP_BUILD_PATH := $(BUILD_DIR)/hls/$(IP_NAME)
 export VTA_MEM_OREG := $(MEM_OREG)

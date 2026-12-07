@@ -21,6 +21,15 @@
 
 ---
 
+### 2026-12-07 ubuntu2 — single k2를 403 / 580으로, single `SYS_BIN` 교체, 32 × 32 설계
+- **바뀐 것:**
+  - systolic tree: Makefile `G2ABN=1`(`_bn`, multi4와 같게), `vivado.tcl` `CONFIG.BN`; `sa_array.v` `gcr` max_fanout; `gen_gemm_2clk_bd.py`(→ `gemm_2clk_bd.v`) K2 inp `cascade_height 1`; `sa_dw.v` 곱 2단(지연 그대로).
+  - single 기본 `SYS_BIN` = `vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clka9_dma2_w2_403mhz_g580_bn_k2_rq.bin`(Resnet18 10.86 ms).
+  - 문서: `evta_gemm_2clk.md` §10.8(다시 빌드, k2 판 schedule 탐색: 바꿀 것 없음), §10.9(32 × 32 설계).
+- **다른 쪽이 할 일:**
+  - `bitstream`: 보드 `bit/evta_single_amul_dw_2clka9_dma2_w2_k2_bn_403MHz_g580_261207/`, `/lib/firmware`에 같은 이름. 실행 파일은 `8465730` 이후 vtalib-systolic(보드 `hw/<Dir>/*_pcsys`, PC `build_pcsys`).
+  - 예전 RTL로 만든 판에는 영향 없다(`sa_dw` 지연, `sa_array` 동작 같음).
+
 ### 2026-12-07 ubuntu2 — 32 × 16 GEMM (`K2`), multi4 g2b 판, single k2 판
 - **바뀐 것:**
   - RTL `sa_ctrl` / `gemm_sa` / `sa_uexp` / `gemm_2clka` / `gemm_2clk_bd`(`gen_gemm_2clk_bd.py`) 파라미터 `K2`(기본 0 = 그대로), systolic Makefile `K2=1`(`_k2`), `vivado.tcl`.

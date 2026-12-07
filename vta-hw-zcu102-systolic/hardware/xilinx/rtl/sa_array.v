@@ -60,7 +60,9 @@ module sa_array #(
   endgenerate
 
   // ---------------- weight fill: column go chain, PISOs, CEB1 waves ----------------
-  reg  [N-1:1] gcr;
+  //#### JO changed (2026-12-07, docs/evta_gemm_2clk.md §10.8): gcr[j] selects all 128 bits of PISO j (the K2 build at 580 MHz failed
+  //#### 258 endpoints gcr -> piso.sr); max_fanout makes synthesis replicate it
+  (* max_fanout = 16 *) reg  [N-1:1] gcr;
   wire [N-1:0] gc = {gcr, go};    // gc[j] = go delayed j (PISO j load)
   reg  [15:0]  ed;                // ed[k] = go delayed k+1
   reg  [N-1:0] ec;                // ec[j] = go delayed 16+j (end of the CEB1 window of column j)
