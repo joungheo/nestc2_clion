@@ -21,6 +21,16 @@
 
 ---
 
+### 2026-12-07 ubuntu2 — 32 × 16 GEMM (`K2`), multi4 g2b 판, single k2 판
+- **바뀐 것:**
+  - RTL `sa_ctrl` / `gemm_sa` / `sa_uexp` / `gemm_2clka` / `gemm_2clk_bd`(`gen_gemm_2clk_bd.py`) 파라미터 `K2`(기본 0 = 그대로), systolic Makefile `K2=1`(`_k2`), `vivado.tcl`.
+  - vtalib-systolic: `VTAUopPushK2`, `evtaK2`(`_k2` 판에서만 짝, `EVTA_K2=0|1`), `conv_kernel` 입력 블록 짝, 시뮬레이터 inp 위 반쪽 / 짝 step, 시뮬레이터 `Push`가 uop의 남는 bit를 0으로.
+  - 시험 `rtl/tb/run_gemm_sa_k2.sh`, `run_gemm_2clka.sh K2=`, `vtalib-zcu102-systolic/tests/run_k2_test.sh`. `g2a_retime.tcl` single도.
+- **다른 쪽이 할 일:**
+  - `실행 파일 다시 빌드`: vtalib-systolic이 바뀌었다. `_k2`가 아닌 판에서는 예전과 같다(짝 없음). 보드 `hw/<Dir>/*_pcsysk2`가 이 vtalib의 single 실행 파일이다.
+  - `bitstream`: 보드 `bit/evta_multi4_amul_dw_2clka9_dma2_360MHz_g495_bn_261207/`(`/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_amul_dw_2clka9_dma2_360mhz_g495_bn_hp313_rq.bin`, 기존 multi4 실행 파일), `bit/evta_single_amul_dw_2clka9_dma2_w2_k2_363MHz_g522_261207/`(`/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clka9_dma2_w2_363mhz_g522_k2_rq.bin`, `_pcsysk2`).
+  - **기본 판이 바뀌었다(`run_all.sh` `SYS_BIN`):** single은 k2 판, multi4는 g2b 판. 그 전 판은 `BIN=`으로 준다. single `_sys*` / `_pcsys*` 실행 파일은 이 commit의 vtalib-systolic로 다시 빌드해야 짝 짓기가 켜진다(옛 실행 파일도 돌지만 짝이 없어 B보다 느리다: Resnet18 18.10 ms, B 16.54 ms). multi4 실행 파일은 그대로 돈다. tag `hw-single-k2-261207`, `hw-multi4-g2b-261207`.
+
 ### 2026-12-07 ubuntu2 — multi4 `GEMM=2clka`, reset multicycle XDC 버그 고침, multi4 2clka 판
 - **바뀐 것:**
   - `vta-hw-zcu102-multi4`: Makefile / `hls.tcl` / `vivado.tcl` / `vta.cc`에 `GEMM=2clka ACCLAT= GFREQ=`(systolic tree와 같게).

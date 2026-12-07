@@ -12,6 +12,11 @@
 // #### JO changed (2026-11-24, depthwise window, docs/evta_dw_unit.md 4): uop bits DW+SW+WW+30 = dw (insn.dw_win), +31 = emit
 // (DWU = 1; 0: both 0). A dw step goes to sa_dw with the inp row (arr_dv); only an emit step's tag is valid (acc written);
 // the tag carries dw (row from sa_dw instead of sa_array). The last step of a dw instruction is an emit step (vtalib).
+// #### JO changed (2026-12-07, 32 x 16 GEMM, docs/evta_gemm_2clk.md §10.8): K2 = 1 adds {kp, wgt2} on top of the uop: inp
+// entries are 32 channels (256 bit); a second 16 x 16 array (gemm_sa) takes the upper half x wgt[wgt2]. A run is a
+// (wgt, wgt2) pair. The fill reads bank j at g + j (wgt) and g + j + 1 (wgt2) through the same address chain, so the first
+// latch is one cycle later (FX + 1). arr_kp marks the paired steps with the data (P + L_RD). The tag comes one cycle later
+// (gemm_sa adds the two rows in a register).
 `timescale 1ns / 1ps
 module sa_ctrl #(
   parameter N = 16,
@@ -20,13 +25,15 @@ module sa_ctrl #(
   parameter FD = 5,                     // log2 uop FIFO depth (32)
   parameter RD = 3,                     // log2 run queue depth (8)
   parameter DWU = 0,                    // #### JO added (2026-11-24): depthwise window mode
-  parameter FX = 0                      // #### JO added (2026-11-29, gemm_sa_mx): extra fill cycles (FX more arrays filled
+  parameter FX = 0,                     // #### JO added (2026-11-29, gemm_sa_mx): extra fill cycles (FX more arrays filled
                                         // one cycle apart from the same wgt banks: the first latch FX cycles later)
+  parameter K2 = 0,                     // #### JO added (2026-12-07): 32 x 16 (input block pairs)
+  parameter UOW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0)
 ) (
   input  wire                 clk,
   input  wire                 rst,
   // uop stream
-  input  wire [DW+SW+WW+31:0] s_uop_tdata,   // {emit, dw, rq, bias, g2s, g2l, first, last, reset, wgt, src, dst}
+  input  wire [UOW-1:0]       s_uop_tdata,   // {[kp, wgt2,] emit, dw, rq, bias, g2s, g2l, first, last, reset, wgt, src, dst}
   input  wire                 s_uop_tvalid,
   output wire                 s_uop_tready,
   // inp_mem read
@@ -39,6 +46,7 @@ module sa_ctrl #(
   output wire                 arr_flag,      // with the inp data (P+L_RD)
   output wire                 arr_go,        // bank 0 data valid (g+L_RD)
   output wire                 arr_dv,        // #### JO added (2026-11-24): a dw step, with the inp data (P+L_RD)
+  output wire                 arr_kp,        // #### JO added (2026-12-07, K2): a paired step, with the inp data (P+L_RD)
   // tag to the RMW (P+L_RD+33)
   output wire                 tag_valid,
   output wire [DW-1:0]        tag_dst,
@@ -49,6 +57,7 @@ module sa_ctrl #(
   output wire                 tag_last,
   output wire [1:0]           tag_tok,        // {g2s, g2l} of the instruction (on its last step)
   output wire                 tag_dw,         // #### JO added (2026-11-24): the row comes from sa_dw
+  output wire                 tag_dw_e,       // #### JO added (2026-12-07, K2): tag_dw one cycle earlier (the row mux before the adder)
   output wire                 idle           // nothing queued or in the array
 );
   //#### JO changed (2026-11-04): + bias
@@ -58,21 +67,25 @@ module sa_ctrl #(
   localparam UB0 = DW + SW + WW + 5;
   //localparam UW = UB0 + 24;                  // FIFO entry: {rq, bias, g2s, g2l, last, reset, wgt, src, dst}
   localparam UW = UB0 + 26;                  // #### JO (2026-11-24): {emit, dw, rq, bias, g2s, g2l, last, reset, wgt, src, dst}
-  localparam TD = L_RD + 33;                 // issue presented -> RMW
+  //localparam TD = L_RD + 33;                 // issue presented -> RMW
+  localparam TD = L_RD + 33 + K2;            // issue presented -> RMW (#### JO 2026-12-07: + the K2 row adder)
+  localparam KX = K2 ? WW + 1 : 1;           // {kp, wgt2} bits on top of the FIFO entry (K2 = 0: one unused bit)
+  localparam UWK = UW + KX;
 
   // ---------------- uop FIFO (entry = {newrun, uop}) ----------------
-  reg  [UW:0]   fifo [0:(1<<FD)-1];
+  reg  [UWK:0]  fifo [0:(1<<FD)-1];
   reg  [FD:0]   wp, rp;
   wire          f_empty = wp == rp;
   wire          f_full  = (wp[FD] != rp[FD]) && (wp[FD-1:0] == rp[FD-1:0]);
   // run queue
   reg  [WW-1:0] runq [0:(1<<RD)-1];
+  reg  [WW-1:0] runq2 [0:(1<<RD)-1];         // #### JO added (2026-12-07, K2): wgt2 of the run
   reg  [RD:0]   qw, qr;
   wire          q_empty = qw == qr;
   wire          q_full  = (qw[RD] != qr[RD]) && (qw[RD-1:0] == qr[RD-1:0]);
 
   wire [WW-1:0] in_wgt = s_uop_tdata[DW+SW+WW-1:DW+SW];
-  reg  [WW-1:0] prev_wgt;
+  reg  [WW-1:0] prev_wgt, prev_wgt2;
   reg           have_prev;
   //#### JO changed (Phase D board fix): the first uop of each GEMM instruction always starts a run (refill): a LOAD may
   //#### have written new weights at the same address since the last fill (gemmprobe: reset GEMM, LOAD WGT, GEMM, same wgt)
@@ -82,13 +95,16 @@ module sa_ctrl #(
   wire          in_bias  = s_uop_tdata[DW+SW+WW+5];
   wire [23:0]   in_rq    = s_uop_tdata[DW+SW+WW+29:DW+SW+WW+6];
   wire [1:0]    in_dwe   = DWU ? s_uop_tdata[DW+SW+WW+31:DW+SW+WW+30] : 2'b00;   // {emit, dw}
-  wire          in_newrun = !have_prev || in_wgt != prev_wgt || in_first;
+  //wire          in_newrun = !have_prev || in_wgt != prev_wgt || in_first;
+  wire [WW-1:0] in_wgt2  = K2 ? s_uop_tdata[(DW+SW+WW+32) % UOW +: WW] : {WW{1'b0}};   // #### JO added (2026-12-07)
+  wire          in_newrun = !have_prev || in_wgt != prev_wgt || in_first || (K2 && in_wgt2 != prev_wgt2);
   assign s_uop_tready = !rst && !f_full && !(in_newrun && q_full);
   wire          enq = s_uop_tvalid && s_uop_tready;
 
   // head
-  wire [UW:0]   head = fifo[rp[FD-1:0]];
-  wire          h_newrun = head[UW];
+  wire [UWK:0]  head = fifo[rp[FD-1:0]];
+  wire          h_newrun = head[UWK];
+  wire          h_kp     = K2 ? head[UWK-1] : 1'b0;          // #### JO added (2026-12-07)
   //#### JO changed (2026-11-04): the fields below rq at the positions of the entry without it (UB0)
   wire [23:0]   h_rq     = head[UB0+23:UB0];
   wire          h_dw     = head[UB0+24];
@@ -104,7 +120,7 @@ module sa_ctrl #(
   // ---------------- fill engine ----------------
   reg           pend;                         // the oldest unlatched run is being filled or is filled
   reg  [4:0]    cnt;                          // cycles since its fill was decided, saturating
-  wire          ready = pend && cnt >= 5'd16 + FX; // issue decided in c >= fill decided + 17 (+ FX)
+  wire          ready = pend && cnt >= 5'd16 + FX + K2; // issue decided in c >= fill decided + 17 (+ FX, + K2)
   wire          issue = !f_empty && (!h_newrun || ready);
   wire          latch = issue && h_newrun;
   wire          start = !q_empty && (!pend || latch);
@@ -114,10 +130,11 @@ module sa_ctrl #(
       wp <= 0; rp <= 0; qw <= 0; qr <= 0; have_prev <= 1'b0; pend <= 1'b0; cnt <= 0;
     end else begin
       if (enq) begin
-        fifo[wp[FD-1:0]] <= {in_newrun, in_dwe, in_rq, in_bias, in_tok, s_uop_tdata[DW+SW+WW+1:0]};
+        //fifo[wp[FD-1:0]] <= {in_newrun, in_dwe, in_rq, in_bias, in_tok, s_uop_tdata[DW+SW+WW+1:0]};
+        fifo[wp[FD-1:0]] <= {in_newrun, s_uop_tdata[UOW-1 -: KX], in_dwe, in_rq, in_bias, in_tok, s_uop_tdata[DW+SW+WW+1:0]};
         wp <= wp + 1'b1;
-        prev_wgt <= in_wgt; have_prev <= 1'b1;
-        if (in_newrun) begin runq[qw[RD-1:0]] <= in_wgt; qw <= qw + 1'b1; end
+        prev_wgt <= in_wgt; prev_wgt2 <= in_wgt2; have_prev <= 1'b1;
+        if (in_newrun) begin runq[qw[RD-1:0]] <= in_wgt; runq2[qw[RD-1:0]] <= in_wgt2; qw <= qw + 1'b1; end
       end
       if (issue) rp <= rp + 1'b1;
       if (start) begin qr <= qr + 1'b1; pend <= 1'b1; cnt <= 0; end
@@ -129,24 +146,33 @@ module sa_ctrl #(
   end
 
   // ---------------- memory addresses (presented the cycle after the decision) ----------------
+  //#### JO changed (2026-12-07, K2): the chain's first stage takes wgt in the cycle after start and wgt2 one cycle later
+  //#### (start_d), so bank j reads wgt in g + j and wgt2 in g + j + 1
   integer j;
+  reg           start_d = 1'b0;
+  reg  [WW-1:0] w2_d;
   always @(posedge clk) begin
     if (rst) begin
-      inp_en <= 1'b0; wgt_en <= 0;
+      inp_en <= 1'b0; wgt_en <= 0; start_d <= 1'b0;
     end else begin
       inp_en <= issue;
-      wgt_en <= {wgt_en[N-2:0], start};
+      //wgt_en <= {wgt_en[N-2:0], start};
+      wgt_en <= {wgt_en[N-2:0], start || (K2 && start_d)};
+      start_d <= start;
     end
     inp_addr <= h_src;
-    wgt_addr[WW-1:0] <= runq[qr[RD-1:0]];
+    w2_d <= runq2[qr[RD-1:0]];
+    //wgt_addr[WW-1:0] <= runq[qr[RD-1:0]];
+    wgt_addr[WW-1:0] <= (K2 && start_d) ? w2_d : runq[qr[RD-1:0]];
     for (j = 1; j < N; j = j + 1) wgt_addr[WW*j +: WW] <= wgt_addr[WW*(j-1) +: WW];
   end
 
   // ---------------- flag / go pipes (L_RD) and the tag pipe (TD) ----------------
-  reg [L_RD:0] flag_p, go_p, dv_p;             // [0] = presented cycle
+  reg [L_RD:0] flag_p, go_p, dv_p, kp_p;       // [0] = presented cycle
   always @(posedge clk) begin
-    if (rst) begin flag_p <= 0; go_p <= 0; dv_p <= 0; end
+    if (rst) begin flag_p <= 0; go_p <= 0; dv_p <= 0; kp_p <= 0; end
     else begin
+      kp_p   <= {kp_p[L_RD-1:0], issue && h_kp};
       flag_p <= {flag_p[L_RD-1:0], latch};
       go_p   <= {go_p[L_RD-1:0], start};
       dv_p   <= {dv_p[L_RD-1:0], issue && h_dw};
@@ -155,6 +181,7 @@ module sa_ctrl #(
   assign arr_flag = flag_p[L_RD];
   assign arr_go   = go_p[L_RD];
   assign arr_dv   = dv_p[L_RD];
+  assign arr_kp   = kp_p[L_RD];
 
   //#### JO changed (2026-11-04): + {src, bias} on top
   //#### JO changed (2026-11-04): + rq on top
@@ -167,6 +194,7 @@ module sa_ctrl #(
     for (t = 1; t <= TD; t = t + 1) tagp[t] <= rst ? {(DW+SW+31){1'b0}} : tagp[t-1];
   end
   assign tag_dw    = tagp[TD][DW+SW+30];
+  assign tag_dw_e  = tagp[TD-1][DW+SW+30];
   assign tag_rq    = tagp[TD][DW+SW+29:DW+SW+6];
   assign tag_bias  = tagp[TD][DW+5];
   assign tag_src   = tagp[TD][DW+SW+5:DW+6];

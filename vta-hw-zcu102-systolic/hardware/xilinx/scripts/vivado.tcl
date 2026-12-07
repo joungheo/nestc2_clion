@@ -89,6 +89,10 @@ if {$g2async} {
   set acclat $::env(VTA_ACC_LAT)
   puts "gemm_2clka: GEMM clock $gfreq MHz, HLS acc latency $acclat"
 }
+#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.8): Makefile K2=1 -> 32 x 16 GEMM: gemm_2clk_bd K2 (inp inside it, written by the
+#### load through ld_inp)
+set k2 [expr {$g2async && [info exists ::env(VTA_K2)] && $::env(VTA_K2) eq "1" ? 1 : 0}]
+puts "32 x 16 GEMM (K2) $k2"
 #### JO added (2026-12-01): VTA_DMA_MAXOUT=<n> -> bursts in flight of the RTL load / store (default 16)
 set dma_maxout [expr {[info exists ::env(VTA_DMA_MAXOUT)] && $::env(VTA_DMA_MAXOUT) ne "" ? $::env(VTA_DMA_MAXOUT) : 16}]
 puts "RTL DMA bursts in flight $dma_maxout"
@@ -338,6 +342,10 @@ if {$systolic} {
   set_property -dict [ list CONFIG.DW $sa_dw CONFIG.SW $sa_sw CONFIG.WW $sa_ww CONFIG.DWU $sa_dwu \
     CONFIG.UB [expr {(($sa_iw + 7) / 8) * 8}] ] [ create_bd_cell -type module -reference gemm_2clk_bd gemm_sa_0 ]
   if {$g2async} { set_property -dict [ list CONFIG.ASYNC 1 CONFIG.LH $acclat ] [get_bd_cells gemm_sa_0] }
+  if {$k2} {
+    set_property CONFIG.K2 1 [get_bd_cells gemm_sa_0]
+    connect_bd_intf_net [get_bd_intf_pins load_0/inp_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/ld_inp]
+  }
   set gemm_sa_0 [get_bd_cells gemm_sa_0]
   set acc_mem [ create_bd_cell -type ip -vlnv xilinx.com:ip:blk_mem_gen:8.4 acc_mem ]
   [ init_bram_property $acc_mem 512 $out_mem_depth true ]
@@ -398,7 +406,8 @@ foreach dep_queue $dep_queue_list {
 
 # Create and connect inp_mem partitions
 #### JO changed (2026-12-01): none with gemm_sa_mx_bd (inp is inside it, the load writes it through ld_inp)
-for {set i 0} {$i < ($sa_mx ? 0 : $inp_part)} {incr i} {
+#### JO changed (2026-12-07): none with K2 either (inp inside gemm_2clk_bd)
+for {set i 0} {$i < ($sa_mx || $k2 ? 0 : $inp_part)} {incr i} {
   # Create instance: inp_mem, and set properties
   set inp_mem [ create_bd_cell -type ip -vlnv xilinx.com:ip:blk_mem_gen:8.4 inp_mem_${i} ]
   [ init_bram_property $inp_mem $inp_mem_width $inp_mem_depth [expr {$mem_oreg ? "true" : "false"}] ]

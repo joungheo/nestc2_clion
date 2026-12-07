@@ -123,6 +123,16 @@ ifeq ($(and $(FREQ),$(GFREQ)),)
 $(error GEMM=2clka needs FREQ=<MHz of the EVTA clock> GFREQ=<MHz of the GEMM clock>)
 endif
 endif
+#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.8): K2=1 -> 32 x 16 GEMM (gemm_sa K2: inp entries of 32 channels, a second
+#### array for the upper 16; uop bit 61 = kp, bits 35.. = wgt2), "_k2" in the build name (the HLS IP is the same); needs GEMM=2clka
+#### and DMA=2 (the load writes the inp half picked by index bit 15)
+K2 ?= 0
+export VTA_K2 := $(K2)
+ifeq ($(K2),1)
+ifneq ($(GEMM)$(DMA),2clka2)
+$(error K2=1 needs GEMM=2clka DMA=2)
+endif
+endif
 ifneq ($(filter 10 20,$(DMA)$(SYSTOLIC)),)
 $(error DMA=1/2 needs SYSTOLIC=1)
 endif
@@ -140,7 +150,8 @@ IP_NAME := $(CONF)$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(MEM_OREG))
 #BUILD_NAME := $(IP_NAME)$(if $(FREQ),_$(FREQ)mhz)
 IMPL_STRATEGY ?=
 BUILD_TAG ?=
-BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ))$(if $(BUILD_TAG),_$(BUILD_TAG))
+#BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ))$(if $(BUILD_TAG),_$(BUILD_TAG))
+BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ))$(if $(filter 1,$(K2)),_k2)$(if $(BUILD_TAG),_$(BUILD_TAG))
 export VTA_IMPL_STRATEGY := $(IMPL_STRATEGY)
 IP_BUILD_PATH := $(BUILD_DIR)/hls/$(IP_NAME)
 export VTA_MEM_OREG := $(MEM_OREG)

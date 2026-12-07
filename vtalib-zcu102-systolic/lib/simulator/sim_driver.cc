@@ -327,6 +327,13 @@ class Device {
   void RunLoad(const VTAMemInsn* op) {
     if (op->x_size == 0) return;
     if (op->memory_type == VTA_MEM_ID_INP) {
+      //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.8): index bit VTA_INP_HI_BIT = the upper half of the entries ("_k2")
+      if ((op->sram_base >> VTA_INP_HI_BIT) & 1) {
+        VTAMemInsn o = *op;
+        o.sram_base &= ~(1u << VTA_INP_HI_BIT);
+        inp_hi_.Load(&o, dram_, &(prof_->inp_load_nbytes), prof_->SkipExec());
+        return;
+      }
       inp_.Load(op, dram_, &(prof_->inp_load_nbytes), prof_->SkipExec());
     } else if (op->memory_type == VTA_MEM_ID_WGT) {
       wgt_.Load(op, dram_, &(prof_->wgt_load_nbytes), prof_->SkipExec());
@@ -418,6 +425,21 @@ class Device {
             BitPacker<VTA_ACC_WIDTH> acc(acc_.BeginPtr(acc_idx));
             BitPacker<VTA_INP_WIDTH> inp(inp_.BeginPtr(inp_idx));
             BitPacker<VTA_WGT_WIDTH> wgt(wgt_.BeginPtr(wgt_idx));
+            //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.8): a paired step (uop bit VTA_UOP_K2) adds the upper half of the
+            //#### inp entry times wgt[wgt2] (wgt2 with the same offsets)
+            uint64_t ub;
+            memcpy(&ub, uop_ptr, sizeof ub);
+            const bool kp = (ub >> VTA_UOP_K2) & 1;
+            uint32_t wgt2_idx = (uint32_t)((ub >> VTA_UOP_WGT2_0) & ((1u << VTA_LOG_WGT_BUFF_DEPTH) - 1)) +
+                                y * op->wgt_factor_out + x * op->wgt_factor_in;
+            if (kp) {   // the paired steps, printed at exit (tests/run_k2_test.sh)
+              static uint64_t nk = 0;
+              static bool reg = [] { atexit([] { fprintf(stderr, "EVTA sim: K2 paired steps %llu\n", (unsigned long long)nk); }); return true; }();
+              (void)reg;
+              nk++;
+            }
+            BitPacker<VTA_INP_WIDTH> inp2(inp_hi_.BeginPtr(inp_idx));
+            BitPacker<VTA_WGT_WIDTH> wgt2(wgt_.BeginPtr(kp ? wgt2_idx : wgt_idx));
 
             // gemm loop
             for (uint32_t i = 0; i < VTA_BATCH; ++i) {
@@ -429,6 +451,9 @@ class Device {
                       inp.GetSigned(i * VTA_BLOCK_IN + k) *
                       wgt.GetSigned(j * VTA_BLOCK_IN + k);
                 }
+                if (kp)
+                  for (uint32_t k = 0; k < VTA_BLOCK_IN; ++k)
+                    sum += inp2.GetSigned(i * VTA_BLOCK_IN + k) * wgt2.GetSigned(j * VTA_BLOCK_IN + k);
                 acc.SetSigned(acc_offset, sum);
                 //#### JO added (2026-11-14): out = the low 8 bits, or the requantize (rq_*)
                 out_[acc_idx][acc_offset] = vta_alu_ref::requant(sum, (int8_t)(sum & 255), op->rq_en, (int)op->rq_round,
@@ -594,6 +619,7 @@ class Device {
   TlppVerify* ptlpp;
   // The SRAM
   SRAM<VTA_INP_WIDTH, VTA_BATCH * VTA_BLOCK_IN, VTA_INP_BUFF_DEPTH> inp_;
+  SRAM<VTA_INP_WIDTH, VTA_BATCH * VTA_BLOCK_IN, VTA_INP_BUFF_DEPTH> inp_hi_;   //#### JO added (2026-12-07): upper halves ("_k2")
   SRAM<VTA_WGT_WIDTH, VTA_BLOCK_IN * VTA_BLOCK_OUT, VTA_WGT_BUFF_DEPTH> wgt_;
   SRAM<VTA_ACC_WIDTH, VTA_BATCH * VTA_BLOCK_OUT, VTA_ACC_BUFF_DEPTH> acc_;
   SRAM<VTA_UOP_WIDTH, 1, VTA_UOP_BUFF_DEPTH> uop_;

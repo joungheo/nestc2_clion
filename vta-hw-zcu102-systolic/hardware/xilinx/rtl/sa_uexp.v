@@ -18,7 +18,10 @@ module sa_uexp #(
   parameter IT = 14,                    // loop iteration bits
   parameter U_RD = 2,                   // uop memory read latency
   parameter IW = UA + (UA + 1) + 2 * IT + 2 * DW + 2 * SW + 2 * WW + 29,
-  parameter OW = DW + SW + WW + 32
+  //#### JO added (2026-12-07, 32 x 16 GEMM, docs/evta_gemm_2clk.md §10.8): K2 = 1 adds {kp, wgt2 + wgt offset} on top of the step
+  //#### (uop memory bit 61 = kp, bits DW + SW + WW .. + WW - 1 = wgt2)
+  parameter K2 = 0,
+  parameter OW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0)
 ) (
   input  wire          clk,
   input  wire          rst,
@@ -146,9 +149,12 @@ module sa_uexp #(
   wire [23:0]  s_rq = o_bits[25:2];
   always @(posedge clk) begin
     sv <= !rst && p_v;
-    st <= {uop_data[63], s_dw, s_rq, s_reset && s_bias, p_last && s_g2s, p_last && s_g2l, p_first, p_last, s_reset,
+    st[DW+SW+WW+31:0] <= {uop_data[63], s_dw, s_rq, s_reset && s_bias, p_last && s_g2s, p_last && s_g2l, p_first, p_last, s_reset,
            uop_data[DW + SW +: WW] + o_w, uop_data[DW +: SW] + o_s, uop_data[DW-1:0] + o_d};
   end
+  generate if (K2) begin : g_k2   //#### JO added (2026-12-07)
+    always @(posedge clk) st[OW-1:DW+SW+WW+32] <= {uop_data[61], uop_data[DW + SW + WW +: WW] + o_w};
+  end endgenerate
 
   // ---------------- step FIFO (distributed RAM) with a registered output ----------------
   // #### JO changed (2026-12-02): the output is a register. gemm_sa's s_uop_tready depends on the step it is offered

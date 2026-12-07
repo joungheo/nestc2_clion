@@ -820,6 +820,80 @@ Vgg16Cifar10Test:  EVTA_SCHED='34,32,16,64,3,1:1,16,32;16,16,64,128,3,1:2,16,16'
   - 줄 폭 1,492 → 1,048 bit(−30 %). EVTA마다 LUT RAM 약 250개, FF 약 900개가 준다.
 - **안전 장치:** `gemm_2clka` 파라미터 `BN`(기본 0 = 지금 그대로)로 켠다. B 쓰기 enable이 위 모양이 아니면 sticky `err` bit를 세운다. single B 판은 그대로 다시 만들 수 있다.
 - **얼마나 오를지:** 원래 빌드는 EVTA 클럭이 −0.737 ns였다. 그중 가장 나쁜 경로들은 reset 경로였고, 이제 multicycle로 빠진다. ring 폭 −30 %가 PS 근처 혼잡을 얼마나 푸는지는 빌드해 봐야 안다. 목표는 EVTA 360 / GEMM 500 MHz다.
+- **재빌드 g2b(2026-12-07):** `m4_build.sh g2b ... G2ABN=1 FREQ=360 GFREQ=500`(나머지는 §10.6과 같다).
+  - EVTA 359.96 MHz +0.016 ns, GEMM 494.95 MHz(PLL이 낼 수 있는 값) +0.018 ns로 맞았다. HP만 −0.161 ns였다(RapidWright가 row를 비켜 돌린 `hpslice3` → PS `SAXIGP5` 한 net).
+  - `mmcm_hp_set.tcl ... 45.0`으로 HP만 313.0 MHz로 내렸다: +0.022 ns, WHS +0.010 ns, row Y219 0, stuckchk 0. 손으로 더 고칠 것이 없었다.
+  - 자원(g2a → g2b): LUT 189.7k → 184.2k, LUT RAM 24.7k → 23.7k, FF 247.3k → 237.4k.
+  - bitstream `..._4evta_sa_amul_dw_2clka9_dma2_360mhz_g495_bn_hp313_rq.bin`, 보관 `bit/evta_multi4_amul_dw_2clka9_dma2_360MHz_g495_bn_261207/`.
+  - 보드: 7개 모델 conv dump가 EVTA 0–3 모두 기본판과 같다(0 differ).
+
+4개 동시 fps(`m4perf.sh`, 세 판 번갈아 2번 평균):
+
+| 모델 | GOP | 기본 396 (HP 333) | g2a 310 / 445 | **g2b 360 / 495**<br>(HP 313) | g2b<br>GOPS | 기본 대비 | top-1 float → int8<br>% (%p) |
+|---|---|---|---|---|---|---|---|
+| Resnet18 | 3.700 | 182.9 | 192.4 | **215.4** | 797 | +17.8 % | 58.16 → 55.67<br>(−2.49) |
+| Resnet50 | 8.178 | 69.4 | 73.4 | **79.5** | 650 | +14.5 % | 57.50 → 52.92<br>(−4.58) |
+| Resnet50Tv | 8.178 | 70.0 | 74.1 | **79.9** | 653 | +14.1 % | 76.15 → 75.29<br>(−0.86) |
+| VGG16 | 0.630 | 592.1 | 597.3 | **614.0** | 387 | +3.7 % | 86.58 → 86.41<br>(−0.17) |
+| MobileNetV2Tf | 0.658 | 340.7 | 344.1 | **356.8** | 235 | +4.7 % | 71.80 → 68.43<br>(−3.37) |
+| DeiT | 2.182 | 46.8 | 47.4 | **47.9** | 105 | +2.5 % | 62.41 → 60.50<br>(−1.91) |
+
+- op/clk: EVTA마다 256 MAC. 최대 4개 합 g2b 512 × 495.0 × 4 = 1,014 GOPS(기본 811).
+
+### 10.8 32 × 16 GEMM (`K2`, 1단계, 2026-12-07)
+
+- **무엇:** 한 step에 입력 32채널 × 출력 16채널(512 MAC)을 계산한다. DSP 패킹은 쓰지 않는다. 16 × 16 배열 둘이 입력 블록 짝(c, c + 1)을 하나씩 맡고, 두 행을 더해 acc에 넣는다.
+  - int32 덧셈은 넘침까지 결합법칙이 성립한다. 그래서 결과 byte가 16 × 16 두 step과 같다.
+- **inp entry 32채널(256 bit):** inp를 128 bit 반쪽 둘로 만들고, 같은 주소의 두 반쪽을 한 번에 읽는다.
+  - LOAD는 반쪽 하나씩 쓴다. inp sram index의 bit 15(`VTA_INP_HI_BIT`)가 1이면 위 반쪽이다.
+  - DRAM layout(N{C/16}HW16)과 컴파일러는 그대로다. 나중에 layout을 32로 바꾸면 LOAD 한 번으로 entry를 채운다.
+  - inp BRAM이 2배가 된다(64 → 128 KB, single 16 → 32 BRAM36).
+- **uop:** bit 61 = `kp`(짝 step), bit 35–45 = `wgt2`(두 번째 블록의 weight). `src`는 하나라 두 반쪽이 같은 주소다.
+  - `sa_uexp`가 명령의 wgt 오프셋을 `wgt2`에도 더한다. HLS compute는 바뀌지 않는다(uop를 그대로 전달한다).
+- **RTL(`K2` 파라미터, 기본 0 = 지금 그대로):**
+  - `sa_ctrl`: run은 (wgt, wgt2) 쌍이다. weight 채우기는 같은 주소 체인으로 bank j를 g + j(wgt), g + j + 1(wgt2)에 읽는다. wgt 메모리는 그대로다. 첫 latch는 1 cycle 늦다(17 → 18).
+  - `gemm_sa`: 두 번째 `sa_array`(go 1 cycle 늦게), 짝이 아닌 step은 x = 0, 두 행을 레지스터 한 단에서 더한다(21 bit, tag + 1 cycle). DSP는 EVTA마다 256개 더 쓴다.
+  - `gemm_2clka` / `gemm_2clk_bd`: `K2`를 넘긴다. inp 메모리를 wrapper 안에 두고, load가 `ld_inp`로 쓴다(clk_s 쓰기, clk_f 읽기, 지연 2).
+  - single tree Makefile `K2=1`(이름 `_k2`, `GEMM=2clka DMA=2` 필요), `vivado.tcl` `CONFIG.K2`, inp_mem 대신 `ld_inp` 연결.
+- **vtalib(`vtalib-zcu102-systolic`):**
+  - `VTAUopPushK2`(보드 / 시뮬레이터), `evtaK2()`(`/tmp/evta_bitstream`에 `_k2`, `EVTA_K2=0|1`; 시뮬레이터는 `EVTA_K2=1`).
+  - `conv_kernel`: 입력 블록을 둘씩 묶는다. c는 아래 반쪽, c + 1은 위 반쪽에 LOAD한다.
+  - weight 배치:
+    - `wgtAll`, 짝수 `wgtQ`(1 × 1)면 다음 entry를 쓴다(`wgt_pair_` 1).
+    - 그 밖은 짝마다 [kernel][c, c + 1][KH × KW]로 LOAD한다(`wgt_pair_` KH × KW). 두 배가 된 weight가 thread 몫에 들어가고, residual add가 있으면 identity entry 아래에 있어야 짝을 짓는다.
+  - 홀수 마지막 블록과 depthwise / pool conv는 짝을 짓지 않는다.
+  - 시뮬레이터: inp 위 반쪽(`inp_hi_`), 짝 step의 덧셈. 시뮬레이터 `Push`가 uop의 남는 bit를 0으로 두지 않던 것도 고쳤다(보드판은 2026-12-02부터 0).
+- **시험:**
+  - `rtl/tb/run_gemm_sa_k2.sh`: gemm_sa K2를 bench 안의 모델과 비교한다(짝 / 혼자 run, reset 명령, 짧은 run, 빈 cycle 0 / 20 / 50 %). 7 seed 모두 PASS(첫 판의 `src2` 설계로 10 seed, 256 bit entry로 다시 7 seed).
+  - `rtl/tb/run_gemm_2clka.sh` `K2=1`: 두 클럭 다리와 한 클럭 참조를 비교한다(random uop의 bit 61 / 35–45가 `kp` / `wgt2`).
+  - `vtalib-zcu102-systolic/tests/run_k2_test.sh`: 시뮬레이터 conv 11개(입력 블록 2–32, 1 × 1 / 3 × 3, stride 1 / 2, vt 1 / 2, 홀수 블록)를 `EVTA_K2=0`과 `1`로 돌려 출력 hash가 모두 같다(짝 step 95,600개).
+  - `run_gemm_2clka.sh` `K2=1` seed 1–3 PASS, `K2=0` seed 1–2 PASS(회귀).
+- **빌드(2026-12-07):** B의 옵션에 `K2=1`(`make bin SYSTOLIC=1 ALUMUL=1 DWU=1 DMA=2 LOAD2P=1 GEMM=2clka FREQ=403 GFREQ=580 ACCLAT=9 K2=1 IMPL_STRATEGY=Performance_ExplorePostRoutePhysOpt`).
+  - 403 / 580 MHz는 못 맞췄다: GEMM 클럭 −0.168 ns(2,762 endpoint), EVTA 클럭 −0.028 ns.
+  - 실패 endpoint를 묶으면 request ring 읽기(`qrb` → `x`) 390, 두 배열의 weight PISO load 258, uop FIFO 167, 새 inp 메모리의 BRAM cascade 181, sa_rmw 차선 경로들이다.
+  - `g2a_retime.tcl`(single도 되게 고침, `bit`)로 두 클럭을 같은 비로 내렸다: **363.4 / 522.2 MHz**, WNS +0.222 / +0.001 ns, WHS +0.007 ns.
+  - 자원: DSP 589(B +256), BRAM 287(+16), LUT 54.2k, FF 71.1k.
+  - bitstream `..._sa_amul_dw_2clka9_dma2_w2_363mhz_g522_k2_rq.bin`, 보관 `bit/evta_single_amul_dw_2clka9_dma2_w2_k2_363MHz_g522_261207/`.
+- **보드(2026-12-07):**
+  - 실행 파일 `_pcsysk2`(PC `build_pcsysk2`, 이 vtalib)를 썼다.
+  - 7개 모델 conv dump 1,267개가 B(`_pcsyssch`)와 byte까지 같다(`k2cmp.sh`). 그래서 top-1은 그대로다.
+  - 1장 시간은 `perfk.sh`로 쟀다(2번 번갈아 평균, 25장). `짝 끔`은 같은 판에서 `EVTA_K2=0`이다. 같은 클럭에서 32 × 16만의 효과다.
+
+| 모델 | op/clk<br>MAC | B 403 / 580<br>ms | k2 363 / 522<br>짝 끔 ms | k2 363 / 522<br>짝 켬 ms | 짝 효과 | B 대비 | fps | top-1 float → int8<br>% (%p) |
+|---|---|---|---|---|---|---|---|---|
+| Resnet18 | 256 / 512 | 16.54 | 18.10 | **11.80** | −34.8 % | −28.7 % | 84.7 | 58.16 → 55.67<br>(−2.49) |
+| Resnet50 | 256 / 512 | 42.14 | 45.92 | **30.56** | −33.5 % | −27.5 % | 32.7 | 57.50 → 52.92<br>(−4.58) |
+| Resnet50Tv | 256 / 512 | 41.34 | 45.02 | **29.83** | −33.7 % | −27.8 % | 33.5 | 76.15 → 75.29<br>(−0.86) |
+| VGG16 CIFAR-10 | 256 / 512 | 4.53 | 4.95 | **4.29** | −13.2 % | −5.3 % | 233.1 | 86.58 → 86.41<br>(−0.17) |
+| MobileNetV2 | 256 / 512 | 8.37 | 8.91 | **7.78** | −12.7 % | −7.0 % | 128.5 | 58.71 → 56.27<br>(−2.44) |
+| MobileNetV2Tf | 256 / 512 | 8.39 | 8.93 | **7.79** | −12.7 % | −7.1 % | 128.4 | 71.80 → 68.43<br>(−3.37) |
+| DeiT-tiny | 256 / 512 | 75.65 | 76.49 | **72.04** | −5.8 % | −4.8 % | 13.9 | 62.41 → 60.50<br>(−1.91) |
+
+- op/clk 256 / 512: 짝이 아닌 step / 짝 step. DeiT는 B처럼 ALU 확장이 없어 CPU 몫이 크다.
+- 0단계 추정(§10.5)과 맞다. Resnet18은 EVTA run 15.19 → 9.01 ms(−6.18) 추정이었고, 짝 끔 → 켬 실측이 18.10 → 11.80 ms(−6.30)다.
+- 다음:
+  - 클럭을 403 / 580으로 되돌린다. request ring `BN=1`(가장 나쁜 ring 읽기의 64 bit가 빠진다), inp 메모리 cascade 없이(`cascade_height 1`), PISO load에 레지스터.
+  - 2단계(출력 쌍 o, o + 16 DSP 패킹, 32 × 32).
 
 ## 11. 다음 순서
 

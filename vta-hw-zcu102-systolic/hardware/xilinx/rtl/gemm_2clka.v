@@ -32,7 +32,9 @@ module gemm_2clka #(
   //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.7): BN 1 = the acc B write data in the request ring as one 128-bit lane
   //#### (+ lane number, write flag): the HLS compute writes acc B only in its acc LOAD, one AXI beat with we = 16'hFFFF << 16 lane;
   //#### ring 1,492 -> 1,048 bit. Any other B write enable sets err[0] (sticky). Needs N = 16.
-  parameter BN = 0
+  parameter BN = 0,
+  //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.8): K2 = 1: 32 x 16 GEMM (gemm_sa / sa_uexp K2), inp entries 256 bit
+  parameter K2 = 0
 ) (
   input  wire              clk_f,
   input  wire              clk_s,
@@ -63,7 +65,7 @@ module gemm_2clka #(
   output wire [1:0]        err,               // sticky, clk_s: [0] request ring overflow (or with BN an acc B write enable not one lane), [1] (simulation) a response read too early
   // ---- clk_f side: BRAM ports ----
   output wire [SW-1:0]     inp_addr,
-  input  wire [8*N-1:0]    inp_data,
+  input  wire [8*N*(1+K2)-1:0] inp_data,
   output wire [WW*N-1:0]   wgt_addr,
   input  wire [128*N-1:0]  wgt_data,
   output wire              acc_a_en, output wire [63:0] acc_a_we, output wire [DW-1:0] acc_a_addr,
@@ -189,9 +191,11 @@ module gemm_2clka #(
     if (!ibv || ib_take) ib <= q_h[PI +: IW];       // no enable from the ring's contents (timing); valid only with ibv
   end
 
-  localparam OW = DW + SW + WW + 32;
+  //localparam OW = DW + SW + WW + 32;
+  localparam OW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0);
+  localparam [OW-1:0] DWM = ~({{(OW-2){1'b0}}, 2'b11} << (DW + SW + WW + 30));   // DWU = 0: emit / dw cleared
   wire [OW-1:0] su_d; wire su_v, su_r, x_busy, g_busy;
-  sa_uexp #(.DW(DW), .SW(SW), .WW(WW), .UA(UA), .IT(IT), .U_RD(2)) uexp (
+  sa_uexp #(.DW(DW), .SW(SW), .WW(WW), .UA(UA), .IT(IT), .U_RD(2), .K2(K2)) uexp (
     .clk(clk_f), .rst(rst), .s_insn_tdata(ib), .s_insn_tvalid(ibv), .s_insn_tready(ix_ready),
     .uop_addr(ur_addr), .uop_en(ur_en), .uop_data(ur2),
     .m_uop_tdata(su_d), .m_uop_tvalid(su_v), .m_uop_tready(su_r), .busy(x_busy));
@@ -202,8 +206,8 @@ module gemm_2clka #(
   wire [DW-1:0] acc_rd_addr, acc_wr_addr, out_wr_addr;
   wire [32*N-1:0] acc_wr_data;
   wire [8*N-1:0] out_wr_data;
-  gemm_sa #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(DWU)) sa (
-    .clk(clk_f), .rstn(!rst), .s_uop_tdata(DWU ? su_d : {2'b00, su_d[OW-3:0]}), .s_uop_tvalid(su_v), .s_uop_tready(su_r),
+  gemm_sa #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(DWU), .K2(K2)) sa (
+    .clk(clk_f), .rstn(!rst), .s_uop_tdata(DWU ? su_d : su_d & DWM), .s_uop_tvalid(su_v), .s_uop_tready(su_r),
     .m_done_tdata(), .m_done_tvalid(d_v), .m_done_tready(1'b1),
     .m_g2l_tvalid(l_v), .m_g2l_tready(1'b1), .m_g2s_tvalid(s_v), .m_g2s_tready(1'b1),
     .inp_en(inp_en), .inp_addr(inp_addr), .inp_data(inp_data), .wgt_en(wgt_en), .wgt_addr(wgt_addr), .wgt_data(wgt_data),

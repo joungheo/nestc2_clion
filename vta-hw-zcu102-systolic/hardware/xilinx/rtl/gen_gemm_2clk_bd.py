@@ -28,6 +28,9 @@ L.append('''// #### JO added (2026-12-03, docs/evta_gemm_2clk.md §6): block-des
 // - hls_acc_a/b, hls_out: compute's BRAM ports (clk); hls_uop: compute's uop_ext port (uop LOAD writes, clk).
 // - mem_acc_a/b, mem_out (acc both ports, out port A), mem_inp, mem_wgt0..15 (port B): the BRAMs, clocked by clk_f.
 // BRAM addresses are byte addresses.
+// #### JO added (2026-12-07, 32 x 16 GEMM, docs/evta_gemm_2clk.md §10.8): K2 = 1 (ASYNC only): the inp memory is inside (two
+// 128-bit halves of a 2^SW x 256-bit entry, written by the load module through ld_inp on clk: index bit 15 picks the upper
+// half; read on clk_f with latency 2); mem_inp is not used. K2 = 0: ld_inp is not used.
 `timescale 1ns / 1ps
 module gemm_2clk_bd #(
   parameter DW = 12, SW = 12, WW = 11,
@@ -36,9 +39,10 @@ module gemm_2clk_bd #(
   parameter DWU = 1,
   parameter ASYNC = 0,                   // 1: gemm_2clka (rtl/gemm_2clka.v)
   parameter LH = 9,                      // ASYNC: the HLS compute's acc read latency (vta.cc VTA_ACC_LAT)
-  parameter BN = 0                       // ASYNC: acc B write data as one 128-bit lane in the request ring (gemm_2clka.v, 2026-12-07)
+  parameter BN = 0,                      // ASYNC: acc B write data as one 128-bit lane in the request ring (gemm_2clka.v, 2026-12-07)
+  parameter K2 = 0                       // ASYNC: 32 x 16 GEMM, inp inside (2026-12-07)
 ) (
-  (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_uop:m_done:s_g2l:m_g2l:s_g2s:m_g2s:hls_acc_a:hls_acc_b:hls_out:hls_uop, ASSOCIATED_RESET rstn" *)
+  (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_uop:m_done:s_g2l:m_g2l:s_g2s:m_g2s:hls_acc_a:hls_acc_b:hls_out:hls_uop:ld_inp, ASSOCIATED_RESET rstn" *)
   input  wire                 clk,
   (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF mem_acc_a:mem_acc_b:mem_out:mem_inp''' + ''.join(f':mem_wgt{j}' for j in range(N)) + '''" *)
   input  wire                 clk_f,
@@ -64,6 +68,7 @@ module gemm_2clk_bd #(
 L += bram('hls_acc_a', 'Slave', 512) + bram('hls_acc_b', 'Slave', 512) + bram('hls_out', 'Slave', 128) + bram('hls_uop', 'Slave', 64)
 L += bram('mem_acc_a', 'Master', 512, 2) + bram('mem_acc_b', 'Master', 512, 2) + bram('mem_out', 'Master', 128, 1)
 L += bram('mem_inp', 'Master', 128, 2)
+L += bram('ld_inp', 'Slave', 128)
 for j in range(N): L += bram(f'mem_wgt{j}', 'Master', 128, 2)
 L[-1] = L[-1].rstrip(',')
 L.append(');')
@@ -71,6 +76,7 @@ body = '''
   localparam N = 16;
   localparam IW = UA + (UA + 1) + 2 * IT + 2 * DW + 2 * SW + 2 * WW + 29;
   wire [SW-1:0]    inp_addr;
+  wire [255:0]     inp_d;            // #### JO added (2026-12-07): K2: {upper, lower} half of the inp entry
   wire [WW*N-1:0]  wgt_addr;
   wire [128*N-1:0] wgt_data;
   wire             g_l_v, g_s_v;
@@ -84,7 +90,7 @@ body = '''
   // tokens: compute's go through gemm_2clka's request ring (after its acc / out writes) and come back merged with gemm_sa's
   assign m_g2l_tvalid = g_l_vv;
   assign m_g2s_tvalid = g_s_vv;
-  gemm_2clka #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(2), .DWU(DWU), .UA(UA), .IT(IT), .LH(LH), .BN(BN)) g (
+  gemm_2clka #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(2), .DWU(DWU), .UA(UA), .IT(IT), .LH(LH), .BN(BN), .K2(K2)) g (
     .clk_f(clk_f), .clk_s(clk), .rstn(rstn),
     .s_insn_tdata(s_uop_tdata[IW-1:0]), .s_insn_tvalid(s_uop_tvalid), .s_insn_tready(s_uop_tready),
     .s_g2l_tvalid(s_g2l_tvalid), .s_g2l_tready(s_g2l_tready), .s_g2s_tvalid(s_g2s_tvalid), .s_g2s_tready(s_g2s_tready),
@@ -97,10 +103,25 @@ body = '''
     .hls_acc_b_din(hls_acc_b_din), .hls_acc_b_dout(hls_acc_b_dout),
     .hls_out_en(hls_out_en), .hls_out_we(hls_out_we), .hls_out_addr(hls_out_addr[DW+3:4]),
     .hls_out_din(hls_out_din), .hls_out_dout(hls_out_dout),
-    .inp_addr(inp_addr), .inp_data(mem_inp_dout), .wgt_addr(wgt_addr), .wgt_data(wgt_data),
+    .inp_addr(inp_addr), .inp_data(inp_d[128*(1+K2)-1:0]), .wgt_addr(wgt_addr), .wgt_data(wgt_data),
     .acc_a_en(aa_en), .acc_a_we(aa_we), .acc_a_addr(aa_addr), .acc_a_din(mem_acc_a_din), .acc_a_dout(mem_acc_a_dout),
     .acc_b_en(ab_en), .acc_b_we(ab_we), .acc_b_addr(ab_addr), .acc_b_din(mem_acc_b_din), .acc_b_dout(mem_acc_b_dout),
     .out_a_en(oa_en), .out_a_we(oa_we), .out_a_addr(oa_addr), .out_a_din(mem_out_din), .err());
+  //#### JO added (2026-12-07, K2): the inp memory, two halves written on clk (load), read together on clk_f (latency 2)
+  if (K2) begin : gk2
+    (* ram_style = "block" *) reg [127:0] im0 [0:(1<<SW)-1];
+    (* ram_style = "block" *) reg [127:0] im1 [0:(1<<SW)-1];
+    reg [255:0] ir1, ir2;
+    always @(posedge clk)
+      if (ld_inp_en && |ld_inp_we) begin
+        if (ld_inp_addr[19]) im1[ld_inp_addr[SW+3:4]] <= ld_inp_din;
+        else                 im0[ld_inp_addr[SW+3:4]] <= ld_inp_din;
+      end
+    always @(posedge clk_f) begin ir1 <= {im1[inp_addr], im0[inp_addr]}; ir2 <= ir1; end
+    assign inp_d = ir2;
+  end else begin : gk1
+    assign inp_d = {128'd0, mem_inp_dout};
+  end
   end else begin : gs
   // tokens: gemm_2clk's first (compute pushes only when nothing is outstanding)
   assign m_g2l_tvalid = g_l_v || s_g2l_tvalid;
@@ -123,6 +144,7 @@ body = '''
     .acc_a_en(aa_en), .acc_a_we(aa_we), .acc_a_addr(aa_addr), .acc_a_din(mem_acc_a_din), .acc_a_dout(mem_acc_a_dout),
     .acc_b_en(ab_en), .acc_b_we(ab_we), .acc_b_addr(ab_addr), .acc_b_din(mem_acc_b_din), .acc_b_dout(mem_acc_b_dout),
     .out_a_en(oa_en), .out_a_we(oa_we), .out_a_addr(oa_addr), .out_a_din(mem_out_din));
+  assign inp_d = 256'd0;
   end endgenerate
   assign m_g2l_tdata  = 8'd1;
   assign m_g2s_tdata  = 8'd1;
@@ -152,6 +174,7 @@ body = '''
   assign mem_inp_en   = 1'b1;
   assign mem_inp_we   = 16'd0;
   assign mem_inp_din  = 128'd0;
+  assign ld_inp_dout  = 128'd0;
 '''
 for j in range(N):
     body += f'''  assign mem_wgt{j}_clk  = clk_f;

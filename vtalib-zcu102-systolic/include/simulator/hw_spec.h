@@ -544,6 +544,12 @@ typedef struct {
 
 //#### JO added (2026-11-24, docs/evta_dw_unit.md 3): bit 63 of a 64-bit uop of a dw_win GEMM: this step writes acc[dst]
 #define VTA_UOP_DW_EMIT 63
+//#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.8): 32 x 16 GEMM (bitstreams "_k2", gemm_sa K2): uop bit 61 = kp (input
+//#### block pair: acc[dst] += inp[src].lo . wgt[wgt]^T + inp[src].hi . wgt[wgt2]^T), bits VTA_UOP_WGT2_0.. = wgt2. inp entries
+//#### have an upper half: a LOAD of inp with sram index bit VTA_INP_HI_BIT writes the upper half of entry (index & ~that bit)
+#define VTA_UOP_K2 61
+#define VTA_UOP_WGT2_0 (VTA_UOP_GEM_2_1 + 1)
+#define VTA_INP_HI_BIT 15
 
 
 #ifdef __cplusplus

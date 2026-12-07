@@ -39,6 +39,7 @@
 //#### JO added (2026-11-24, docs/evta_dw_unit.md): declared here as VTARequant below (the board build includes vta/vtalib's
 //#### runtime.h); defined in this copy's lib/zcu102/api.cc and lib/simulator/runtime.cc
 extern "C" void VTAUopPushDw(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t emit);
+extern "C" void VTAUopPushK2(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index);
 
 #define RESET_IOCTL _IOWR('X', 101, unsigned long)
 
@@ -184,8 +185,14 @@ struct gemmop_mxn {
   //#### tile_w, the tiles back to back)
   uint32_t out_kernel_factor_ = 0;
   uint32_t outKF() const { return out_kernel_factor_ ? out_kernel_factor_ : tile_size_h_ * tile_size_w_; }
+  //#### JO added (2026-12-07, 32 x 16 GEMM, docs/evta_gemm_2clk.md §10.8): wgt2 - wgt of the paired steps (0: not paired). The input
+  //#### block pair is in the lower / upper half of the same inp entries; the weights of the second block wgt_pair_ entries on.
+  //#### gemmop_mxn: a paired call has [kernel][2 blocks][KH x KW] weights (mxnWKF)
+  uint32_t wgt_pair_ = 0;
+  uint32_t mxnWKF() const { return kernel_h_ * kernel_w_ * (wgt_pair_ ? 2 : 1); }
   bool operator==(gemmop_mxn &op){
     if(tile_size_h_==op.tile_size_h_ &&
+       wgt_pair_ == op.wgt_pair_ &&
        out_kernel_factor_ == op.out_kernel_factor_ &&
        dw_win_ == op.dw_win_ &&
        in_kernel_factor_ == op.in_kernel_factor_ &&
@@ -208,6 +215,12 @@ struct gemmop_mxn {
 
 };
 
+//#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.8): a GEMM step of a conv, paired (VTAUopPushK2) when the call is
+static inline void pushGemm(VTACommandHandle cmdh, const struct gemmop_mxn *ctx, uint32_t dst, uint32_t src, uint32_t wgt) {
+  if (ctx->wgt_pair_) VTAUopPushK2(cmdh, dst, src, wgt, wgt + ctx->wgt_pair_);
+  else VTAUopPush(cmdh, 0, 0, dst, src, wgt, 0, 0, 0);
+}
+
 //#### JO changed (2026-10-27, systolic GEMM, docs/vta_synth_notes.md §8.4): weight-stationary uop order.
 //#### The same weight block is used for all tile_h x tile_w output pixels in a row (was tile_h cycles), so a
 //#### systolic GEMM that needs 16 cycles to load a weight block can hide the load. The result is the same
@@ -216,6 +229,10 @@ struct gemmop_mxn {
 //#### New order: it_out = kernelIdx, it_in = kx, uops = ky x y x x (KH x tile_h x tile_w uops).
 //#### Uop kernels larger than a quarter of the uop buffer (two virtual threads keep one each) keep the old order.
 //#### hw_spec.h is not included here: the uop buffer depth comes from vtalib's -DVTA_LOG_UOP_BUFF_SIZE (64-bit uops).
+//#### JO added (2026-12-07): inp index bit of the upper half of an inp entry (hw_spec.h VTA_INP_HI_BIT, "_k2" bitstreams)
+#ifndef VTA_INP_HI_BIT
+#define VTA_INP_HI_BIT 15
+#endif
 #ifdef VTA_LOG_UOP_BUFF_SIZE
 #define GEMM_UOP_BUFF_DEPTH ((1 << VTA_LOG_UOP_BUFF_SIZE) / 8)
 #else
@@ -249,13 +266,13 @@ static bool gemmMxnRow(const struct gemmop_mxn *ctx) {
 }
 static int gemmop_mxn_old(struct gemmop_mxn *ctx, VTACommandHandle cmdh) {
   if (gemmMxnRow(ctx)) {
-    VTAUopLoopBegin(cmdh, ctx->n_kernel_, ctx->outKF(), ctx->in_kernel_factor_, ctx->kernel_w_ * ctx->kernel_h_);
+    VTAUopLoopBegin(cmdh, ctx->n_kernel_, ctx->outKF(), ctx->in_kernel_factor_, ctx->mxnWKF());
     VTAUopLoopBegin(cmdh, ctx->tile_size_h_, ctx->tile_size_w_, ctx->stride_h_ * ctx->in_tile_size_w_, 0);
     for (uint32_t dy = 0; dy < ctx->kernel_h_; dy++)
       for (uint32_t dx = 0; dx < ctx->kernel_w_; dx++)
         for (uint32_t x = 0; x < ctx->tile_size_w_; x++)
-          VTAUopPush(cmdh, 0, 0, ctx->output_base_addr_ + x, ctx->input_base_addr_ + dy * ctx->in_tile_size_w_ + dx + x,
-                     ctx->weight_base_addr_ + dy * ctx->kernel_w_ + dx, 0, 0, 0);
+          pushGemm(cmdh, ctx, ctx->output_base_addr_ + x, ctx->input_base_addr_ + dy * ctx->in_tile_size_w_ + dx + x,
+                     ctx->weight_base_addr_ + dy * ctx->kernel_w_ + dx);
     VTAUopLoopEnd(cmdh);
     VTAUopLoopEnd(cmdh);
     return 0;
@@ -266,11 +283,10 @@ static int gemmop_mxn_old(struct gemmop_mxn *ctx, VTACommandHandle cmdh) {
   for (int dx = 0; dx < ctx->kernel_h_; dx++) {
     for (int kernelIdx = 0; kernelIdx < ctx->n_kernel_; kernelIdx++) {
       for (int inTileHIdx = 0; inTileHIdx < ctx->tile_size_h_; inTileHIdx++) {
-        VTAUopPush(cmdh, 0, 0, ctx->output_base_addr_ + kernelIdx * ctx->outKF() + inTileHIdx * ctx->tile_size_w_,
+        pushGemm(cmdh, ctx, ctx->output_base_addr_ + kernelIdx * ctx->outKF() + inTileHIdx * ctx->tile_size_w_,
                    ctx->input_base_addr_ + kernelIdx * ctx->in_kernel_factor_ +
                        (inTileHIdx * ctx->stride_h_ + dx) * (ctx->in_tile_size_w_),
-                   ctx->weight_base_addr_ + dx * ctx->kernel_w_ + kernelIdx * (ctx->kernel_w_ * ctx->kernel_h_), 0, 0,
-                   0);
+                   ctx->weight_base_addr_ + dx * ctx->kernel_w_ + kernelIdx * ctx->mxnWKF());
       }
     }
   }
@@ -286,16 +302,16 @@ int gemmop_mxn(void *param,VTACommandHandle cmdh ) {
   struct gemmop_mxn *ctx = (struct gemmop_mxn *) (param);
   if (ctx->kernel_h_ * ctx->tile_size_h_ * ctx->tile_size_w_ > GEMM_UOP_BUFF_DEPTH / 4)
     return gemmop_mxn_old(ctx, cmdh);
-  VTAUopLoopBegin(cmdh, ctx->n_kernel_, ctx->outKF(), ctx->in_kernel_factor_, ctx->kernel_w_ * ctx->kernel_h_);
+  VTAUopLoopBegin(cmdh, ctx->n_kernel_, ctx->outKF(), ctx->in_kernel_factor_, ctx->mxnWKF());
   VTAUopLoopBegin(cmdh, ctx->kernel_w_, 0, 1, 1);
 
   for (int dx = 0; dx < ctx->kernel_h_; dx++) {
     for (int inTileHIdx = 0; inTileHIdx < ctx->tile_size_h_; inTileHIdx++) {
       for (int outTileWIdx = 0; outTileWIdx < ctx->tile_size_w_; outTileWIdx++) {
-        VTAUopPush(cmdh, 0, 0, ctx->output_base_addr_ + inTileHIdx * ctx->tile_size_w_ + outTileWIdx,
+        pushGemm(cmdh, ctx, ctx->output_base_addr_ + inTileHIdx * ctx->tile_size_w_ + outTileWIdx,
                    ctx->input_base_addr_ + (inTileHIdx * ctx->stride_h_ + dx) * (ctx->in_tile_size_w_) +
                        outTileWIdx * ctx->stride_w_,
-                   ctx->weight_base_addr_ + dx * ctx->kernel_w_, 0, 0, 0);
+                   ctx->weight_base_addr_ + dx * ctx->kernel_w_);
       }
     }
   }
@@ -344,8 +360,8 @@ static int gemmop_1x1_xinner(struct gemmop_mxn *ctx, VTACommandHandle cmdh) {
   VTAUopLoopBegin(cmdh, ctx->tile_size_h_, ctx->tile_size_w_, ctx->stride_h_ * ctx->in_tile_size_w_, 0);
   for (int dx = 0; dx < ctx->kernel_h_; dx++)
     for (int x = 0; x < ctx->tile_size_w_; x++)
-      VTAUopPush(cmdh, 0, 0, ctx->output_base_addr_ + x, ctx->input_base_addr_ + dx * ctx->in_tile_size_w_ + x * ctx->stride_w_,
-                 ctx->weight_base_addr_ + dx * ctx->kernel_w_, 0, 0, 0);
+      pushGemm(cmdh, ctx, ctx->output_base_addr_ + x, ctx->input_base_addr_ + dx * ctx->in_tile_size_w_ + x * ctx->stride_w_,
+                 ctx->weight_base_addr_ + dx * ctx->kernel_w_);
   VTAUopLoopEnd(cmdh);
   VTAUopLoopEnd(cmdh);
   return 0;
@@ -364,10 +380,9 @@ int gemmop_1x1(void *param,VTACommandHandle cmdh) {
   for (int dx = 0; dx < ctx->kernel_h_; dx++) {
     for (int inTileHIdx = 0; inTileHIdx < ctx->tile_size_h_; inTileHIdx++) {
       auto outTileHIdx = inTileHIdx;
-      VTAUopPush(cmdh, 0, 0, ctx->output_base_addr_ + outTileHIdx * ctx->tile_size_w_,
+      pushGemm(cmdh, ctx, ctx->output_base_addr_ + outTileHIdx * ctx->tile_size_w_,
                  ctx->input_base_addr_ + (inTileHIdx * ctx->stride_h_ + dx) * (ctx->in_tile_size_w_),
-                 ctx->weight_base_addr_ + dx * ctx->kernel_w_, 0, 0,
-                 0);
+                 ctx->weight_base_addr_ + dx * ctx->kernel_w_);
     }
 
   }
@@ -1397,6 +1412,24 @@ static bool lowerEpilogue(const VTAEpilogue &E, bool relu, uint32_t idEVTA, Conv
 //#### between the tiles are not stored (one STORE per kernel instead of the burst), the ALU passes run over them.
 //#### JO added (2026-12-02): "_p2c2" in /tmp/evta_bitstream (EVTA_P2C2=0|1 overrides), as VTAHasPixelPair in uop_kernel.h
 //#### (that header needs the runtime's logging macros)
+//#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.8): 32 x 16 GEMM: "_k2" in /tmp/evta_bitstream (EVTA_K2=0|1 overrides; the
+//#### simulator: EVTA_K2=1)
+static bool evtaK2() {
+#if (NESTC_USE_VTASIM)
+  static const bool on = getenv("EVTA_K2") && atoi(getenv("EVTA_K2")) > 0;
+#else
+  static const bool on = [] {
+    const char *e = getenv("EVTA_K2");
+    if (e && *e) return atoi(e) > 0;
+    char name[256] = {0};
+    FILE *f = fopen("/tmp/evta_bitstream", "r");
+    bool r = f && fgets(name, sizeof(name), f) && strstr(name, "_k2") && strncmp(name, "FAILED", 6);
+    if (f) fclose(f);
+    return r;
+  }();
+#endif
+  return on;
+}
 static bool evtaP2c2() {
 #if (NESTC_USE_VTASIM)
   static const bool on = getenv("EVTA_P2C2") && atoi(getenv("EVTA_P2C2")) > 0;
@@ -1732,6 +1765,16 @@ void conv_kernel(uint32_t sizeOutTileH,
           wgtQ = q;
           break;
         }
+    //#### JO added (2026-12-07, 32 x 16 GEMM, docs/evta_gemm_2clk.md §10.8): on a "_k2" bitstream the input blocks go in pairs: block c
+    //#### into the lower, c + 1 into the upper half of the same inp entries (index bit VTA_INP_HI_BIT), one GEMM with the steps
+    //#### paired (pushGemm). The weights of c + 1: the next entry (wgtAll, wgtQ even: [kernel][channel]) or LOADed with c
+    //#### ([kernel][c, c + 1][KH x KW], twice the entries: they must fit the thread's part and, with a residual add, stay
+    //#### below the identity entry). An odd last block goes alone.
+    const uint32_t k2Fp = 2 * KH * KW * nFilterinLoop;
+    const bool k2 = evtaK2() && !dw && !pool && cBlocks >= 2 &&
+                    (wgtAll || (wgtQ > 1 && wgtQ % 2 == 0) ||
+                     (wgtQ == 1 && k2Fp <= wgtThread && (!(res && res->add) || lastWgt + k2Fp <= RES_WGT_ENTRY)));
+    const bool k2Each = k2 && !wgtAll && wgtQ == 1;   // the pair's weights LOADed per pair
     //#### JO added (2026-11-16, EVTA_LOAD_AHEAD 2): the weights LOADed by the group before stay (one filter group)
     const uint32_t wgtKey = nFilterinLoop | cBlocks << 10 | nVirtualThread << 22;
     const bool wgtKeep = ahead && evtaLoadAhead() >= 2 && wgtAll && nGroups == 1 && gAhead.open &&
@@ -1762,6 +1805,7 @@ void conv_kernel(uint32_t sizeOutTileH,
     // Push operations for loading input and weight then gemming
     for (uint32_t channelIdx = 0; channelIdx < cBlocks;
          channelIdx++) {
+      const bool pr = k2 && channelIdx + 1 < cBlocks;   //#### JO added (2026-12-07): blocks channelIdx, + 1 as a pair
       uint32_t src_offset = channelIdx * inputHStride * inputWStride +
                             inputHOffset * inputWStride + inputWOffset;
       uint32_t y_size =
@@ -1815,6 +1859,10 @@ void conv_kernel(uint32_t sizeOutTileH,
                           resizedInTileH - y_pad_before - y_size,
                           inputSramBaseAddr, // index
                           2);                // type
+          if (pr)   //#### JO added (2026-12-07): the pair's second block into the upper half
+            loadBuffer2D(vtaCmdH, vta_input_buf, src_offset + inputHStride * inputWStride, x_size, y_size, inputWStride,
+                         x_pad_before, y_pad_before, resizedInTileW - x_pad_before - x_size,
+                         resizedInTileH - y_pad_before - y_size, inputSramBaseAddr | (1u << VTA_INP_HI_BIT), 2);
         }
         //#### JO changed (2026-11-10, EVTA_CONV_BURST): wgtAll: the thread's nFilterinLoop x cBlocks weights with channel 0
         // VTALoadBuffer2D(vtaCmdH, vta_filter_buf, filter_offset, KH * KW,
@@ -1830,6 +1878,9 @@ void conv_kernel(uint32_t sizeOutTileH,
                          weightSramBaseAddr, 1);
         } else if (dw && dw->winW)   //#### JO added (2026-11-24): window-mode weights, KH entries per block
           loadBuffer2D(vtaCmdH, dw->winW, filter_offset / KW, KH, nFilterinLoop, KH, 0, 0, 0, 0, weightSramBaseAddr, 1);
+        else if (pr && k2Each)   //#### JO added (2026-12-07): the pair's weights, [kernel][c, c + 1][KH x KW]
+          loadBuffer2D(vtaCmdH, vta_filter_buf, filter_offset, 2 * KH * KW, nFilterinLoop, KH * KW * cBlocks, 0, 0, 0, 0,
+                       weightSramBaseAddr, 1);
         else
           loadBuffer2D(vtaCmdH, vta_filter_buf, filter_offset, KH * KW, nFilterinLoop, KH * KW * cBlocks, 0, 0, 0, 0,
                        weightSramBaseAddr, 1);
@@ -1872,6 +1923,10 @@ void conv_kernel(uint32_t sizeOutTileH,
           gemm_ctx.weight_base_addr_ = weightSramBaseAddr + channelIdx % wgtQ;
           gemm_ctx.wgt_kernel_factor_ = wgtQ;
         }
+        if (pr) {   //#### JO added (2026-12-07): paired steps
+          gemm_ctx.wgt_pair_ = k2Each ? KH * KW : 1;
+          if (k2Each && KH == 1 && KW == 1) gemm_ctx.wgt_kernel_factor_ = 2;   // gemmop_1x1: [kernel][c, c + 1]
+        }
         if (dw) {   //#### JO added (2026-11-08)
           gemm_ctx.input_base_addr_ = threadIdx * (INP_MEM_ENTRY / nVirtualThread);
           gemm_ctx.in_kernel_factor_ = resizedInTileH * resizedInTileW;
@@ -1911,6 +1966,7 @@ void conv_kernel(uint32_t sizeOutTileH,
       if (resAhead && channelIdx == 0)   //#### JO added (2026-11-16): the residual LOADs' tokens (in their order)
         for (uint32_t threadIdx = 0; threadIdx < nVirtualThread; threadIdx++)
           VTADepPop(vtaCmdH, 1, 2);
+      if (pr) channelIdx++;   //#### JO added (2026-12-07): the pair's second block is done
     }
 
     //#### JO changed (2026-11-16, EVTA_LOAD_AHEAD): left to the next group's first LOADs unless closeOut

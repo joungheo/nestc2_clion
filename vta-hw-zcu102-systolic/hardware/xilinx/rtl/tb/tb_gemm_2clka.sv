@@ -8,9 +8,10 @@
 `timescale 1ns / 1ps
 module tb_gemm_2clka;
   parameter LH = 9;
-  localparam N = 16, DW = 12, SW = 12, WW = 11, UA = 13, IT = 14;
+  parameter K2 = 0;   // #### JO added (2026-12-07): 32 x 16 GEMM (inp 256 bit; the random uops' bits 61 / 35.. are kp / wgt2)
+  localparam N = 16, DW = 12, SW = 12, WW = 11, UA = 13, IT = 14, IB = 128 * (1 + K2);
   localparam IW = UA + (UA + 1) + 2 * IT + 2 * DW + 2 * SW + 2 * WW + 29;
-  localparam OW = DW + SW + WW + 32;
+  localparam OW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0);
   localparam ADEP = 1 << DW;
   reg clk_f = 0, clk_s = 0;
   real tf = 1.798, ts = 2.5, ph = 0.37;
@@ -35,11 +36,11 @@ module tb_gemm_2clka;
   reg so_e = 0; reg [DW-1:0] so_a = 0; wire [127:0] so_q;
   reg o_e = 0; reg [15:0] o_w = 0; reg [DW-1:0] o_a = 0; reg [127:0] o_d = 0;
   reg tl_v = 0, ts_v = 0; wire tl_r, ts_r; wire [1:0] derr;
-  wire [SW-1:0] inp_addr; wire [127:0] inp_data;
+  wire [SW-1:0] inp_addr; wire [IB-1:0] inp_data;
   wire [WW*N-1:0] wgt_addr; wire [128*N-1:0] wgt_data;
   wire aa_en, ab_en, oa_en; wire [63:0] aa_we, ab_we; wire [15:0] oa_we; wire [DW-1:0] aa_addr, ab_addr, oa_addr;
   wire [511:0] aa_din, ab_din, aa_dout, ab_dout; wire [127:0] oa_din;
-  gemm_2clka #(.N(N), .DW(DW), .SW(SW), .WW(WW), .DWU(1), .UA(UA), .IT(IT), .LH(LH)) dut (
+  gemm_2clka #(.N(N), .DW(DW), .SW(SW), .WW(WW), .DWU(1), .UA(UA), .IT(IT), .LH(LH), .K2(K2)) dut (
     .clk_f(clk_f), .clk_s(clk_s), .rstn(rstn),
     .s_insn_tdata(it), .s_insn_tvalid(iv), .s_insn_tready(ir),
     .s_g2l_tvalid(tl_v), .s_g2l_tready(tl_r), .s_g2s_tvalid(ts_v), .s_g2s_tready(ts_r),
@@ -57,8 +58,8 @@ module tb_gemm_2clka;
     ooc_bram_be #(.AW(WW), .W(128)) m (.clka(clk_s), .a_en(1'b0), .a_we(16'd0), .a_addr({WW{1'b0}}), .a_din(128'd0), .a_dout(),
       .clkb(clk_f), .b_en(1'b1), .b_we(16'd0), .b_addr(wgt_addr[WW*j +: WW]), .b_din(128'd0), .b_dout(wgt_data[128*j +: 128]));
   end endgenerate
-  ooc_bram_be #(.AW(SW), .W(128)) d_inp (.clka(clk_s), .a_en(1'b0), .a_we(16'd0), .a_addr({SW{1'b0}}), .a_din(128'd0), .a_dout(),
-    .clkb(clk_f), .b_en(1'b1), .b_we(16'd0), .b_addr(inp_addr), .b_din(128'd0), .b_dout(inp_data));
+  ooc_bram_be #(.AW(SW), .W(IB)) d_inp (.clka(clk_s), .a_en(1'b0), .a_we({(IB/8){1'b0}}), .a_addr({SW{1'b0}}), .a_din({IB{1'b0}}), .a_dout(),
+    .clkb(clk_f), .b_en(1'b1), .b_we({(IB/8){1'b0}}), .b_addr(inp_addr), .b_din({IB{1'b0}}), .b_dout(inp_data));
   ooc_bram_be #(.AW(DW), .W(512)) d_acc (.clka(clk_f), .a_en(aa_en), .a_we(aa_we), .a_addr(aa_addr), .a_din(aa_din), .a_dout(aa_dout),
     .clkb(clk_f), .b_en(ab_en), .b_we(ab_we), .b_addr(ab_addr), .b_din(ab_din), .b_dout(ab_dout));
   ooc_bram_be #(.AW(DW), .W(128)) d_out (.clka(clk_f), .a_en(oa_en), .a_we(oa_we), .a_addr(oa_addr), .a_din(oa_din), .a_dout(),
@@ -71,11 +72,11 @@ module tb_gemm_2clka;
   reg [63:0] rum [0:(1<<UA)-1];
   always @(posedge clk_s) begin rud1 <= rum[rua]; rud <= rud1; end
   wire [OW-1:0] rsu; wire rsv, rsr, rxb;
-  sa_uexp #(.DW(DW), .SW(SW), .WW(WW), .UA(UA), .IT(IT), .U_RD(2)) rux (
+  sa_uexp #(.DW(DW), .SW(SW), .WW(WW), .UA(UA), .IT(IT), .U_RD(2), .K2(K2)) rux (
     .clk(clk_s), .rst(rrst), .s_insn_tdata(rit), .s_insn_tvalid(riv), .s_insn_tready(rir),
     .uop_addr(rua), .uop_en(rue), .uop_data(rud), .m_uop_tdata(rsu), .m_uop_tvalid(rsv), .m_uop_tready(rsr), .busy(rxb));
   wire rdv, rlv, rsv2;
-  wire [SW-1:0] r_ia; wire [127:0] r_id; wire [WW*N-1:0] r_wa; wire [128*N-1:0] r_wd;
+  wire [SW-1:0] r_ia; wire [IB-1:0] r_id; wire [WW*N-1:0] r_wa; wire [128*N-1:0] r_wd;
   wire r_are, r_awe, r_owe; wire [DW-1:0] r_ara, r_awa, r_owa; wire [511:0] r_ard, r_awd; wire [127:0] r_owd;
   // #### JO added (2026-12-03): plusarg rstall=<% of cycles> stalls the reference's step stream (as the HLS gemm_sa_issue loop
   // #### did between instructions), so the DUT's back-to-back steps are compared with paced ones
@@ -83,7 +84,7 @@ module tb_gemm_2clka;
   always @(posedge clk_s) rgo <= ($unsigned($random) % 100) >= rstall;
   wire rsr_sa;
   assign rsr = rsr_sa && rgo;
-  gemm_sa #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(2), .DWU(1)) rsa (
+  gemm_sa #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(2), .DWU(1), .K2(K2)) rsa (
     .clk(clk_s), .rstn(!rrst), .s_uop_tdata(rsu), .s_uop_tvalid(rsv && rgo), .s_uop_tready(rsr_sa),
     .m_done_tdata(), .m_done_tvalid(rdv), .m_done_tready(1'b1),
     .m_g2l_tvalid(rlv), .m_g2l_tready(1'b1), .m_g2s_tvalid(rsv2), .m_g2s_tready(1'b1),
@@ -94,8 +95,8 @@ module tb_gemm_2clka;
     ooc_bram_be #(.AW(WW), .W(128)) m (.clka(clk_s), .a_en(1'b1), .a_we(16'd0), .a_addr(r_wa[WW*j +: WW]), .a_din(128'd0), .a_dout(r_wd[128*j +: 128]),
       .clkb(clk_s), .b_en(1'b0), .b_we(16'd0), .b_addr({WW{1'b0}}), .b_din(128'd0), .b_dout());
   end endgenerate
-  ooc_bram_be #(.AW(SW), .W(128)) r_inp (.clka(clk_s), .a_en(1'b1), .a_we(16'd0), .a_addr(r_ia), .a_din(128'd0), .a_dout(r_id),
-    .clkb(clk_s), .b_en(1'b0), .b_we(16'd0), .b_addr({SW{1'b0}}), .b_din(128'd0), .b_dout());
+  ooc_bram_be #(.AW(SW), .W(IB)) r_inp (.clka(clk_s), .a_en(1'b1), .a_we({(IB/8){1'b0}}), .a_addr(r_ia), .a_din({IB{1'b0}}), .a_dout(r_id),
+    .clkb(clk_s), .b_en(1'b0), .b_we({(IB/8){1'b0}}), .b_addr({SW{1'b0}}), .b_din({IB{1'b0}}), .b_dout());
   ooc_bram_be #(.AW(DW), .W(512)) r_acc (.clka(clk_s), .a_en(1'b1), .a_we(64'd0), .a_addr(r_ara), .a_din(512'd0), .a_dout(r_ard),
     .clkb(clk_s), .b_en(r_awe), .b_we({64{r_awe}}), .b_addr(r_awa), .b_din(r_awd), .b_dout());
   ooc_bram_be #(.AW(DW), .W(128)) r_out (.clka(clk_s), .a_en(r_owe), .a_we({16{r_owe}}), .a_addr(r_owa), .a_din(r_owd), .a_dout(),
@@ -238,7 +239,9 @@ module tb_gemm_2clka;
     if (!$value$plusargs("gap=%d", gap)) gap = 30;
     if (!$value$plusargs("rstall=%d", rstall)) rstall = 0;
     iv = 0; riv = 0;
-    for (k = 0; k < (1 << SW); k = k + 1) begin v[127:0] = {rnd(), rnd(), rnd(), rnd()}; d_inp.m[k] = v[127:0]; r_inp.m[k] = v[127:0]; end
+    for (k = 0; k < (1 << SW); k = k + 1) begin
+      v[255:0] = {rnd(), rnd(), rnd(), rnd(), rnd(), rnd(), rnd(), rnd()}; d_inp.m[k] = v[IB-1:0]; r_inp.m[k] = v[IB-1:0];
+    end
     for (k = 0; k < (1 << WW); k = k + 1) begin
       for (x = 0; x < N; x = x + 1) begin
         v[127:0] = {rnd(), rnd(), rnd(), rnd()};
