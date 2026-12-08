@@ -21,6 +21,15 @@
 
 ---
 
+### 2026-12-08 ubuntu2 — 32 × 32 GEMM 2b(`O2=1 PK=1`, 364 / 523 MHz), vtalib O2 / weight clip
+- **바뀐 것:**
+  - systolic RTL: `sa_ctrl` / `gemm_sa` / `sa_uexp` / `gemm_2clka` / `gen_gemm_2clk_bd.py` 파라미터 `O2`, `PK`(기본 0은 그대로), `sa_array_pk` `SPLIT`; Makefile `O2=1 PK=1`(`_o2pk`), `vivado.tcl`(acc / out을 RTL 안에, store `st_out`). 시험 `run_gemm_sa_o2.sh`, `run_gemm_2clka.sh` / `run_g2sys.sh`의 `O2` / `PK`.
+  - vtalib-systolic: `VTAUopPushO2`, `evtaO2`(`_o2`, `EVTA_O2`), `conv_kernel` O2(짝 (f, f + nP), 반쪽마다 bias 재사용, 짝수 nF `EVTA_O2_EVEN`); weight −128 → −127(`_o2pk` 또는 `EVTA_WCLIP=1`: `cmd_queue.h` `ClipWgt` / replay, `wclipBuf`); 시뮬레이터 O2; `tests/run_o2_test.sh`.
+  - `utils/hwver/bit_readme.py` 이름 조각 `_o2` / `_o2pk`. 문서 `evta_gemm_2clk.md` §10.9–10.10, 코드 리뷰 §12, 모델 문서들(결과 섹션, DPU 비교의 클럭당 MAC 기준).
+- **다른 쪽이 할 일:**
+  - `실행 파일 다시 빌드`: vtalib-systolic을 쓰는 모든 build dir(이 commit부터 `_o2pk` 판에서 O2와 weight clip이 켜진다; 다른 판은 출력 그대로, 7개 모델 dump 같음). PC `build_pcsysO`가 이 commit의 판이다.
+  - `bitstream`(시험판, `SYS_BIN` 아님): 보드 `bit/evta_single_amul_dw_2clka9_dma2_w2_k2_bn_o2pk_364MHz_g523_261208/`, `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clka9_dma2_w2_364mhz_g523_bn_k2_o2pk_rq.bin`. Resnet18 9.88 ms(K2 기본 10.87), MobileNetV2Tf 7.74 ms(7.40).
+
 ### 2026-12-07 ubuntu2 — single k2를 403 / 580으로, single `SYS_BIN` 교체, 32 × 32 설계
 - **바뀐 것:**
   - systolic tree: Makefile `G2ABN=1`(`_bn`, multi4와 같게), `vivado.tcl` `CONFIG.BN`; `sa_array.v` `gcr` max_fanout; `gen_gemm_2clk_bd.py`(→ `gemm_2clk_bd.v`) K2 inp `cascade_height 1`; `sa_dw.v` 곱 2단(지연 그대로).

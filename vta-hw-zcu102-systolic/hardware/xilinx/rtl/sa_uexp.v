@@ -21,7 +21,10 @@ module sa_uexp #(
   //#### JO added (2026-12-07, 32 x 16 GEMM, docs/evta_gemm_2clk.md §10.8): K2 = 1 adds {kp, wgt2 + wgt offset} on top of the step
   //#### (uop memory bit 61 = kp, bits DW + SW + WW .. + WW - 1 = wgt2)
   parameter K2 = 0,
-  parameter OW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0)
+  //#### JO added (2026-12-07, 32 x 32 GEMM, docs/evta_gemm_2clk.md §10.9): O2 = 1 (needs K2) adds op (uop memory bit 60, the
+  //#### output pair k, k + 1) on top
+  parameter O2 = 0,
+  parameter OW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0) + O2
 ) (
   input  wire          clk,
   input  wire          rst,
@@ -153,7 +156,11 @@ module sa_uexp #(
            uop_data[DW + SW +: WW] + o_w, uop_data[DW +: SW] + o_s, uop_data[DW-1:0] + o_d};
   end
   generate if (K2) begin : g_k2   //#### JO added (2026-12-07)
-    always @(posedge clk) st[OW-1:DW+SW+WW+32] <= {uop_data[61], uop_data[DW + SW + WW +: WW] + o_w};
+    //always @(posedge clk) st[OW-1:DW+SW+WW+32] <= {uop_data[61], uop_data[DW + SW + WW +: WW] + o_w};
+    always @(posedge clk) st[DW+SW+WW+32 +: WW+1] <= {uop_data[61], uop_data[DW + SW + WW +: WW] + o_w};
+    if (O2) begin : g_o2   //#### JO added (2026-12-07, O2)
+      always @(posedge clk) st[OW-1] <= uop_data[60];
+    end
   end endgenerate
 
   // ---------------- step FIFO (distributed RAM) with a registered output ----------------

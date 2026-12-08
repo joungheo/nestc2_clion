@@ -36,15 +36,17 @@ ZCU102에서 우리 EVTA와 AMD의 DPU(Vitis AI의 NPU IP)를 **같은 float 모
   - EVTA 1개 204.8 GOPS 대 B4096 1개 1,151 GOPS (5.6배).
   - EVTA 4개 819 대 B4096 3개 3,453 GOPS (4.2배).
 - **EVTA 4개는 `_amul`(ALU MUL immediate만, 11-24)로 다시 쟀다(§6.4).** avgpool이 EVTA로 갔지만 `_rq` 때와 거의 같다(52.9 / 233 → 52.9 / 235.6 fps). ALU 확장 3단계 multi4는 배치·배선이 안 되어 멈췄다([evta_multi4_alux3.md](evta_multi4_alux3.md) §4.2).
-- **클럭당으로 보면 우리 EVTA 4개(2,048 op)가 B4096 1개(4,096 op)의 반이다.** 그래서 우리 multi4를 DPU **S**(B4096 1개)와 견주면 ResNet50 56.6 대 79.9 fps(71 %, §6.5), MobileNetV2 235.6 대 270.0 fps(87 %)다. 이 두 모델에서 이 차이를 줄이는 것이 다음 목표다(§6.4).
+- **클럭당으로 보면 우리 EVTA 4개(4 × 256 = 1,024 MAC)가 B4096 1개(2,048 MAC)의 반이다.** 둘 다 밖(데이터) 클럭 기준이다(§2). 그래서 우리 multi4를 DPU **S**(B4096 1개)와 견주면 ResNet50 56.6 대 79.9 fps(71 %, §6.5), MobileNetV2 235.6 대 270.0 fps(87 %)다. 이 두 모델에서 이 차이를 줄이는 것이 다음 목표다(§6.4).
 
 ## 2. 비교 대상: AMD DPU 수치
 
 - **출처:** `docs/ref/performance/DPU_AMD/dpu_3.0_performance_tops_0.6.xlsx`. Vitis AI Model Zoo의 "Details & Performance" 표다(Copyright 2022 AMD). 보드 revision 0432055-05 기준이다.
   - Vitis AI 3.5 표(`dpu_performance_3.5.xlsx`, 2026-11-30 받음)에는 ZCU102 열이 없다(VEK280, V70만). UG1354 3.5도 ZCU102는 3.0 자료를 보라고 한다. 그래서 3.0 표가 기준이다([evta_gemm_scaling.md](evta_gemm_scaling.md) §5.3).
 - **ZCU102 구성:** `3* DPUCZDX8G B4096 @ 281MHz`.
-  - B4096은 클럭마다 4,096 연산(곱셈 + 덧셈 = 2,048 MAC)이다.
-  - peak는 1개 4,096 × 281 MHz = 1,151 GOPS, 3개 3,453 GOPS다.
+  - B4096은 데이터 클럭(281 MHz)마다 4,096 연산(곱셈 + 덧셈 = 2,048 MAC)이다.
+  - 안에서는 DSP가 데이터 클럭의 정확히 2배(562 MHz)로 돌고, DSP 하나가 int8 곱 2개를 한다(INT8 packing, WP486; [evta_todo.md](evta_todo.md) "DPU B4096이란").
+  - **이 문서의 표는 클럭당 MAC을 밖(데이터) 클럭 기준으로 적는다(op = MAC × 2).** 우리 GEMM이 자기 클럭에서 도는 판(2clk, 2clka)은 GEMM 클럭을 밖의 2배로 보고 GEMM 배열의 MAC × 2로 적는다. 2clk는 실제로 2배이고, 2clka(B 403 / 580)는 1.44배다. peak는 실제 GEMM 클럭으로 계산한다.
+  - peak는 1개 2,048 MAC × 2 × 281 MHz = 1,151 GOPS, 3개 3,453 GOPS다.
 - **"E2E throughput (fps)":**
   - "Single Thread"(S)는 1 thread로, DPU 하나만 바쁘다.
   - "Multi Thread"(T)는 여러 thread로, DPU 3개를 다 쓴다.
@@ -341,7 +343,7 @@ EVTA 4개용(`vta/multievta_bundles`):
 | | DPU S / T | | 270.0 / 764.4 | 163 / 460 | 14 / 13 % | |
 
 - 11-22(`_rq`, `_pcsystimed`)와 같다: ResNet50 52.9 → 52.9, MobileNetV2 233 → 235.6 fps. `_amul`의 EVTA avgpool은 장당 0.1 ms 남짓이다.
-- **EVTA 4개는 클럭당 2,048 op로 B4096 1개(4,096 op)의 반이다.** 클럭도 400 대 281 MHz라 peak는 819 대 1,151 GOPS(71 %)다. 그래서 multi4를 DPU S와 견주는 것이 구조끼리의 비교에 가깝다.
+- **EVTA 4개는 클럭당 1,024 MAC으로 B4096 1개(2,048 MAC)의 반이다.** 클럭은 400 대 281 MHz라 peak는 819 대 1,151 GOPS(71 %)다. 그래서 multi4를 DPU S와 견주는 것이 구조끼리의 비교에 가깝다.
   - ResNet50: peak 비(71 %)보다 조금 낮은 66 %. 가동률 53 % 대 57 %다.
   - MobileNetV2: 87 %. 가동률 19 % 대 14 %로 우리가 높다(우리 연산량이 9 % 큰 것을 빼도 높다).
 - **EVTA 4개의 copy 하나는 EVTA 1개보다 느리다:** ResNet50 68.4 → 75.6 ms(+10 %), MobileNetV2 14.4 → 17.0 ms(+18 %).
@@ -628,16 +630,16 @@ sudo /bin/sh -c "PROF_INPUT=/tmp/i8/cat_285.i8 hw_multievtax4/script/run_prof.sh
 - fps = copy 수 / copy당 1장 시간이다. GOPS = 8.178 GOP × fps, 가동률 = GOPS / peak다.
 - p2c2 판은 x 제한(−127) 때문에 출력이 조금 다르다(cat 신뢰도 0.832563 대 0.832588). 그래서 표 아래 정확도는 p2c2에 맞지 않고, 50,000장은 아직 재지 않았다.
 
-| ResNet50 (torchvision) | 클럭당 op | 클럭<br>MHz | peak<br>GOPS | 1장<br>ms | fps | GOPS | 가동률<br>% | DPU S 대비<br>fps % |
+| ResNet50 (torchvision) | 클럭당<br>MAC | 클럭<br>MHz | peak<br>GOPS | 1장<br>ms | fps | GOPS | 가동률<br>% | DPU S 대비<br>fps % |
 |---|---|---|---|---|---|---|---|---|
-| DPU S (B4096 1개, 1 thread) | 4,096 | 281 | 1,151 | 12.5 | 79.9 | 655 | 57 | 100 |
-| DPU T (B4096 3개) | 12,288 | 281 | 3,453 | – | 189.7 | 1,555 | 45 | 237 |
-| EVTA 1개 `_alux3_dma2` | 512 | 400 | 204.8 | 56.48 | 17.7 | 145 | 71 | 22 |
-| EVTA 1개 `_amul_dw_2clk_dma2` | 512 | 556.25 (밖 278.1) | 284.8 | 47.65 | 21.0 | 172 | 60 | 26 |
-| EVTA 1개 `_amul_dw_p2c2_dma2` | 2,048 | 391.7 | 802.2 | 36.64 | 27.3 | 223 | 28 | 34 |
-| EVTA 4개 `_amul_dw_dma2` (기본판) | 4 × 512 | 395.8 | 810.6 | 57.34 | 69.8 | 571 | 70 | 87 |
-| EVTA 4개 `_amul_dw_2clk_dma2` | 4 × 512 | 525 (밖 262.5) | 1,075 | 51.48 | 77.7 | 635 | 59 | 97 |
-| **EVTA 3개 `_amul_p2c2_dma2`** | 3 × 2,048 | 379.2 | 2,330 | 37.19 | **80.7** | **660** | 28 | **101** |
+| DPU S (B4096 1개, 1 thread) | 2,048 | 281 | 1,151 | 12.5 | 79.9 | 655 | 57 | 100 |
+| DPU T (B4096 3개) | 3 × 2,048 | 281 | 3,453 | – | 189.7 | 1,555 | 45 | 237 |
+| EVTA 1개 `_alux3_dma2` | 256 | 400 | 204.8 | 56.48 | 17.7 | 145 | 71 | 22 |
+| EVTA 1개 `_amul_dw_2clk_dma2` | 512 | 278.1<br>(GEMM 556.25) | 284.8 | 47.65 | 21.0 | 172 | 60 | 26 |
+| EVTA 1개 `_amul_dw_p2c2_dma2` | 1,024 | 391.7 | 802.2 | 36.64 | 27.3 | 223 | 28 | 34 |
+| EVTA 4개 `_amul_dw_dma2` (기본판) | 4 × 256 | 395.8 | 810.6 | 57.34 | 69.8 | 571 | 70 | 87 |
+| EVTA 4개 `_amul_dw_2clk_dma2` | 4 × 512 | 262.5<br>(GEMM 525) | 1,075 | 51.48 | 77.7 | 635 | 59 | 97 |
+| **EVTA 3개 `_amul_p2c2_dma2`** | 3 × 1,024 | 379.2 | 2,330 | 37.19 | **80.7** | **660** | 28 | **101** |
 - top-1 float → int8(ImageNet val 50,000): DPU S 76.1 → 76.0 %(−0.1 %p). EVTA 행은 p2c2 말고 모두 출력 byte가 같아 한 값이다: 76.15 → 75.29 %(−0.86 %p). p2c2는 출력이 조금 달라 재지 않았다.
 
 | MobileNetV2 (TF-slim) | fps | DPU S 270.0 대비 % |
@@ -665,11 +667,11 @@ sudo /bin/sh -c "PROF_INPUT=/tmp/i8/cat_285.i8 hw_multievtax4/script/run_prof.sh
 - 측정: 2026-12-05 새벽(보드 조용함), U(`_w2u` 290 / 580)와 번갈아 2번 잰 1장 평균. 실행 파일은 §6.11과 같은 PC cross build다. §6.11의 278 MHz 행과는 잰 날과 방법이 달라 U 행을 함께 둔다.
 - 출력 byte가 2clk 판과 같아 정확도는 다시 재지 않았다(표 아래 값).
 
-| ResNet50 (torchvision) | 클럭당 op | 클럭<br>MHz | peak<br>GOPS | 1장<br>ms | fps | GOPS | 가동률<br>% | DPU S 대비<br>fps % |
+| ResNet50 (torchvision) | 클럭당<br>MAC | 클럭<br>MHz | peak<br>GOPS | 1장<br>ms | fps | GOPS | 가동률<br>% | DPU S 대비<br>fps % |
 |---|---|---|---|---|---|---|---|---|
-| DPU S (B4096 1개, 1 thread) | 4,096 | 281 | 1,151 | 12.5 | 79.9 | 655 | 57 | 100 |
-| EVTA 1개 U `_2clk_dma2_w2u` | 512 | 580 (밖 290) | 297.0 | 44.50 | 22.5 | 184 | 62 | 28 |
-| **EVTA 1개 B `_2clka9_dma2_w2_g580`** | 512 | 579.4 (밖 403.1) | 296.7 | **42.28** | **23.7** | **193** | **65** | **30** |
+| DPU S (B4096 1개, 1 thread) | 2,048 | 281 | 1,151 | 12.5 | 79.9 | 655 | 57 | 100 |
+| EVTA 1개 U `_2clk_dma2_w2u` | 512 | 290<br>(GEMM 580) | 297.0 | 44.50 | 22.5 | 184 | 62 | 28 |
+| **EVTA 1개 B `_2clka9_dma2_w2_g580`** | 512 | 403.1<br>(GEMM 579.4) | 296.7 | **42.28** | **23.7** | **193** | **65** | **30** |
 - top-1 float → int8(ImageNet val 50,000): DPU S 76.1 → 76.0 %(−0.1 %p). EVTA 행은 p2c2 말고 모두 출력 byte가 같아 한 값이다: 76.15 → 75.29 %(−0.86 %p). p2c2는 출력이 조금 달라 재지 않았다.
 
 | MobileNetV2 (TF-slim) | 1장<br>ms | fps | DPU S 270.0 대비 % |

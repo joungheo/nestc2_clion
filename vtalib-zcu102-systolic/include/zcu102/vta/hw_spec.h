@@ -549,6 +549,13 @@ typedef struct {
 #define VTA_UOP_K2 61
 #define VTA_UOP_WGT2_0 (VTA_UOP_GEM_2_1 + 1)
 #define VTA_INP_HI_BIT 15
+//#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.9): 32 x 32 GEMM (bitstreams "_o2", gemm_sa O2): uop bit 60 = op (output
+//#### block pair: acc[dst] as a K2 / plain step with wgt (and wgt2), and acc[dst | VTA_ACC_HALF] the same with wgt ^ VTA_WGT_HALF
+//#### (and wgt2 ^ VTA_WGT_HALF); dst's bit VTA_ACC_HALF is ignored). acc / out are two halves on such a bitstream: a bias row
+//#### (reset with bias) reads its src in the half of its dst
+#define VTA_UOP_O2 60
+#define VTA_ACC_HALF (1u << (VTA_LOG_ACC_BUFF_DEPTH - 1))
+#define VTA_WGT_HALF (1u << (VTA_LOG_WGT_BUFF_DEPTH - 1))
 
 #ifdef __cplusplus
 }

@@ -3,6 +3,7 @@
 <style>table { border-collapse: collapse; } th, td { border: 1px solid #888; padding: 3px 6px; }</style>
 
 2026-12-03. [evta_gemm_2clk.md](evta_gemm_2clk.md)의 2-clock GEMM을 만든 코드를 기능마다 설명한다. 결과는 EVTA 1개 278.1 / 556.25 MHz, `_alux3_dma2`(400 MHz)에 비해 Resnet18 22.93 → 18.76 ms, Resnet50 58.16 → 49.60 ms, MobileNetV2Tf 13.25 → 11.13 ms다(§6.4).
+그 뒤 비동기 다리(B 403 / 580, §11), 32 × 16 GEMM(K2 403 / 580: Resnet18 10.86, MobileNetV2Tf 7.37 ms), 32 × 32 GEMM의 DSP 패킹(2b, 시험판 348 / 501)까지 더했다(§12).
 기능마다 다음을 적는다.
 - 무엇을 왜 넣었나
 - 어느 파일, 어느 함수인가
@@ -30,6 +31,10 @@
 | 7 | 빌드 | Make / Tcl | `X/Makefile`, `X/scripts/hls.tcl`, `vivado.tcl` | `GEMM=2clk` |
 | 8 | 시험 | tb / C | `X/rtl/tb/*`, `X/sim/g2sys_gen.cc`, `run_csim.sh G2=1` | – |
 | 9 | 보드에서 찾은 버그 셋 | – | – | – |
+| 11 | wgt HP 2개, uop LOAD, 비동기 다리 `gemm_2clka` | RTL / HLS | `X/rtl/load_dma.v`, `gemm_2clka.v`, `vta.cc` | `LOAD2P=1`, `GEMM=2clka` |
+| 12 | ring 좁히기, multi4 2clka, 32 × 16, 32 × 32, DSP 패킹, weight clip | RTL / vtalib | `X/rtl/gemm_sa.v`, `sa_ctrl.v`, `sa_array_pk.v`, `L/.../VTABundle.cpp`, `cmd_queue.h` | `G2ABN`, `K2`, `O2`, `PK` |
+
+§11–12는 12-04 ~ 07에 더했다. 줄 번호는 각 절 머리에 적은 때의 것이다.
 
 ## 1. uop loop 펼치기 (`X/rtl/sa_uexp.v`, 187줄)
 
@@ -370,3 +375,249 @@ W_W2S: begin a0 <= 1'b1; a1 <= w_tot > 1; wst <= W_W2; end
 - **HLS 깊이**: acc 지연 9로 vector ALU loop가 깊어졌다. 같은 entry를 18 step 안에 다시 읽는 ALU 프로그램이 생기면 hazard다(지금 vtalib에는 없음).
 - **`sa_ulo` / `sa_uhi`는 넓어지기만 한다.** `sa_out`이 0이 될 때까지 줄지 않아 uop LOAD가 필요 없이 기다릴 수 있다(맞음에는 문제없음). 범위가 uop 메모리 끝을 넘는 LOAD는 늘 기다린다.
 - **`clk_f` WNS 0.000 ns**(B): 여유가 없다. 다시 배선하면 맞지 않을 수 있다.
+
+## 12. 2026-12-06 / 07에 더한 것: BN, multi4 2clka, K2, O2, 2b
+
+설계와 결과는 [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.6–10.10에 있다. 여기는 코드와 리뷰 메모다.
+- 줄 번호는 2026-12-07 밤 작업 트리다. K2까지는 commit `a5a340e`, O2 / 2b / weight clip은 아직 commit 전이다.
+- `X` = `vta-hw-zcu102-systolic/hardware/xilinx`, `M` = `vta-hw-zcu102-multi4/hardware/xilinx`, `L` = `vtalib-zcu102-systolic`.
+- 모든 새 기능은 RTL 파라미터 / Makefile 변수(기본 0)로 켠다. 0이면 생성되는 회로가 전과 같다(`generate` 밖의 식은 상수로 접힌다).
+
+| § | 기능 | Makefile | 이름 | RTL 파라미터 | vtalib 스위치 |
+|---|---|---|---|---|---|
+| 12.1 | ring의 acc B 좁히기 | `G2ABN=1` | `_bn` | `gemm_2clka` `BN` | – |
+| 12.2 | multi4에 2clka | `GEMM=2clka` (multi4) | `_2clka9`, `_g<MHz>` | `ASYNC`, `LH`, `BN` | – |
+| 12.3 | 32 × 16 GEMM | `K2=1` | `_k2` | `K2` | `evtaK2`, `EVTA_K2` |
+| 12.4 | 32 × 32 GEMM(2a) | `O2=1` | `_o2` | `O2` | `evtaO2`, `EVTA_O2` |
+| 12.5 | DSP 하나에 weight 둘(2b) | `PK=1` | `_o2pk` | `PK`, `sa_array_pk` `SPLIT` | – |
+| 12.6 | weight −128 → −127 | – | – | – | `WgtClip`, `EVTA_WCLIP` |
+| 12.7 | 580 MHz용 고침 | – | – | `max_fanout`, `use_dsp`, `cascade_height` | – |
+
+### 12.1 request ring의 acc B를 128 bit 한 lane으로 (`X/rtl/gemm_2clka.v:112–150`, `BN`)
+
+- **왜:** ring 한 칸은 1,492 bit였다. 그중 acc B 쓰기가 589 bit(en 1 + we 64 + 주소 12 + 데이터 512)다. HLS compute의 B 쓰기는 acc LOAD(AXI beat 하나 = 128 bit)뿐이고, we는 늘 `16'hFFFF << 16 × lane`이다(§10.7).
+- **어떻게:** ring에는 `{en, wr, lane[1:0], addr, data[127:0]}`만 싣고, `clk_f` 쪽에서 we와 데이터를 되살린다. ring 폭 1,492 → 1,048 bit.
+
+```verilog
+// clk_s: 요청 레지스터 p 다음에 lane을 고른다(HLS → p는 레지스터 한 단 그대로)
+wire [1:0]    pb_ln  = pb_we[48] ? 2'd3 : pb_we[32] ? 2'd2 : pb_we[16] ? 2'd1 : 2'd0;
+assign pb_f = {pb_en, pb_wr, pb_ln, p_wd[FPB+32*N +: DW], pb_d[128*pb_ln +: 128]};
+if (p_v && pb_en && pb_wr && pb_we != (64'hFFFF << {pb_ln, 4'd0})) e_bwe <= 1'b1;   // 다른 모양이면 sticky err
+// clk_f: 되살리기
+x_bwe <= ... BN ? (q_h[PB+BD+DW+2] ? 64'hFFFF << {q_h[PB+BD+DW +: 2], 4'd0} : 64'd0) : q_h[PB+32*N+DW +: 64];
+wire [32*N-1:0] xb_d = {(32*N/BD){x[PB +: BD]}};    // 128 bit을 네 번 복사, we가 한 lane만 쓴다
+```
+
+- **확인:** `run_g2sys.sh ASYNC=1 BN=1`(HLS compute가 만든 RTL 그대로 + acc LOAD를 C 모델과 비교) seed 1–4 PASS, `err` 0. 보드 multi4 g2b와 single k2 bn의 dump가 기준판과 같다.
+- **리뷰 메모:**
+  - B 포트 **읽기**(ALU)는 응답 ring으로 가므로 그대로다. `BN`은 쓰기만 좁힌다.
+  - HLS를 바꾸어 B 포트에 다른 모양의 쓰기가 생기면 결과가 틀린다. 그때 `e_bwe`가 서지만 `err`는 밖으로 나오지 않는다(§11.3과 같은 한계). 시뮬레이션에서만 보인다.
+  - lane 고르기는 we의 bit 16 / 32 / 48만 본다. we가 0이면(읽기) lane 0, `wr` 0이다.
+
+### 12.2 multi4에 2clka (`M/Makefile:120–148`, `M/scripts/vivado.tcl:102–111`, `:333–347`)
+
+- multi4 tree는 RTL을 따로 두지 않고 `X/rtl`을 그대로 쓴다(`SA_RTL_DIR`). 그래서 바뀐 것은 Makefile과 `vivado.tcl`뿐이다.
+- `vivado.tcl`은 EVTA i마다 `gemm_2clk_bd`(`gemm_sa_$i`)에 `CONFIG.ASYNC 1 CONFIG.LH $acclat CONFIG.BN $g2abn`을 주고, `gemm_2clka.xdc`의 셀 이름을 EVTA마다 만든다.
+- 손으로 맞춘 단계(retime, hold, row Y219)는 `M/scripts/y219route/flow/`(`g2a_retime.tcl`, `hold_netreroute.tcl`, `mmcm_slow_s.tcl`, `mmcm_hp_set.tcl`)다.
+- **리뷰 메모:**
+  - `reset_multicycle.xdc`의 `if` 버그(XDC가 줄을 버림)를 두 tree 모두 고쳤다(§10.6). 그 전 bitstream은 reset 경로를 더 엄하게 잰 것이라 안전하다.
+  - multi4는 K2 / O2를 넘기지 않는다. `vivado.tcl`에 `k2` 변수가 없어, `K2=1`을 줘도 single처럼 inp_mem을 빼지 않는다. 넣지 않기로 했으므로(DSP, §10.10) 지금은 맞다. 넣으려면 `ld_inp` 연결과 inp_mem 생략이 필요하다.
+
+### 12.3 32 × 16 GEMM (`K2`)
+
+**uop와 uop 펼치기** (`L/include/zcu102/vta/hw_spec.h:547–550`, `L/include/zcu102/uop_kernel.h:175`, `X/rtl/sa_uexp.v:158–163`)
+```cpp
+// vtalib: 보통 step을 만든 뒤 bit 61(kp)과 wgt2 필드를 덮어쓴다
+void PushK2(uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index) {
+  Push(0, 0, dst_index, src_index, wgt_index, 0, 0, 0);
+  const uint64_t m = (uint64_t)((1u << VTA_LOG_WGT_BUFF_DEPTH) - 1) << VTA_UOP_WGT2_0;
+  b = (b & ~m) | (1ull << VTA_UOP_K2) | ((uint64_t)wgt2_index << VTA_UOP_WGT2_0 & m);
+```
+```verilog
+// sa_uexp: 명령의 wgt offset을 wgt2에도 더한다
+always @(posedge clk) st[DW+SW+WW+32 +: WW+1] <= {uop_data[61], uop_data[DW + SW + WW +: WW] + o_w};
+```
+- 메모: HLS compute는 uop를 그대로 넘긴다. 그래서 HLS IP는 바뀌지 않는다(`_k2`는 Vivado 이름에만 붙는다).
+
+**inp 메모리** (`X/rtl/gen_gemm_2clk_bd.py:177–190`)
+```verilog
+(* ram_style = "block", cascade_height = 1 *) reg [127:0] im0 [0:(1<<SW)-1];
+(* ram_style = "block", cascade_height = 1 *) reg [127:0] im1 [0:(1<<SW)-1];
+if (ld_inp_addr[19]) im1[ld_inp_addr[SW+3:4]] <= ld_inp_din;     // byte 주소 bit 19 = index bit 15(VTA_INP_HI_BIT)
+else                 im0[ld_inp_addr[SW+3:4]] <= ld_inp_din;
+always @(posedge clk_f) begin ir1 <= {im1[inp_addr], im0[inp_addr]}; ir2 <= ir1; end
+```
+- 메모: load(`clk`)가 쓰고 GEMM(`clk_f`)이 읽는다. 추론된 BRAM은 두 클럭이면 `CLOCK_DOMAINS INDEPENDENT`가 된다(§9의 `Assume_Synchronous_Clk` 버그와 같은 문제가 생기지 않는다). 같은 entry를 쓰는 동안 읽지 않음은 token 순서(load → g2l)가 보장한다.
+
+**채우기와 두 번째 배열** (`X/rtl/sa_ctrl.v:113–116`, `:169–193`; `X/rtl/gemm_sa.v:142–153`)
+```verilog
+wire in_newrun = !have_prev || in_wgt != prev_wgt || in_first || (K2 && in_wgt2 != prev_wgt2) || (O2 && in_op != prev_op);
+wgt_addr[WW-1:0] <= ... (K2 && start_d) ? w2_d : runq[qr[RD-1:0]];   // bank j: g + j에 wgt, g + j + 1에 wgt2
+...
+sa_array array2 (.x_in(kp ? inp_data[8*N*(1+K2)-1 -: 8*N] : {8*N{1'b0}}), .go(go2), ...);   // go2 = go + 1
+rs[PR*c +: PR] <= $signed(row1[PW*c +: PW]) + $signed(brow[PW*c +: PW]);   // 두 행을 레지스터 한 단에서 더함
+```
+- 메모: run(같은 weight를 쓰는 step 묶음)은 이제 (wgt, wgt2) 쌍이다. 쌍의 한쪽만 달라도 다시 채운다.
+- 짝이 아닌 step은 x = 0이라 배열 2의 행이 0이다. 그래서 행 덧셈은 늘 한다(mux 없음).
+- 행 폭이 1 bit 늘어 `sa_rmw`에 `PW + K2`를 넘긴다. tag는 `TD`에 +1.
+
+**vtalib 짝 짓기** (`L/lib/Bundle/VTABundle.cpp:1847–1856`, `:1896`, `:1953`, `:2011–2014`)
+```cpp
+const bool k2 = evtaK2() && !dw && !pool && cBlocks >= 2 &&
+                (wgtAll || (wgtQ > 1 && wgtQ % 2 == 0) ||
+                 (wgtQ == 1 && k2Fp <= wgtThread && (!(res && res->add) || lastWgt + k2Fp <= RES_WGT_ENTRY)));
+const bool pr = k2 && channelIdx + 1 < cBlocks;                       // 블록 c, c + 1을 한 짝으로
+... inputSramBaseAddr | (1u << VTA_INP_HI_BIT) ...                     // c + 1은 같은 entry의 위 반쪽
+gemm_ctx.wgt_pair_ = k2Each ? KH * KW : 1;                             // wgt2 = wgt + wgt_pair_
+```
+- 메모: 짝을 지으면 loop가 블록을 하나 건너뛴다(`channelIdx++`가 짝일 때 한 번 더). 홀수 마지막 블록은 혼자 간다.
+- weight를 짝마다 LOAD하는 경우(`k2Each`)에는 thread 몫에 두 배가 들어가야 한다. residual add가 있으면 identity weight entry(`RES_WGT_ENTRY`) 아래여야 한다. 조건이 안 맞으면 그 conv 전체가 짝을 짓지 않는다(맞음은 그대로, 느릴 뿐).
+- `gemmop_mxn::operator==`에 `wgt_pair_`가 들어가야 uop 사본(cache)이 섞이지 않는다. 들어 있다(`:199`).
+
+### 12.4 32 × 32 GEMM 2a (`O2`)
+
+**두 반쪽** (`X/rtl/gemm_sa.v:180–214`)
+```verilog
+wire [DW-1:0] tdm = O2 ? {1'b0, td[DW-2:0]} : td;           // 반쪽 안 주소: bit 11을 뺀다
+wire          tv0 = tv && (!O2 || top || !td[DW-1]);          // 반쪽 0: 짝 출력이거나 dst가 반쪽 0
+sa_rmw rmw  (.row(row),   .tag_valid(tv0), .tag_dst(tdm), .tag_src(tsm), ...);
+sa_rmw rmw1 (.row(row_b), .tag_valid(tv && (top || td[DW-1])), .tag_dst(tdm), .tag_src(tsm), ...);
+assign done = done0 || done1;  assign dtok = dtok0 | dtok1;
+```
+- 메모: 결과 행은 늘 정해진 반쪽으로 간다. 그래서 행을 바꾸는 mux가 없다(처음 안의 `EVTA_ACC_KMOD`는 512 bit × 2의 2:1 mux가 필요했다).
+- bias row는 `tsm`(src에서 bit 11을 뺀 것)으로 자기 반쪽에서 읽는다. vtalib가 커널 k + 1의 bias를 위 반쪽의 같은 offset에 두므로 맞다.
+- `done` / token을 OR로 합친다. `sa_rmw`의 done은 마지막 step을 **쓸 때** 나온다(`sa_rmw.v:158` `done = v7 && l7`).
+  - 명령의 마지막 step이 짝 출력이면 두 반쪽이 같은 cycle에 done을 내고, OR로 하나가 된다. 짝이 아니면 그 step을 쓰는 반쪽 하나만 낸다. 어느 경우든 명령당 done이 정확히 하나다.
+  - 이것은 두 `sa_rmw`의 깊이가 같고 같은 tag를 받기 때문에 성립한다. 한쪽에만 단을 더하면 done을 두 번 세게 된다. 바꿀 때 조심할 곳이다.
+
+**채우기 4 cycle** (`X/rtl/sa_ctrl.v:183–193`)
+```verilog
+wgt_en <= {wgt_en[N-2:0], start || (K2 && start_d) || (O2 && (start_d2 || start_d3))};
+wgt_addr[WW-1:0] <= (O2 && start_d3) ? (cop ? c2 ^ WH : c2) :
+                    (O2 && start_d2) ? (cop ? c1 ^ WH : c1) :
+                    (K2 && start_d)  ? w2_d : runq[qr[RD-1:0]];
+```
+- 메모: 커널 k + 1의 weight는 `wgt ^ WH`(WH = wgt 주소 맨 위 bit, 1,024)에 있다. 주소 필드를 늘리지 않으려는 것이다.
+- **vtalib는 conv weight를 늘 [0, 1024)에 둬야 한다.** 명령의 wgt offset(`o_w`)을 더한 값이 bit 10으로 넘으면 `^ WH`가 엉뚱한 곳을 읽는다. 지금 `conv_kernel`은 `weightSramBaseAddr`를 thread 몫으로 나눠 아래 반쪽만 쓰고, 위 반쪽은 `wLoad`가 같은 offset에 채운다(`:1885`).
+- 짝이 아닌 step(`cop` 0)은 같은 weight를 다시 읽어 두 배열 쌍이 같은 행을 낸다. dst bit 11의 반쪽만 쓴다.
+
+**두 클럭 다리의 반쪽** (`X/rtl/gemm_2clka.v:255–280`, `:300–317`, `:331–332`)
+```verilog
+wire h_ah = O2 && q_h[32*N + DW-1], h_bh = O2 && q_h[PB+BD + DW-1], h_oh = O2 && q_h[PO+8*N + DW-1];
+x_awe  <= (q_go && h_f[0] && !h_ah) ? q_h[32*N+DW +: 64] : 64'd0;     // 반쪽 0
+x_awe1 <= (O2 && q_go && h_f[0] && h_ah) ? q_h[32*N+DW +: 64] : 64'd0; // 반쪽 1
+...
+ha1 <= O2 && x[32*N + DW-1]; ha2 <= ha1;                                // 2 cycle 늦은 bit 11로
+ra <= ha2 ? acc1_a_dout : acc_a_dout;                                   // 응답 512 bit 2:1
+```
+- 메모: HLS는 acc / out을 평평한 주소로 본다. 다리가 bit 11로 반쪽을 고르므로 HLS compute, load, store는 그대로다.
+- 응답 mux는 BRAM 출력 레지스터와 `ra` 사이(`clk_f`)에 있다. 2b 빌드의 실패 경로 목록에 없었다.
+
+**acc / out을 wrapper 안에** (`X/rtl/gen_gemm_2clk_bd.py:129–169`)
+```verilog
+(* ram_style = "block" *) reg [511:0] am0 [0:HD-1];  ...  am1, om0, om1     // HD = 2^(DW-1)
+always @(posedge clk) begin
+  s0r <= om0[st_out_addr[DW+2:4]]; s0q <= s0r;
+  s1r <= om1[st_out_addr[DW+2:4]]; s1q <= s1r;
+  sh1 <= st_out_addr[DW+3]; sh2 <= sh1;
+end
+assign st_out_dout = sh2 ? s1q : s0q;                                    // store 읽기 지연 2
+```
+- 메모: store가 `st_out`(clk)으로 out을 읽는다. `vivado.tcl`이 store의 `RD_LAT`를 2로 둔다(`:347–348`). acc_mem / out_mem BD 셀은 만들지 않는다(`:362–`).
+- out 반쪽은 `clk_f`로 쓰고 `clk`로 읽는다. 같은 entry를 쓰는 중에 읽지 않음은 g2s token(쓰기 뒤에 나감)이 보장한다. 전과 같은 규칙이다.
+
+**vtalib** (`L/lib/Bundle/VTABundle.cpp`)
+```cpp
+const bool o2 = evtaO2() && !dw && !pool && !(res && res->madd) && !rep4 && nFilterinLoop >= 2 &&
+                ACC_BUFF_DEPTH >= 2 * ACC_MEM_ENTRY;                                       // :1642
+const uint32_t nP = o2 ? (nFilterinLoop + 1) / 2 : nFilterinLoop;                         // 반쪽마다 커널 slot
+auto kOff = [&](uint32_t f) { return o2 ? (f / 2) * KS + (f & 1) * ACC_MEM_ENTRY : f * KS; };   // :1717
+auto wLoad = [&](uint32_t off, uint32_t xs, uint32_t st, uint32_t wb) {                    // :1885
+  for (uint32_t h = 0; h < (o2 ? 2u : 1u); h++)
+    loadBuffer2D(vtaCmdH, vta_filter_buf, off + h * st, xs, nInHalf(h), o2 ? 2 * st : st, ..., wb + h * WGT_MEM_ENTRY, 1);
+};
+gemm_ctx.n_kernel_ = o2 ? nFilterinLoop / 2 : nFilterinLoop;  gemm_ctx.o2_ = o2;
+if (o2 && nFilterinLoop % 2) { struct gemmop_mxn g1 = gemm_ctx; g1.o2_ = 0; g1.n_kernel_ = 1; ... pushG(g1); }   // :2047–2057
+for (uint32_t half = 0; half < (o2 ? 2u : 1u); half++) { ... }                            // :2111, ALU / STORE 반쪽마다
+```
+- 메모:
+  - 커널 f는 반쪽 f % 2의 slot f / 2다. bias / residual / weight도 같은 규칙이다(`rOff`).
+  - ALU loop를 반쪽마다 돌리며, residual LOAD의 token pop은 반쪽 0에서만 한다(`:2330`). 반쪽 1에서 또 pop하면 token이 모자라 멈춘다.
+  - O2 호출은 `accKeepClear`로 bias 재사용(`EVTA_BIAS_KEEP`)을 끈다(`:1646`). bias LOAD가 반쪽마다 두 번이라 기존 키(`accKeepHit`)에 맞지 않기 때문이다. MobileNetV2의 O2 손해 후보 중 하나다(§10.10).
+  - 시뮬레이터(`L/lib/simulator/sim_driver.cc:425–438`)는 op step을 두 번 계산한다(반쪽 0은 wgt, 반쪽 1은 `wgt ^ VTA_WGT_HALF`). bias reset GEMM은 시뮬레이터에 없어 그 부분은 보드에서만 확인된다.
+- **확인:** `run_gemm_sa_o2.sh` seed 8개, `run_o2_test.sh`(conv 11개 × K2 / O2 넷 다 같은 hash), `run_epi_test.sh EVTA_O2=1 EVTA_K2=1`(66 × 4 0 differ), `run_gemm_2clka.sh K2=1 O2=1`, `run_g2sys.sh ... O2=1`(store `st_out`까지).
+
+### 12.5 2b: DSP 하나에 weight 둘 (`PK`, `X/rtl/sa_array_pk.v`, `sa_pe_pk.v`, `gemm_sa.v:118–141`)
+
+- **PE** (`sa_pe_pk.v`, 11-28 실험 그대로): A port(27 bit)에 `w_hi · 2^19 + w_lo`, B port에 x. 곱 둘이 P의 다른 bit 자리에 나온다. 열 16개 합은 lane마다 19 bit 안이다(|w| ≤ 127이면 |합| ≤ 260,096 < 2^18).
+- **lane 나누기** (`sa_array_pk.v:150–156`)
+```verilog
+sp <= {pb[38:19] + {19'd0, pb[18]}, {(PW-19){pb[18]}}, pb[18:0]};   // 아래 lane 부호가 위 lane에서 1을 빌린다
+```
+- **SPLIT 채우기** (`sa_array_pk.v:64–110`): 아래 lane(커널 k)은 g + j에 `stg`에 잡고, 위 lane(커널 k + 1)은 매 cycle `hr`에 받아 두었다가, g + 3 + j에 둘을 묶어 PISO에 넣는다.
+```verilog
+always @(posedge clk) if (gl[j]) stg[j] <= wd[128*j +: 128];      // gl[j] = go 지연 j
+always @(posedge clk) hr[128*j +: 128] <= wd[128*j +: 128];        // 1 cycle 늦은 사본
+wire signed [7:0] lo = SPLIT ? stg[j][8*k +: 8] : ...;
+wire signed [7:0] hi = SPLIT ? hr[128*j+8*k +: 8] : ...;
+assign pk[j][27*k+26:27*k] = {hi, 19'd0} + {{19{lo[7]}}, lo};
+sr[j] <= gc[j] ? pk[j] : {sr[j][404:0], 27'd0};                    // gc[j] = gf 지연 j, gf = go 지연 3
+```
+- 메모: `sa_ctrl`은 bank j를 g + j에 wgt, g + j + 2에 `wgt ^ WH`로 읽는다(O2의 채우기 순서 그대로). 배열 B는 go가 1 cycle 늦어 wgt2 / `wgt2 ^ WH`를 같은 상대 시각에 받는다. 그래서 `hr`(1 cycle 늦은 사본)이 g + 3 + j에 커널 k + 1의 bank를 갖고 있다. 이 타이밍은 `sa_ctrl`의 채우기 순서에 묶여 있다. 둘 중 하나를 바꾸면 다른 쪽도 바꿔야 한다.
+- **행 합** (`gemm_sa.v:126–140`): 두 packed 배열의 낮은 lane끼리 → `rs0`(반쪽 0), 높은 lane끼리 → `rs1`(반쪽 1). dw 행은 반쪽마다 사본(`dd0`, `dd1`, `keep`)과 선택 레지스터(`ds0`, `ds1`, `tag_dw_e2`에서 2 cycle 일찍)를 따로 둔다(580 MHz 실패 경로였다).
+- **리뷰 메모:**
+  - **weight −128을 넣으면 조용히 틀린다.** 하드웨어에 검사가 없다. 위 lane의 −128 · 2^19와 음수 아래 lane이 27 bit A를 넘는다. 그래서 vtalib의 clip(§12.6)이 맞음의 일부다.
+  - 짝이 아닌 step은 두 lane에 같은 weight가 들어간다(2a와 같은 행). `EVTA_O2=0`으로 보드 dump가 같아 확인됐다.
+  - `sa_array_pk`의 `SPLIT=0` 경로(11-28 실험)는 `wd` 2N bank를 쓴다. 지금 빌드에서는 쓰지 않는다.
+
+### 12.6 weight −128 → −127 (`L/include/zcu102/cmd_queue.h:128–154`, `:173–175`, `:929–940`; `L/lib/Bundle/VTABundle.cpp:1461–1481`)
+
+```cpp
+// 1) runtime의 wgt LOAD: LOAD 전에 DRAM 영역을 고치고 flush
+if (dst_memory_type == VTA_MEM_ID_WGT && WgtClip()) ClipWgt(src, src_elem_offset, x_size, y_size, x_stride);
+// 2) replay: relocate한 wgt LOAD마다, DRAM 주소당 한 번
+if (WgtClip())
+  for (auto &c : owner.relocs) {
+    VTAMemInsn *m = reinterpret_cast<VTAMemInsn *>(InsnAt(owner.segs[c.seg].insn, c.idx));
+    if (m->opcode != VTA_OPCODE_LOAD || m->memory_type != VTA_MEM_ID_WGT || !bufs[c.buf]) continue;
+    const uint64_t key = (uint64_t)(b->phy_addr() / c.elem_bytes) + c.elem_offset;
+    if (!ClippedWgt().insert(key).second) continue;
+    ClipWgt(b, c.elem_offset, m->x_size, m->y_size, m->x_stride);
+  }
+// 3) 실행 때 만드는 weight(attention matmul 셋): 만든 곳에서
+wclipBuf(wgt[i], (size_t)Np * Kp);                                     // VTABundle.cpp:5345, :5429, :5502
+```
+- **왜 셋인가:** 1)만으로는 첫 호출만 고친다. 2) 모양이 같은 conv는 첫 호출의 기록을 다른 buffer로 다시 쓰므로 `LoadBuffer2D`를 지나지 않는다. 보드에서 이것 때문에 MobileNetV2Tf conv 29의 한 채널이 틀렸다(§10.10). 3) 실행 때 만드는 weight는 매 실행 값이 바뀌므로 만들 때마다 고친다.
+- **켜는 조건:** `/tmp/evta_bitstream`에 `_o2pk`, 또는 `EVTA_WCLIP=1`. 같은 실행 파일을 K2 판에서 `EVTA_WCLIP=1`로 돌린 dump가 2b와 같아야 한다. 이것이 보드 검증의 기준이었다.
+- **리뷰 메모:**
+  - **키가 시작 주소뿐이다.** 같은 시작 주소에서 더 큰 영역을 LOAD하는 기록이 뒤에 오면 나머지가 고쳐지지 않는다. 지금 conv는 같은 weight buffer를 같은 모양으로만 LOAD해 문제가 없다. 키에 `x_size`, `y_size`를 넣는 것이 안전하다.
+  - **buffer pool이 주소를 다시 쓰면 놓친다.** 상수 weight는 해제되지 않고, 실행 때 만드는 weight는 3)이 고치므로 지금은 맞다. 실행 때 weight를 만드는 새 경로가 생기면 `wclipBuf`를 잊기 쉽다.
+  - 2)는 replay마다 reloc 목록을 돈다(hash 찾기). Resnet18은 짧지만 0이 아니다. 판이 `_o2pk`가 아니면 돌지 않는다.
+  - `WgtClip`(cmd_queue.h)과 `evtaWClip`(VTABundle.cpp)이 같은 판정을 두 번 쓴다. 하나로 합치는 것이 좋다.
+  - weight를 바꾸므로 출력이 K2 판과 조금 다르다. 정확도는 MobileNetV2 −0.19, MobileNetV2Tf +0.04, DeiT +0.03 %p(10,000장)였다.
+
+### 12.7 580 MHz용 고침 (`a5a340e` 이후)
+
+| 파일:줄 | 고친 것 | 실패하던 경로 |
+|---|---|---|
+| `X/rtl/sa_array.v` `gcr` | `max_fanout 16` | PISO load(배열 둘) |
+| `X/rtl/gen_gemm_2clk_bd.py:179–180` | `cascade_height 1` | 새 inp BRAM cascade |
+| `X/rtl/sa_dw.v:62–64` | 곱을 2단으로, 2b에서는 `use_dsp`(48 DSP) | `sa_dw` LUT 곱 |
+| `X/rtl/sa_rmw.v:82–83` | `hb4`, `hm4`, `m4`에 `max_fanout 16` | 합성이 두 반쪽의 round 상수를 하나로 합침 |
+| `X/rtl/sa_array_pk.v:65–70` | `g1`, `gcr`, `glr`에 `max_fanout 16`, `hr` 레지스터 | 아래 lane 저장 enable, BRAM → pack → PISO |
+| `X/rtl/gemm_sa.v:128–131` | dw 행 사본, 선택 레지스터 복제 | tag → 2 × 320 mux |
+
+- 메모: `max_fanout`은 합성이 레지스터를 복제하게 한다. 논리는 같으므로 시뮬레이션 결과가 바뀌지 않는다. `use_dsp`는 DSP를 48개 더 쓴다(2b DSP 589는 이것을 포함한 값).
+
+### 12.8 시험 (이 절에서 더한 것)
+
+| 시험 | 무엇 | 결과 |
+|---|---|---|
+| `X/rtl/tb/run_gemm_sa_k2.sh` | gemm_sa K2 대 bench 모델 | 7 seed PASS |
+| `X/rtl/tb/run_gemm_sa_o2.sh` (`PK=0/1`) | gemm_sa O2 / 2b 대 bench 모델(짝 / 혼자, kp, reset, bias 반쪽) | 2a 8 seed, 2b 3 seed + 조건 5가지 PASS |
+| `X/rtl/tb/run_gemm_2clka.sh K2=1 O2=1 PK=1` | 두 클럭 다리 + 2b 대 한 클럭 2a | seed 1–2 PASS |
+| `X/rtl/tb/run_g2sys.sh ASYNC=1 BN=1 K2=1 O2=1 PK=1` | HLS compute RTL + BD 대 C 모델(`g2sys_gen.cc` `NOBIAS`, `WCLIP`) | seed 1–3 PASS |
+| `L/tests/run_k2_test.sh`, `run_o2_test.sh` | 시뮬레이터 conv 11개를 K2 / O2 켜고 끄고 | hash 같음 |
+| 보드 `o2cmp.sh` | 7개 모델 dump 1,267개(2b 대 K2 + `EVTA_WCLIP=1`) | 0 differ |
+
+- `tb_g2sys`는 O2에서 bias 행을 쓰지 않는다(`NOBIAS`). C 모델의 acc가 평평해 "bias row는 자기 반쪽에서 src를 읽는다"는 규칙을 흉내 내지 못하기 때문이다. bias 반쪽 규칙은 `tb_gemm_sa_o2`와 보드 dump가 확인한다.

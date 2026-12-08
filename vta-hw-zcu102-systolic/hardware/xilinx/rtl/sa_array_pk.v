@@ -5,17 +5,24 @@
 //   (27-bit) and shifts them down the A cascade.  Weights must be in -127..127 (the low lane holds 19 signed bits).
 //   Column bottom: lo = P[18:0], hi = P[38:19] + P[18] (the low lane's sign borrows one from the high lane), one
 //   register, then the deskew.  row_out (2N x PW) is valid in cycle a+34 (one more than sa_array).
+// #### JO changed (2026-12-07, 32 x 32 GEMM 2b, docs/evta_gemm_2clk.md §10.10): SPLIT = 1: wd has N banks; the low lane's weights
+// come in G + j (bank j, kernel k) and are held, the high lane's two cycles later in G + j + 2 (kernel k + 1, sa_ctrl O2 wgt ^ H);
+// the PISO loads the pair then, so the fill (CEA1 waves, PISO shift) runs from G + 2 as sa_array's from G: a latch at PE(i, j)
+// must come at or after G + 19 + i + j (sa_ctrl O2 rule). SPLIT = 0: as before (2N banks in G + j).
+// #### JO changed (2026-12-07, 2b build: BRAM -> pack add -> PISO missed 580 MHz by 0.20 ns): SPLIT takes the high lane's bank into a
+// register first (hr) and packs one cycle later: the fill runs from G + 3, a latch at or after G + 20 + i + j (sa_ctrl PK).
 `timescale 1ns / 1ps
 module sa_array_pk #(
   parameter N = 16,
-  parameter PW = 20               // dot product width kept after the column
+  parameter PW = 20,              // dot product width kept after the column
+  parameter SPLIT = 0
 ) (
   input  wire              clk,
   input  wire              rst,
   input  wire [8*N-1:0]    x_in,
   input  wire              f_in,
   input  wire              go,
-  input  wire [256*N-1:0]  wd,     // bank k = bits 128k+127:128k = w[k][0..15] (w[k][i] in bits 8i+7:8i of the bank)
+  input  wire [128*N*(2-SPLIT)-1:0] wd,   // bank k = bits 128k+127:128k = w[k][0..15] (w[k][i] in bits 8i+7:8i of the bank)
   output wire [2*PW*N-1:0] row_out
 );
   // ---------------- input skew + horizontal chain (data and flag) ----------------
@@ -54,8 +61,16 @@ module sa_array_pk #(
   endgenerate
 
   // ---------------- weight fill: column go chain, PISOs, CEB1 waves ----------------
-  reg  [N-1:1] gcr;
-  wire [N-1:0] gc = {gcr, go};    // gc[j] = go delayed j (PISO j load)
+  //#### JO changed (2026-12-07): SPLIT: the fill runs from gf = go delayed 2; gl[j] = go delayed j takes the low lane's bank
+  (* max_fanout = 16 *) reg g1 = 1'b0;
+  reg          g2 = 1'b0, g3 = 1'b0;
+  wire         gf = SPLIT ? g3 : go;
+  (* max_fanout = 16 *) reg  [N-1:1] gcr;
+  wire [N-1:0] gc = {gcr, gf};    // gc[j] = gf delayed j (PISO j load)
+  (* max_fanout = 16 *) reg  [N-1:1] glr;
+  reg  [128*N-1:0] hr;            // SPLIT: the banks one cycle later (the high lane's at PISO load)
+  wire [N-1:0] gl = {glr, go};
+  reg  [127:0] stg [0:N-1];       // SPLIT: the low lane's bank j
   reg  [15:0]  ed;                // ed[k] = go delayed k+1
   reg  [N-1:0] ec;                // ec[j] = go delayed 16+j (end of the CEB1 window of column j)
   reg  [431:0] sr [0:N-1];        // PISO j, 16 packed words, top word on the A pin
@@ -65,19 +80,27 @@ module sa_array_pk #(
   integer q;
   always @(posedge clk) begin
     if (rst) begin
-      gcr <= 0; ed <= 0; ec <= 0;
+      gcr <= 0; ed <= 0; ec <= 0; g1 <= 1'b0; g2 <= 1'b0; g3 <= 1'b0; glr <= 0;
     end else begin
+      g1 <= go; g2 <= g1; g3 <= g2;
       for (q = 1; q < N; q = q + 1) gcr[q] <= gc[q-1];
-      ed <= {ed[14:0], go};
+      for (q = 1; q < N; q = q + 1) glr[q] <= gl[q-1];
+      ed <= {ed[14:0], gf};
       ec[0] <= ed[14];               // go delayed 16
       for (q = 1; q < N; q = q + 1) ec[q] <= ec[q-1];
     end
   end
   generate
     for (j = 0; j < N; j = j + 1) begin : pack
+      if (SPLIT) begin : st
+        always @(posedge clk) if (gl[j]) stg[j] <= wd[128*j +: 128];
+        always @(posedge clk) hr[128*j +: 128] <= wd[128*j +: 128];
+      end
       for (k = 0; k < N; k = k + 1) begin : w
-        wire signed [7:0] lo = wd[256*j+8*k+7:256*j+8*k];
-        wire signed [7:0] hi = wd[256*j+128+8*k+7:256*j+128+8*k];
+        //wire signed [7:0] lo = wd[256*j+8*k+7:256*j+8*k];
+        //wire signed [7:0] hi = wd[256*j+128+8*k+7:256*j+128+8*k];
+        wire signed [7:0] lo = SPLIT ? stg[j][8*k +: 8] : wd[(2-SPLIT)*128*j+8*k +: 8];
+        wire signed [7:0] hi = SPLIT ? hr[128*j+8*k +: 8] : wd[(2-SPLIT)*128*j+128*(1-SPLIT)+8*k +: 8];
         assign pk[j][27*k+26:27*k] = {hi, 19'd0} + {{19{lo[7]}}, lo};
       end
     end

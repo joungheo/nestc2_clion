@@ -57,9 +57,11 @@ module sa_dw #(
   // ---------------- products (a+3), sums (a+4) ----------------
   // #### JO changed (2026-12-07, docs/evta_gemm_2clk.md §10.8): the 8 x 8 products in two stages (q -> p; the K2 BN build at
   // 580 MHz failed 46 endpoints inside the LUT products), the delay line one shorter: row_out still in cycle a+4+D
-  reg  signed [15:0] q0 [0:N-1];
-  reg  signed [15:0] q1 [0:N-1];
-  reg  signed [15:0] q2 [0:N-1];
+  //#### JO changed (2026-12-07, 2b build: the LUT products missed 580 MHz by 0.23 ns, synthesis moved the p register into them):
+  //#### the products on DSPs (q = MREG, p = PREG; 48 DSPs), same latency
+  (* use_dsp = "yes" *) reg  signed [15:0] q0 [0:N-1];
+  (* use_dsp = "yes" *) reg  signed [15:0] q1 [0:N-1];
+  (* use_dsp = "yes" *) reg  signed [15:0] q2 [0:N-1];
   reg  signed [15:0] p0 [0:N-1];
   reg  signed [15:0] p1 [0:N-1];
   reg  signed [15:0] p2 [0:N-1];

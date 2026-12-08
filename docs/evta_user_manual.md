@@ -341,8 +341,9 @@ sudo cp /home/xilinx/JO/npuprg/bit/<목적>_<YYMMDD>/vtahw_<dir>.bin /lib/firmwa
 | `sim/run_cosim.sh [seeds] [insns]` | `compute()`의 C/RTL co-simulation(vivado_hls, 컨테이너). 결과 `build/hardware/xilinx/cosim_alux/cosim.log` | 수십 분 |
 | `rtl/tb/run_xsim.sh <vector dir>` | systolic RTL 단위 시험([evta_systolic_design.md](evta_systolic_design.md)) | |
 | `rtl/tb/run_sa_uexp.sh [seeds]`, `run_gemm_2clk.sh [seeds]` (`B N GAP RSTALL`) | `sa_uexp` / `gemm_2clk`를 clk_s 하나짜리 참조와 비교(2026-12-02 / 03) | [evta_gemm_2clk.md](evta_gemm_2clk.md) §4–5 |
-| `rtl/tb/run_g2sys.sh [seeds]` (`NG=<GEMM 수 또는 rec_*.txt>`, `UHALF=1`, `ASYNC=1 LH=9 TF TS PH`) | HLS가 만든 compute RTL + `gemm_2clk_bd`를 C 모델(`sim/g2sys_gen.cc`)과 비교. vtalib `EVTA_REPLAY_DUMP` 파일도 재생. `UHALF=1`: uop LOAD가 GEMM이 쓰는 uop 반대쪽 절반으로(§9.2). `ASYNC=1`: `gemm_2clka`와 IP `_2clka<LH>`, 클럭 주기 TF / TS / 위상 PH ns(§10.1) | §6 |
-| `rtl/tb/run_gemm_2clka.sh [seeds]` (`TF TS PH LH`) | `gemm_2clka` 다리 혼자: 지연 LH 읽기(EN 빈틈 포함), ALU 섞기, out 쓰기 + token, HLS token, `err`(넘침 / 늦은 읽기) | §10.1 |
+| `rtl/tb/run_g2sys.sh [seeds]` (`NG=<GEMM 수 또는 rec_*.txt>`, `UHALF=1`, `ASYNC=1 LH=9 TF TS PH`, `BN=1 K2=1 O2=1`) | HLS가 만든 compute RTL + `gemm_2clk_bd`를 C 모델(`sim/g2sys_gen.cc`)과 비교. vtalib `EVTA_REPLAY_DUMP` 파일도 재생. `UHALF=1`: uop LOAD가 GEMM이 쓰는 uop 반대쪽 절반으로(§9.2). `ASYNC=1`: `gemm_2clka`와 IP `_2clka<LH>`, 클럭 주기 TF / TS / 위상 PH ns(§10.1). `K2=1`: inp가 wrapper 안, `O2=1`: acc / out 반쪽이 wrapper 안이고 store port `st_out`으로도 out 전체를 비교(2026-12-07) | §6, §10.9 |
+| `rtl/tb/run_gemm_2clka.sh [seeds]` (`TF TS PH LH`, `K2=1`, `O2=1`) | `gemm_2clka` 다리 혼자: 지연 LH 읽기(EN 빈틈 포함), ALU 섞기, out 쓰기 + token, HLS token, `err`(넘침 / 늦은 읽기). `K2=1` 32 x 16, `O2=1` 32 x 32(acc / out 반쪽) | §10.1, §10.8–10.9 |
+| `rtl/tb/run_gemm_sa_k2.sh [seeds]`, `run_gemm_sa_o2.sh [seeds]` (`NI GAP KPP MAXL`, o2: `OPP RSP BIP`) | `gemm_sa` K2(32 x 16) / K2 + O2(32 x 32, acc 반쪽 둘, bias reset 포함)를 bench 안의 모델과 비교(2026-12-07) | [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.8–10.9 |
 | `rtl/tb/run_sa_array.sh [seeds]` | DSP 묶기 실험(2026-11-28): 배열만 xsim, `sa_array` / `sa_array_pk`(출력 채널 2개) / `sa_array_px`(픽셀 2개, x는 −127..127)을 참조값과 비교. `MODES=0 1 2` | |
 | `rtl/tb/run_gemm_sa_px.sh [seeds]` | `gemm_sa_px`(픽셀 2개, inp / acc / out 짝·홀 bank, RMW 2개, uop pair bit 67)를 같은 무작위 프로그램의 `gemm_sa`와 비교. `GAP=` | |
 | `vivado -mode batch -source rtl/syn/ooc_array.tcl -tclargs <0\|1\|2> 2.5 <out>` / `ooc_gemm.tcl -tclargs <ports\|mem> <0\|1> 2.5 <out>` | 배열만 / GEMM unit의 OOC 배치·배선(Y219 아래). `mem`은 BRAM과 HLS port mux 포함(`ooc_gemm_mem.v`) | |
@@ -1077,6 +1078,7 @@ WS=7,17 python3 hazard_dump.py /tmp/rd
 | `run_lut_conv_test.sh` | PC (llvm-8 헤더) | 시뮬레이터 vtalib을 빌드해 conv 출력 LUT, `layernorm_evta`, `softmax_evta`를 CPU와 비교(약 1분) |
 | `run_dw_test.sh` | PC | 시뮬레이터 vtalib으로 `dw_convolution_evta` 15모양을 창 모드와 대각 판(`EVTA_DWU=0`) 둘 다 CPU와 비교 |
 | `run_epi_test.sh` | PC | conv epilogue를 세 방식(rq 끔, `EVTA_REQUANT=1`, `EVTA_ALUX=0`)으로 CPU와 비교 |
+| `run_k2_test.sh`, `run_o2_test.sh` | PC (llvm-8 헤더, `nestc-build`) | 시뮬레이터 vtalib으로 conv 11개를 `EVTA_K2` 0 / 1(입력 block 짝)과 `EVTA_O2` 0 / 1(출력 block 짝, acc / wgt 반쪽)로 돌려 출력 hash가 모두 같은지(2026-12-07, [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.8–10.9). `EVTA_O2=1 EVTA_K2=1 run_epi_test.sh`로 epilogue도 |
 | `sudo -n /bin/sh -c "run_alux_board_tests.sh [build\|run\|all]"` | 보드 (`_alux` bitstream 올린 뒤) | 위 시험들을 보드 EVTA에서. `EVTA_ALUX=0`이면 CPU 대체 경로. `CROSS=1`이면 PC에서 빌드 |
 | `WS=7,17 hazard_dump.py <EVTA_REPLAY_DUMP dir>` | 아무 데 | ALU hazard 검사: vector ALU 명령이 최근 W step 안에 쓴 acc 자리를 읽는지 |
 | `gemm_pair_est.py <EVTA_REPLAY_DUMP dir>` (+ `<dir>.runs` = `EVTA_RUN` 줄, `NINF=2` stock main) | 아무 데 | GEMM을 픽셀 2개 / 출력 채널 2개로 묶을 때의 GEMM cycle과 EVTA 시간 상한(2026-11-29, rtl `gemm_sa_px.v`) |

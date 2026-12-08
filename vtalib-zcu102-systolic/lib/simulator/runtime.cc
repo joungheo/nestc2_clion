@@ -304,6 +304,15 @@ class UopKernel {
     b = (b & ~m) | (1ull << VTA_UOP_K2) | ((uint64_t)wgt2_index << VTA_UOP_WGT2_0 & m);
     memcpy(&seq_.back(), &b, sizeof b);
   }
+  //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.9): an output-pair step (uop bit VTA_UOP_O2; with kp also the input pair)
+  void PushO2(uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index, bool kp) {
+    if (kp) PushK2(dst_index, src_index, wgt_index, wgt2_index);
+    else Push(0, 0, dst_index, src_index, wgt_index, 0, 0, 0);
+    uint64_t b;
+    memcpy(&b, &seq_.back(), sizeof b);
+    b |= 1ull << VTA_UOP_O2;
+    memcpy(&seq_.back(), &b, sizeof b);
+  }
   /*! \brief Dump kernel micro ops to stdout. */
   void Dump() {
     uint32_t size = seq_.size();
@@ -1777,6 +1786,10 @@ void VTAUopPush(VTACommandHandle cmdH,
 //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.8): a paired 32 x 16 GEMM step (bitstreams "_k2")
 void VTAUopPushK2(VTACommandHandle cmdH, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index) {
   static_cast<vta::CommandQueue*>(cmdH)->record_kernel()->PushK2(dst_index, src_index, wgt_index, wgt2_index);
+}
+//#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.9)
+void VTAUopPushO2(VTACommandHandle cmdH, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index, uint32_t kp) {
+  static_cast<vta::CommandQueue*>(cmdH)->record_kernel()->PushO2(dst_index, src_index, wgt_index, wgt2_index, kp != 0);
 }
 
 //#### JO added (2026-11-24, docs/evta_dw_unit.md): a depthwise window step (bitstreams "_dw")

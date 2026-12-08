@@ -67,6 +67,7 @@ void VTAUopPush(VTACommandHandle cmd,
                 uint32_t use_imm,
                 int32_t imm_val) ;
 void VTAUopPushK2(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index);   //#### JO added (2026-12-07)
+void VTAUopPushO2(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index, uint32_t kp);   //#### JO added (2026-12-07)
 void VTAUopPushDw(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t emit);   //#### JO added (2026-11-24)
 
 void VTAUopLoopBegin(uint32_t extent,

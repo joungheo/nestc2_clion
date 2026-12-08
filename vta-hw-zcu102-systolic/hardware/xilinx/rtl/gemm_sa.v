@@ -9,6 +9,16 @@
 // second 16 x 16 array for the upper 16: uop {kp, wgt2} on top, acc[dst] += inp[src].lo . wgt[wgt]^T + kp * inp[src].hi .
 // wgt[wgt2]^T. The two rows are added in one register stage (PW + 1 bits to the RMW). Unpaired steps feed x = 0 to the
 // second array. Bit-exact with two 16 x 16 steps: int32 addition is associative.
+// #### JO changed (2026-12-07, 32 x 32 GEMM, docs/evta_gemm_2clk.md §10.9): O2 = 1 (needs K2): acc / out in two halves (index bit
+// DW-1), each with its own sa_rmw and ports (acc_rd / acc_wr / out_wr = half 0, acc1_* / out1_* = half 1; addresses without
+// bit DW-1). Two more arrays (go two / three cycles later) take wgt ^ H, wgt2 ^ H (sa_ctrl) and form the row of kernel k + 1
+// for half 1. uop op (on top): a paired step writes both halves at dst (bit DW-1 ignored); an unpaired step gives the same
+// weights to both array pairs, and only the half of dst bit DW-1 is written. A bias row reads src in the half it writes.
+// The rows go straight to their halves: no row mux.
+// #### JO changed (2026-12-07, 2b, docs/evta_gemm_2clk.md §10.10): PK = 1 (needs O2): the four 16 x 16 arrays become two packed ones
+// (sa_array_pk SPLIT: each DSP takes the weight pair (kernel k, k + 1) of one input channel, lanes 19 bits apart; weights must be
+// -127..127). Array A takes inp.lo, B inp.hi (kp); low lanes -> half 0, high lanes -> half 1. The row is one cycle later (the lane
+// split), the dw row is delayed to match (sa_ctrl PK).
 `timescale 1ns / 1ps
 module gemm_sa #(
   parameter N = 16,
@@ -17,7 +27,9 @@ module gemm_sa #(
   parameter PW = 20,
   parameter DWU = 0,
   parameter K2 = 0,
-  parameter UOW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0)
+  parameter O2 = 0,                   // #### JO added (2026-12-07): 32 x 32 (needs K2)
+  parameter PK = 0,                   // #### JO added (2026-12-07, 2b): O2 by DSP packing (needs O2)
+  parameter UOW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0) + O2
 ) (
   input  wire                 clk,
   input  wire                 rstn,
@@ -47,6 +59,16 @@ module gemm_sa #(
   output wire                 out_wr_en,
   output wire [DW-1:0]        out_wr_addr,
   output wire [8*N-1:0]       out_wr_data,
+  // #### JO added (2026-12-07, O2): half 1 of acc / out (O2 = 0: not driven)
+  output wire                 acc1_rd_en,
+  output wire [DW-1:0]        acc1_rd_addr,
+  input  wire [32*N-1:0]      acc1_rd_data,
+  output wire                 acc1_wr_en,
+  output wire [DW-1:0]        acc1_wr_addr,
+  output wire [32*N-1:0]      acc1_wr_data,
+  output wire                 out1_wr_en,
+  output wire [DW-1:0]        out1_wr_addr,
+  output wire [8*N-1:0]       out1_wr_data,
   output wire                 busy
 );
   reg rst;
@@ -63,16 +85,21 @@ module gemm_sa #(
   wire [PR*N-1:0] row;
   wire [PW*N-1:0] arow, drow;
   wire dv, tdw, tdw_e, kp;
+  wire top;                                    // #### JO added (2026-12-07, O2)
+  wire tdw_e2;                                 // #### JO added (2026-12-07, 2b)
+  wire [PR*N-1:0] row_b;                       // #### JO added (2026-12-07, O2): the row of kernel k + 1 (half 1)
 
-  sa_ctrl #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(DWU), .K2(K2)) ctrl (
+  sa_ctrl #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(DWU), .K2(K2), .O2(O2), .PK(PK)) ctrl (
     .clk(clk), .rst(rst),
     .s_uop_tdata(s_uop_tdata), .s_uop_tvalid(s_uop_tvalid), .s_uop_tready(s_uop_tready),
     .inp_en(inp_en), .inp_addr(inp_addr), .wgt_en(wgt_en), .wgt_addr(wgt_addr),
-    .arr_flag(flag), .arr_go(go), .arr_dv(dv), .arr_kp(kp), .tag_dw(tdw), .tag_dw_e(tdw_e),
+    .arr_flag(flag), .arr_go(go), .arr_dv(dv), .arr_kp(kp), .tag_dw(tdw), .tag_dw_e(tdw_e), .tag_op(top), .tag_dw_e2(tdw_e2),
     .tag_valid(tv), .tag_dst(td), .tag_reset(tz), .tag_bias(tb), .tag_src(ts), .tag_rq(trq), .tag_last(tl), .tag_tok(tk), .idle(idle));
 
+  generate if (!PK) begin : g_a1   //#### JO (2026-12-07, 2b): not with the packed arrays
   sa_array #(.N(N), .PW(PW)) array (
     .clk(clk), .rst(rst), .x_in(inp_data[8*N-1:0]), .f_in(flag), .go(go), .wd(wgt_data), .row_out(arow));
+  end endgenerate
 
   wire [PW*N-1:0] row1;
   generate
@@ -87,6 +114,31 @@ module gemm_sa #(
     //#### JO added (2026-12-07, K2): the second array (go one cycle later: its banks are read one cycle after the first's),
     //#### x = 0 on unpaired steps; its row is in the same cycle as the first's, both added in a register (the tag is one
     //#### cycle later, sa_ctrl TD)
+    //#### JO added (2026-12-07, 2b): two packed arrays (go / go + 1), lanes split into the two halves' rows
+    if (PK) begin : g_pk
+      reg go2 = 1'b0;
+      always @(posedge clk) go2 <= rst ? 1'b0 : go;
+      wire [2*PW*N-1:0] pa, pb;
+      sa_array_pk #(.N(N), .PW(PW), .SPLIT(1)) pka (
+        .clk(clk), .rst(rst), .x_in(inp_data[8*N-1:0]), .f_in(flag), .go(go), .wd(wgt_data), .row_out(pa));
+      sa_array_pk #(.N(N), .PW(PW), .SPLIT(1)) pkb (
+        .clk(clk), .rst(rst), .x_in(kp ? inp_data[8*N*(1+K2)-1 -: 8*N] : {8*N{1'b0}}), .f_in(flag), .go(go2), .wd(wgt_data), .row_out(pb));
+      //#### JO changed (2026-12-07, 2b build: tag -> the 2 x 320 select pins and dd -> both adders missed 580 MHz): a copy of the dw row
+      //#### per half and the select as registers of their own (from tag_dw two cycles early), replicated
+      (* keep = "true" *) reg [PW*N-1:0] dd0, dd1;   // the dw row, one cycle later as the packed rows
+      always @(posedge clk) begin dd0 <= drow; dd1 <= drow; end
+      (* max_fanout = 24 *) reg ds0 = 1'b0, ds1 = 1'b0;   // = tdw_e
+      always @(posedge clk) begin ds0 <= DWU && tdw_e2; ds1 <= DWU && tdw_e2; end
+      reg [PR*N-1:0] rs0, rs1;
+      integer c;
+      always @(posedge clk)
+        for (c = 0; c < N; c = c + 1) begin
+          rs0[PR*c +: PR] <= $signed(ds0 ? dd0[PW*c +: PW] : pa[2*PW*c +: PW]) + $signed(pb[2*PW*c +: PW]);
+          rs1[PR*c +: PR] <= $signed(ds1 ? dd1[PW*c +: PW] : pa[2*PW*c+PW +: PW]) + $signed(pb[2*PW*c+PW +: PW]);
+        end
+      assign row = rs0;
+      assign row_b = rs1;
+    end else
     if (K2) begin : g_k2
       reg go2 = 1'b0;
       always @(posedge clk) go2 <= rst ? 1'b0 : go;
@@ -99,17 +151,67 @@ module gemm_sa #(
         for (c = 0; c < N; c = c + 1)
           rs[PR*c +: PR] <= $signed(row1[PW*c +: PW]) + $signed(brow[PW*c +: PW]);
       assign row = rs;
+      //#### JO added (2026-12-07, O2): arrays 3 / 4 (kernel k + 1; go two / three cycles after the first's), the dw row also
+      //#### into this adder (an unpaired dw step in half 1)
+      if (O2) begin : g_o2
+        reg go3 = 1'b0, go4 = 1'b0;
+        always @(posedge clk) begin go3 <= rst ? 1'b0 : go2; go4 <= rst ? 1'b0 : go3; end
+        wire [PW*N-1:0] crow, erow;
+        sa_array #(.N(N), .PW(PW)) array3 (
+          .clk(clk), .rst(rst), .x_in(inp_data[8*N-1:0]), .f_in(flag), .go(go3), .wd(wgt_data), .row_out(crow));
+        sa_array #(.N(N), .PW(PW)) array4 (
+          .clk(clk), .rst(rst), .x_in(kp ? inp_data[8*N*(1+K2)-1 -: 8*N] : {8*N{1'b0}}), .f_in(flag), .go(go4), .wd(wgt_data), .row_out(erow));
+        wire [PW*N-1:0] crow1 = (DWU && tdw_e) ? drow : crow;
+        reg [PR*N-1:0] rs_b;
+        integer e;
+        always @(posedge clk)
+          for (e = 0; e < N; e = e + 1)
+            rs_b[PR*e +: PR] <= $signed(crow1[PW*e +: PW]) + $signed(erow[PW*e +: PW]);
+        assign row_b = rs_b;
+      end else begin : g_no2
+        assign row_b = 0;
+      end
     end else begin : g_k1
       assign row = row1;
+      assign row_b = 0;
     end
   endgenerate
 
+  //#### JO changed (2026-12-07, O2): the half's address (bit DW-1 cleared) and valid; done / tokens / busy of both
+  wire [DW-1:0] tdm = O2 ? {1'b0, td[DW-2:0]} : td;
+  wire [DW-1:0] tsm = O2 ? {1'b0, ts[DW-2:0]} : ts[DW-1:0];
+  wire          tv0 = tv && (!O2 || top || !td[DW-1]);
+  wire          done0, rbusy0;
+  wire [1:0]    dtok0;
   sa_rmw #(.N(N), .PW(PR), .DW(DW)) rmw (
-    .clk(clk), .rst(rst), .row(row), .tag_valid(tv), .tag_dst(td), .tag_reset(tz), .tag_bias(tb), .tag_src(ts[DW-1:0]), .tag_rq(trq), .tag_last(tl), .tag_tok(tk),
+    .clk(clk), .rst(rst), .row(row), .tag_valid(tv0), .tag_dst(tdm), .tag_reset(tz), .tag_bias(tb), .tag_src(tsm), .tag_rq(trq), .tag_last(tl), .tag_tok(tk),
     .acc_rd_en(acc_rd_en), .acc_rd_addr(acc_rd_addr), .acc_rd_data(acc_rd_data),
     .acc_wr_en(acc_wr_en), .acc_wr_addr(acc_wr_addr), .acc_wr_data(acc_wr_data),
     .out_wr_en(out_wr_en), .out_wr_addr(out_wr_addr), .out_wr_data(out_wr_data),
-    .done(done), .done_tok(dtok), .busy(rbusy));
+    .done(done0), .done_tok(dtok0), .busy(rbusy0));
+  generate
+    if (O2) begin : g_rmw1
+      wire done1, rbusy1;
+      wire [1:0] dtok1;
+      sa_rmw #(.N(N), .PW(PR), .DW(DW)) rmw1 (
+        .clk(clk), .rst(rst), .row(row_b), .tag_valid(tv && (top || td[DW-1])), .tag_dst(tdm), .tag_reset(tz), .tag_bias(tb),
+        .tag_src(tsm), .tag_rq(trq), .tag_last(tl), .tag_tok(tk),
+        .acc_rd_en(acc1_rd_en), .acc_rd_addr(acc1_rd_addr), .acc_rd_data(acc1_rd_data),
+        .acc_wr_en(acc1_wr_en), .acc_wr_addr(acc1_wr_addr), .acc_wr_data(acc1_wr_data),
+        .out_wr_en(out1_wr_en), .out_wr_addr(out1_wr_addr), .out_wr_data(out1_wr_data),
+        .done(done1), .done_tok(dtok1), .busy(rbusy1));
+      // a step goes to one half or both in the same cycle: one done per instruction
+      assign done = done0 || done1;
+      assign dtok = dtok0 | dtok1;
+      assign rbusy = rbusy0 || rbusy1;
+    end else begin : g_rmw0
+      assign done = done0;
+      assign dtok = dtok0;
+      assign rbusy = rbusy0;
+      assign acc1_rd_en = 1'b0; assign acc1_rd_addr = 0; assign acc1_wr_en = 1'b0; assign acc1_wr_addr = 0; assign acc1_wr_data = 0;
+      assign out1_wr_en = 1'b0; assign out1_wr_addr = 0; assign out1_wr_data = 0;
+    end
+  endgenerate
 
   // done tokens (the HLS side may read them late)
   reg [7:0] ndone;

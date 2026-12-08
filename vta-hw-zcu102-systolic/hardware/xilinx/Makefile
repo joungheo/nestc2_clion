@@ -137,6 +137,20 @@ ifneq ($(GEMM)$(DMA),2clka2)
 $(error K2=1 needs GEMM=2clka DMA=2)
 endif
 endif
+#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.9): O2=1 -> 32 x 32 GEMM (gemm_sa O2: two more arrays for kernel k + 1, acc / out
+#### in two halves inside gemm_2clk_bd, the store reads out through st_out; uop bit 60 = op), "_o2" in the build name (the HLS IP is
+#### the same); needs K2=1
+O2 ?= 0
+export VTA_O2 := $(O2)
+#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.10): PK=1 (with O2=1) -> the output pair by DSP packing (gemm_sa PK: two packed
+#### 16 x 16 arrays instead of four; weights must be -127..127, vtalib clamps them on "_o2pk"), "_o2pk" in the build name
+PK ?= 0
+export VTA_PK := $(PK)
+ifeq ($(O2),1)
+ifneq ($(K2),1)
+$(error O2=1 needs K2=1)
+endif
+endif
 ifneq ($(filter 10 20,$(DMA)$(SYSTOLIC)),)
 $(error DMA=1/2 needs SYSTOLIC=1)
 endif
@@ -155,7 +169,7 @@ IP_NAME := $(CONF)$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(MEM_OREG))
 IMPL_STRATEGY ?=
 BUILD_TAG ?=
 #BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ))$(if $(BUILD_TAG),_$(BUILD_TAG))
-BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(BUILD_TAG),_$(BUILD_TAG))
+BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pk))$(if $(BUILD_TAG),_$(BUILD_TAG))
 export VTA_IMPL_STRATEGY := $(IMPL_STRATEGY)
 IP_BUILD_PATH := $(BUILD_DIR)/hls/$(IP_NAME)
 export VTA_MEM_OREG := $(MEM_OREG)

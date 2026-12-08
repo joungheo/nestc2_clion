@@ -5,6 +5,8 @@
 #include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>   //#### JO added (2026-12-07): strstr (WgtClip)
+#include <unordered_set>   //#### JO added (2026-12-07): ClippedWgt
 #include <algorithm>
 #include <sys/mman.h>
 #include <fcntl.h>
@@ -124,6 +126,44 @@ class CommandQueue {
     return elem_bytes;
   }
 
+  //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.10): the packed 32 x 32 GEMM ("_o2pk" bitstreams, gemm_sa PK) holds two
+  //#### weights per DSP 19 bits apart and needs them in -127..127: every wgt LOAD first turns -128 into -127 in its DRAM region
+  //#### (and flushes what it changed). Constant weights change once; weights written at run time are clipped where they are made
+  //#### (replays do not come here). EVTA_WCLIP=0|1 overrides (1 on another bitstream gives the same bytes as "_o2pk").
+  static bool WgtClip() {
+    static const bool on = [] {
+      const char *e = getenv("EVTA_WCLIP");
+      if (e && *e) return atoi(e) > 0;
+      char name[256] = {0};
+      FILE *f = fopen("/tmp/evta_bitstream", "r");
+      bool r = f && fgets(name, sizeof(name), f) && strstr(name, "_o2pk") && strncmp(name, "FAILED", 6);
+      if (f) fclose(f);
+      return r;
+    }();
+    return on;
+  }
+  static std::unordered_set<uint64_t>& ClippedWgt() { static std::unordered_set<uint64_t> s; return s; }
+  //#### JO changed (2026-12-08): 8 bytes at a time (a row is whole 256-byte entries); a byte is touched only in a word that has -128
+  static void ClipWgt(DataBuffer* b, uint32_t off, uint32_t xs, uint32_t ys, uint32_t st) {
+    int8_t* base = static_cast<int8_t*>(b->virt_addr());
+    for (uint32_t y = 0; y < ys; y++) {
+      const size_t o = ((size_t)off + (size_t)y * st) * VTA_WGT_ELEM_BYTES, n = (size_t)xs * VTA_WGT_ELEM_BYTES;
+      bool ch = false;
+      uint64_t *w = reinterpret_cast<uint64_t *>(base + o);
+      for (size_t i = 0; i < n / 8; i++) {
+        const uint64_t x = w[i] ^ 0x8080808080808080ull;   // a byte 0x80 (-128) becomes 0
+        if (!((x - 0x0101010101010101ull) & ~x & 0x8080808080808080ull)) continue;
+        int8_t *c = reinterpret_cast<int8_t *>(w + i);
+        for (int k = 0; k < 8; k++)
+          if (c[k] == -128) { c[k] = -127; ch = true; }
+      }
+      if (ch) b->FlushCache(o, n);
+    }
+  }
+  //#### JO added (2026-12-08): the wgt LOAD regions LoadBuffer2D has clipped (a recording LOADs the same weights for every tile:
+  //#### scanning them each time cost about 130 ms in the first image of Resnet18 / VGG16)
+  static std::unordered_set<uint64_t>& ClippedLoads() { static std::unordered_set<uint64_t> s; return s; }
+
   void LoadBuffer2D(void* src_dram_addr,
                     uint32_t src_elem_offset,
                     uint32_t x_size,
@@ -140,6 +180,14 @@ class CommandQueue {
     insn->memory_type = dst_memory_type;
     insn->sram_base = dst_sram_index;
     DataBuffer* src = DataBuffer::FromHandle(src_dram_addr);
+    //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.10): weights -128 -> -127 in DRAM before a wgt LOAD (WgtClip)
+    if (dst_memory_type == VTA_MEM_ID_WGT && WgtClip()) {
+      //#### JO changed (2026-12-08): once per region (address, rows, row length, stride); weights written at run time are clipped
+      //#### where they are made (wclipBuf), so a region seen before is not scanned again
+      const uint64_t key = ((uint64_t)(src->phy_addr() / VTA_WGT_ELEM_BYTES + src_elem_offset) << 24) ^
+                           ((uint64_t)x_size << 48) ^ ((uint64_t)y_size << 36) ^ (uint64_t)x_stride;
+      if (ClippedLoads().insert(key).second) ClipWgt(src, src_elem_offset, x_size, y_size, x_stride);
+    }
     if(dst_memory_type!=VTA_MEM_ID_MOVE) {
       insn->dram_base = src->phy_addr() / GetElemBytes(dst_memory_type) + src_elem_offset;
       if (rec_) RecordReloc(src, insn->dram_base, GetElemBytes(dst_memory_type));
@@ -651,6 +699,9 @@ class CommandQueue {
     //#### JO added (2026-11-25): copies of the instructions for other buffer addresses (RunReplay; uops shared)
     std::vector<Replay *> variants;
     bool variant{false};   // a variant: its segs' uop is the owner's
+    //#### JO added (2026-12-08, docs/evta_gemm_2clk.md §10.10): WgtClip done for the buffers this copy points at (the walk over the
+    //#### relocations reads the instructions in CMA memory: every replay doing it cost Resnet18 +1.4 ms, VGG16 +1.5 ms per image)
+    bool wclip_done{false};
     //#### JO added (2026-11-25): its key, and the replay that followed it last time (ReplayBegin's guess)
     std::string key;
     Replay *next{nullptr};
@@ -886,12 +937,28 @@ class CommandQueue {
     if (!pick) {
       rewrote = !owner.relocs.empty();
       pick = &owner;
+      if (rewrote) owner.wclip_done = false;   //#### JO added (2026-12-08): other buffers now
       for (int i = 0; i < nbufs; i++) owner.bufs[i] = a[i];
       if (!owner.relocs.empty())
       for (auto &c : owner.relocs)
         InsnAt(owner.segs[c.seg].insn, c.idx)->dram_base = (uint32_t)(owner.bufs[c.buf] / c.elem_bytes) + c.elem_offset;
       if (!owner.relocs.empty())
         for (auto &g : owner.segs) VTAFlushCache(g.insn, g.insn_phy, g.count * sizeof(VTAGenericInsn));
+    }
+    //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.10, WgtClip): a replay with other buffers LOADs weights the runtime has
+    //#### not seen (MobileNetV2Tf conv 29 replays conv 23's record: a -128 in its weights broke the packed GEMM's high lane):
+    //#### clip each relocated wgt LOAD region once (by its DRAM address; weights written at run time are clipped where made)
+    //#### JO changed (2026-12-08): once per copy and buffer set (wclip_done), not on every replay
+    if (WgtClip() && !pick->wclip_done) {
+      pick->wclip_done = true;
+      for (auto &c : owner.relocs) {
+        VTAMemInsn *m = reinterpret_cast<VTAMemInsn *>(InsnAt(owner.segs[c.seg].insn, c.idx));
+        if (m->opcode != VTA_OPCODE_LOAD || m->memory_type != VTA_MEM_ID_WGT || !bufs[c.buf]) continue;
+        DataBuffer *b = DataBuffer::FromHandle(bufs[c.buf]);
+        const uint64_t key = (uint64_t)(b->phy_addr() / c.elem_bytes) + c.elem_offset;
+        if (!ClippedWgt().insert(key).second) continue;
+        ClipWgt(b, c.elem_offset, m->x_size, m->y_size, m->x_stride);
+      }
     }
     Replay &r = *pick;
     CallTimeAcc *acc = nullptr;

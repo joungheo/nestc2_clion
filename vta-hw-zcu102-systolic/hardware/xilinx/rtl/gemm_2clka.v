@@ -34,7 +34,12 @@ module gemm_2clka #(
   //#### ring 1,492 -> 1,048 bit. Any other B write enable sets err[0] (sticky). Needs N = 16.
   parameter BN = 0,
   //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.8): K2 = 1: 32 x 16 GEMM (gemm_sa / sa_uexp K2), inp entries 256 bit
-  parameter K2 = 0
+  parameter K2 = 0,
+  //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.9): O2 = 1 (needs K2): 32 x 32 GEMM; acc / out in two halves (index bit
+  //#### DW-1): acc_a / acc_b / out_a = half 0, acc1_a / acc1_b / out1_a = half 1 (addresses with bit DW-1 cleared). The HLS
+  //#### accesses go to the half of their address bit DW-1; the read responses pick the half's data (a 512-bit 2:1 before r).
+  parameter O2 = 0,
+  parameter PK = 0                        // #### JO added (2026-12-07, 2b): O2 by DSP packing (gemm_sa PK; weights -127..127)
 ) (
   input  wire              clk_f,
   input  wire              clk_s,
@@ -73,7 +78,14 @@ module gemm_2clka #(
   output wire              acc_b_en, output wire [63:0] acc_b_we, output wire [DW-1:0] acc_b_addr,
   output wire [32*N-1:0]   acc_b_din, input wire [32*N-1:0] acc_b_dout,
   output wire              out_a_en, output wire [15:0] out_a_we, output wire [DW-1:0] out_a_addr,
-  output wire [8*N-1:0]    out_a_din
+  output wire [8*N-1:0]    out_a_din,
+  // #### JO added (2026-12-07, O2): half 1 (O2 = 0: not driven)
+  output wire              acc1_a_en, output wire [63:0] acc1_a_we, output wire [DW-1:0] acc1_a_addr,
+  output wire [32*N-1:0]   acc1_a_din, input wire [32*N-1:0] acc1_a_dout,
+  output wire              acc1_b_en, output wire [63:0] acc1_b_we, output wire [DW-1:0] acc1_b_addr,
+  output wire [32*N-1:0]   acc1_b_din, input wire [32*N-1:0] acc1_b_dout,
+  output wire              out1_a_en, output wire [15:0] out1_a_we, output wire [DW-1:0] out1_a_addr,
+  output wire [8*N-1:0]    out1_a_din
 );
   localparam QD = 1 << FA;
   reg e_ovf = 1'b0, e_late = 1'b0, e_bwe = 1'b0;
@@ -192,10 +204,11 @@ module gemm_2clka #(
   end
 
   //localparam OW = DW + SW + WW + 32;
-  localparam OW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0);
+  //localparam OW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0);
+  localparam OW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0) + O2;
   localparam [OW-1:0] DWM = ~({{(OW-2){1'b0}}, 2'b11} << (DW + SW + WW + 30));   // DWU = 0: emit / dw cleared
   wire [OW-1:0] su_d; wire su_v, su_r, x_busy, g_busy;
-  sa_uexp #(.DW(DW), .SW(SW), .WW(WW), .UA(UA), .IT(IT), .U_RD(2), .K2(K2)) uexp (
+  sa_uexp #(.DW(DW), .SW(SW), .WW(WW), .UA(UA), .IT(IT), .U_RD(2), .K2(K2), .O2(O2)) uexp (
     .clk(clk_f), .rst(rst), .s_insn_tdata(ib), .s_insn_tvalid(ibv), .s_insn_tready(ix_ready),
     .uop_addr(ur_addr), .uop_en(ur_en), .uop_data(ur2),
     .m_uop_tdata(su_d), .m_uop_tvalid(su_v), .m_uop_tready(su_r), .busy(x_busy));
@@ -206,14 +219,21 @@ module gemm_2clka #(
   wire [DW-1:0] acc_rd_addr, acc_wr_addr, out_wr_addr;
   wire [32*N-1:0] acc_wr_data;
   wire [8*N-1:0] out_wr_data;
-  gemm_sa #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(DWU), .K2(K2)) sa (
+  wire acc1_rd_en, acc1_wr_en, out1_wr_en;                 // #### JO added (2026-12-07, O2)
+  wire [DW-1:0] acc1_rd_addr, acc1_wr_addr, out1_wr_addr;
+  wire [32*N-1:0] acc1_wr_data;
+  wire [8*N-1:0] out1_wr_data;
+  gemm_sa #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(DWU), .K2(K2), .O2(O2), .PK(PK)) sa (
     .clk(clk_f), .rstn(!rst), .s_uop_tdata(DWU ? su_d : su_d & DWM), .s_uop_tvalid(su_v), .s_uop_tready(su_r),
     .m_done_tdata(), .m_done_tvalid(d_v), .m_done_tready(1'b1),
     .m_g2l_tvalid(l_v), .m_g2l_tready(1'b1), .m_g2s_tvalid(s_v), .m_g2s_tready(1'b1),
     .inp_en(inp_en), .inp_addr(inp_addr), .inp_data(inp_data), .wgt_en(wgt_en), .wgt_addr(wgt_addr), .wgt_data(wgt_data),
     .acc_rd_en(acc_rd_en), .acc_rd_addr(acc_rd_addr), .acc_rd_data(acc_a_dout),
     .acc_wr_en(acc_wr_en), .acc_wr_addr(acc_wr_addr), .acc_wr_data(acc_wr_data),
-    .out_wr_en(out_wr_en), .out_wr_addr(out_wr_addr), .out_wr_data(out_wr_data), .busy(g_busy));
+    .out_wr_en(out_wr_en), .out_wr_addr(out_wr_addr), .out_wr_data(out_wr_data),
+    .acc1_rd_en(acc1_rd_en), .acc1_rd_addr(acc1_rd_addr), .acc1_rd_data(acc1_a_dout),
+    .acc1_wr_en(acc1_wr_en), .acc1_wr_addr(acc1_wr_addr), .acc1_wr_data(acc1_wr_data),
+    .out1_wr_en(out1_wr_en), .out1_wr_addr(out1_wr_addr), .out1_wr_data(out1_wr_data), .busy(g_busy));
 
   // sel: gemm_sa or the expander has work (two stages, as gemm_2clk); g_idle for the request ring
   (* max_fanout = 16 *) reg sel = 1'b0;
@@ -228,21 +248,39 @@ module gemm_2clka #(
   reg x_a = 1'b0, x_b = 1'b0, x_o = 1'b0, x_l = 1'b0, x_s = 1'b0;
   (* max_fanout = 8 *) reg [63:0] x_awe = 0, x_bwe = 0;   // the write enables, already and-ed with the access
   (* max_fanout = 8 *) reg [15:0] x_owe = 0;
+  //#### JO added (2026-12-07, O2): the same for half 1; with O2 x_awe / x_bwe / x_owe / x_o are half 0's
+  (* max_fanout = 8 *) reg [63:0] x_awe1 = 0, x_bwe1 = 0;
+  (* max_fanout = 8 *) reg [15:0] x_owe1 = 0;
+  reg x_o1 = 1'b0;
+  wire h_ah = O2 && q_h[32*N + DW-1], h_bh = O2 && q_h[PB+BD + DW-1], h_oh = O2 && q_h[PO+8*N + DW-1];   // the halves of the head
   always @(posedge clk_f) begin
     x <= q_h;
     x_a <= q_go && h_f[0];
     x_b <= q_go && h_f[1];
-    x_o <= q_go && h_f[2];
+    //x_o <= q_go && h_f[2];
+    x_o <= q_go && h_f[2] && !h_oh;
+    x_o1 <= O2 && q_go && h_f[2] && h_oh;
     x_l <= q_go && h_f[4];
     x_s <= q_go && h_f[5];
-    x_awe <= (q_go && h_f[0]) ? q_h[32*N+DW +: 64] : 64'd0;
-    x_bwe <= !(q_go && h_f[1]) ? 64'd0 :
+    //x_awe <= (q_go && h_f[0]) ? q_h[32*N+DW +: 64] : 64'd0;
+    //x_bwe <= !(q_go && h_f[1]) ? 64'd0 :
+    //         BN ? (q_h[PB+BD+DW+2] ? 64'hFFFF << {q_h[PB+BD+DW +: 2], 4'd0} : 64'd0) : q_h[PB+32*N+DW +: 64];
+    //x_owe <= (q_go && h_f[2]) ? q_h[PO+8*N+DW +: 16] : 16'd0;
+    x_awe <= (q_go && h_f[0] && !h_ah) ? q_h[32*N+DW +: 64] : 64'd0;
+    x_bwe <= !(q_go && h_f[1] && !h_bh) ? 64'd0 :
              BN ? (q_h[PB+BD+DW+2] ? 64'hFFFF << {q_h[PB+BD+DW +: 2], 4'd0} : 64'd0) : q_h[PB+32*N+DW +: 64];
-    x_owe <= (q_go && h_f[2]) ? q_h[PO+8*N+DW +: 16] : 16'd0;
+    x_owe <= (q_go && h_f[2] && !h_oh) ? q_h[PO+8*N+DW +: 16] : 16'd0;
+    x_awe1 <= (O2 && q_go && h_f[0] && h_ah) ? q_h[32*N+DW +: 64] : 64'd0;
+    x_bwe1 <= !(O2 && q_go && h_f[1] && h_bh) ? 64'd0 :
+              BN ? (q_h[PB+BD+DW+2] ? 64'hFFFF << {q_h[PB+BD+DW +: 2], 4'd0} : 64'd0) : q_h[PB+32*N+DW +: 64];
+    x_owe1 <= (O2 && q_go && h_f[2] && h_oh) ? q_h[PO+8*N+DW +: 16] : 16'd0;
   end
-  wire [DW-1:0]  xa_ad = x[32*N +: DW],         xb_ad = x[PB+BD +: DW];
+  //wire [DW-1:0]  xa_ad = x[32*N +: DW],         xb_ad = x[PB+BD +: DW];
+  //#### JO changed (2026-12-07, O2): the half's address (bit DW-1 cleared)
+  localparam [DW-1:0] HM = O2 ? {1'b0, {(DW-1){1'b1}}} : {DW{1'b1}};
+  wire [DW-1:0]  xa_ad = x[32*N +: DW] & HM,    xb_ad = x[PB+BD +: DW] & HM;
   wire [32*N-1:0] xa_d = x[0 +: 32*N],          xb_d = {(32*N/BD){x[PB +: BD]}};
-  wire [DW-1:0]  xo_ad = x[PO+8*N +: DW];
+  wire [DW-1:0]  xo_ad = x[PO+8*N +: DW] & HM;
   wire [8*N-1:0] xo_d  = x[PO +: 8*N];
   // both acc ports always enabled: the BRAM output registers move every cycle, so a read's data is on dout two cycles after x
   assign acc_a_en   = 1'b1;
@@ -258,9 +296,29 @@ module gemm_2clka #(
   assign out_a_addr = sel ? out_wr_addr : xo_ad;
   assign out_a_din  = sel ? out_wr_data : xo_d;
   assign hls_out_dout = 0;
+  //#### JO added (2026-12-07, O2): half 1, the same as half 0 with its own enables
+  generate if (O2) begin : g_o2p
+    assign acc1_a_en   = 1'b1;
+    assign acc1_a_we   = sel ? 64'd0 : x_awe1;
+    assign acc1_a_addr = sel ? acc1_rd_addr : xa_ad;
+    assign acc1_a_din  = xa_d;
+    assign acc1_b_en   = 1'b1;
+    assign acc1_b_we   = sel ? {64{acc1_wr_en}} : x_bwe1;
+    assign acc1_b_addr = sel ? acc1_wr_addr : xb_ad;
+    assign acc1_b_din  = sel ? acc1_wr_data : xb_d;
+    assign out1_a_en   = sel ? out1_wr_en : x_o1;
+    assign out1_a_we   = sel ? {16{out1_wr_en}} : x_owe1;
+    assign out1_a_addr = sel ? out1_wr_addr : xo_ad;
+    assign out1_a_din  = sel ? out1_wr_data : xo_d;
+  end else begin : g_no2p
+    assign acc1_a_en = 1'b0; assign acc1_a_we = 0; assign acc1_a_addr = 0; assign acc1_a_din = 0;
+    assign acc1_b_en = 1'b0; assign acc1_b_we = 0; assign acc1_b_addr = 0; assign acc1_b_din = 0;
+    assign out1_a_en = 1'b0; assign out1_a_we = 0; assign out1_a_addr = 0; assign out1_a_din = 0;
+  end endgenerate
 
   // ---------------- responses: x -> BRAM -> output register -> r -> ring slot ----------------
   reg a1 = 0, a2 = 0, a3 = 0, b1 = 0, b2 = 0, b3 = 0;
+  reg ha1 = 0, ha2 = 0, hb1 = 0, hb2 = 0;   // #### JO added (2026-12-07, O2)
   reg [32*N-1:0] ra, rb;
   (* ram_style = "distributed" *) reg [32*N-1:0] xa_rma [0:QD-1];
   (* ram_style = "distributed" *) reg [32*N-1:0] xa_rmb [0:QD-1];
@@ -268,7 +326,10 @@ module gemm_2clka #(
   always @(posedge clk_f) begin
     a1 <= x_a && !rst; a2 <= a1; a3 <= a2;
     b1 <= x_b && !rst; b2 <= b1; b3 <= b2;
-    ra <= acc_a_dout; rb <= acc_b_dout;
+    //ra <= acc_a_dout; rb <= acc_b_dout;
+    //#### JO changed (2026-12-07, O2): the half of the access two cycles before (x -> BRAM data)
+    ha1 <= O2 && x[32*N + DW-1]; ha2 <= ha1; hb1 <= O2 && x[PB+BD + DW-1]; hb2 <= hb1;
+    ra <= ha2 ? acc1_a_dout : acc_a_dout; rb <= hb2 ? acc1_b_dout : acc_b_dout;
     if (a3) xa_rma[wsa] <= ra;
     if (b3) xa_rmb[wsb] <= rb;
     if (rst) begin wsa <= 0; wsb <= 0; end

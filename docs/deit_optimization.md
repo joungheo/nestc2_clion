@@ -23,11 +23,13 @@ ZCU102 위 EVTA(16×16 int8 GEMM)와 NEST-C로 DeiT-tiny 1장을 3.77 s에서 88
 | 시작<br>대부분 CPU float | 3,770 | 0.3 | 0.6 | | | – |
 | 소프트웨어만<br>Linear / attention을 EVTA로, CPU 함수, DMA 묶기 | 88.5 | 11.3 | 24.7 | 37.5 | 82 | 55.84 |
 | ALU 확장 1–3단계와 그 위의 소프트웨어<br>layer norm, softmax, GELU, residual add를 EVTA로 | 37.03 | 27.0 | 58.9 | | | 60.13 |
-| **지금** | **34.38** | **29.1** | **63.5** | **44.2** | **96.4** | **60.50** |
+| 11-26<br>(`_alux3`, multi4 `_dw`) | 34.38 | 29.1 | 63.5 | 44.2 | 96.4 | 60.50 |
+| **지금(12-07)**<br>EVTA 1개 RTL DMA `_alux3_dma2`,<br>EVTA 4개 g2b(두 클럭) | **33.43** | **29.9** | **65.3** | **47.9** | **104.5** | **60.50** |
 
 - **열:** EVTA ×1 = EVTA 1개, OMP 1. EVTA ×4 = EVTA 4개에 copy 4개를 동시에 돌린다. GOPS = 2.182 GOP × fps. top-1 = ImageNetV2(앞 세 줄은 9,000장, float 62.34 %; 지금 줄은 10,000장, float 62.41 %).
 - **정확도:** int8로 바꾸며 처음 56 %대였던 것을 scale 규칙과 정수 layer norm으로 60.5 %까지 올렸다(§6.6, §6.10). 속도를 위한 단계는 출력 byte가 같거나 0.1–0.35 %p 안에서만 바뀌었다.
 - **AMD DPU:** Vitis AI Model Zoo 3.0 / 3.5 표에서 ViT, BERT 같은 Transformer는 ZCU102 DPU 값이 없다([evta_dpu_compare.md](evta_dpu_compare.md) §2.1). 그래서 직접 견주지 못한다.
+- **GEMM을 키운 판(12-03 ~ 08):** 2배 클럭, 32 × 16(K2), 32 × 32(2b) 판에는 ALU 확장 3단계가 없어 DeiT는 71.5–75.5 ms로 `_alux3_dma2`(33.43 ms)보다 2배 이상 느리다. 비교는 §8.
 - **불리한 점:** EVTA 4개 bitstream에는 ALU 확장 2 / 3단계가 들어가지 않아(LUT 부족) layer norm과 softmax가 CPU로 간다. 그래서 4개 동시 fps는 1개의 1.5배뿐이다(§6.5).
 
 ## 1. 대상과 측정 조건
@@ -675,3 +677,29 @@ EVTA_REPLAY_LOG=2 / EVTA_REPLAY_DUMP=<dir>   # run별 GEMM / DRAM byte, 명령�
 VTASave 옵션은 모두 기본 켜짐이고, 끄면 그 단계 이전과 같은 코드가 나온다: `-vta-matmul-conv`, `-vta-fold-matmul-bias`, `-vta-evta-matmul`, `-vta-lut-elementwise`, `-vta-fuse-layernorm`, `-vta-matmul-heads`, `-vta-attn-keep-layout`, `-vta-cpu-approx`.
 
 - GELU / LayerNorm / softmax를 EVTA ALU로 내는 컴파일러·vtalib 경로(비트스트림 `_alux`에서만 켜짐, 없으면 지금 CPU 경로): `evta_isa_ext.md` §8.10.
+
+## 8. 결과
+
+**DeiT-tiny의 세 결과(2026-12-07 / 08).**
+- **모델:** Transformer인 DeiT-tiny를 EVTA에서 돌게 만들었다. Linear, attention matmul, layer norm, softmax, GELU, residual add가 EVTA로 간다(ALU 확장 3단계 판). CPU float 3.77 s의 **113배** 빠르고, top-1은 float 62.41 → int8 60.50 %(−1.91 %p)다.
+- **속도:** EVTA 1개 **65.3 GOPS**(`_alux3_dma2`), EVTA 4개 **104.5 GOPS**(g2b)다.
+- **fps:** EVTA 1개 **29.9 fps**(33.43 ms), EVTA 4개 **47.9 fps**다.
+- **ALU 확장이 GEMM 크기보다 중요하다.** GEMM을 2배 클럭, 32 × 16, 32 × 32로 키운 판들은 ALU 확장 3단계를 빼고 만들어(LUT / 클럭) layer norm과 softmax가 CPU로 간다. 그래서 GEMM이 2–4배 빨라져도 DeiT는 71.5–75.5 ms로 `_alux3_dma2`의 2.1–2.3배 걸린다. 두 판의 출력은 같다(conv dump 같음, 2b만 weight −127 제한으로 조금 다름).
+
+| 구성 | ALU 확장<br>3단계 | 클럭당<br>MAC | 클럭<br>MHz | 1장<br>ms | fps | GOPS | top-1 float → int8<br>% (%p) |
+|---|---|---|---|---|---|---|---|
+| (시작) EVTA 1개, 대부분 CPU float | – | 256 | 380 | 3,770 | 0.3 | 0.6 | – |
+| **EVTA 1개 `_alux3_dma2`**<br>(RTL DMA) | 있음 | 256 | 400 | **33.43** | **29.9** | **65.3** | 62.41 → 60.50<br>(−1.91) |
+| EVTA 1개 B `_2clka9`<br>(GEMM 2배 클럭) | 없음 | 512 | 403.1<br>(579.4) | 75.47 | 13.3 | 28.9 | 같음 |
+| EVTA 1개 K2 bn<br>(32 × 16, single `SYS_BIN`) | 없음 | 1,024 | 403.1<br>(579.4) | 71.51 | 14.0 | 30.5 | 같음 |
+| EVTA 1개 2b<br>(32 × 32, DSP 패킹) | 없음 | 2,048 | 363.9<br>(523.2) | 73.99<br>(clip 비용 빼면 70.55) | 13.5 | 29.5 | 60.50 → 60.53<br>(10,000장, weight −127) |
+| EVTA 4개 `_amul_dw` (11-26) | 없음 | 4 × 256 | 400 | 90.45 | 44.2 | 96.4 | 같음 |
+| **EVTA 4개 g2b**<br>(두 클럭, multi4 `SYS_BIN`) | 없음 | 4 × 512 | 360.0<br>(495.0) | 83.51 | **47.9** | **104.5** | 같음 |
+
+- **열:** 클럭당 MAC = 밖(데이터) 클럭 한 번의 곱셈-덧셈 수. GEMM이 자기 클럭에서 도는 판은 GEMM 클럭을 밖의 2배로 보고 GEMM 배열 MAC × 2로 적었다(실제 비 1.44 / 1.38). 클럭 괄호는 GEMM 클럭. EVTA 4개 줄의 1장 ms는 copy 하나의 시간(4 × 1000 / fps)이다. GOPS = 2.182 GOP × fps.
+- **top-1:** ImageNetV2 10,000장. "같음"은 출력 byte가 `_alux3` 판과 같아 60.50 %다.
+- **측정:** OMP 1, `run_prof.sh -n 25`. `_alux3_dma2` 12-04, B / K2 12-07, 2b 12-08(그 판의 weight clip 비용은 `cmd_queue.h` `wclip_done`으로 고치는 중, [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.10), EVTA 4개 `m4perf.sh` 12-07(세 판 번갈아 2번). 원자료: [evta_perf_latest.md](evta_perf_latest.md) §0, [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.7–10.10.
+- **EVTA 4개:** multi4 판에는 처음부터 ALU 확장 2 / 3단계가 없다(EVTA 4개에 넣으면 LUT가 모자람, §6.5). 그래서 4개 합(47.9 fps)이 `_alux3` EVTA 1개(29.9 fps)의 1.6배뿐이다.
+- **AMD DPU:** ZCU102 DPU 표에는 Transformer 값이 없어 견주지 못한다(§0).
+- **다음:** single K2 판에 ALU 확장 3단계를 다시 넣으면 GEMM(K2)과 ALU(`_alux3`)의 이득을 함께 얻는다. single은 LUT 여유가 있지만(K2 판 53.5k / 274k), 그 판이 403 / 580 MHz를 지킬지는 빌드해 봐야 안다.
+

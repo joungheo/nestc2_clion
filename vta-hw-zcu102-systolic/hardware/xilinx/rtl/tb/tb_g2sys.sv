@@ -3,6 +3,9 @@
 // with the C model's at the end. clk_f = 2 x clk_s (clk_s 4 ns). run_g2sys.sh builds it.  plusargs: dir=<generator output>
 // #### JO added (2026-12-05, docs/evta_gemm_2clk.md §10): ASYNC = 1 (xelab -generic_top): gemm_2clk_bd with gemm_2clka and the HLS
 // compute of a GEMM=2clka IP (acc latency LH); clocks from plusargs tf / ts / ph (ns; default 1.798 / 2.5 / 0.37)
+// #### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.9): K2 = 1 (ASYNC): inp inside gemm_2clk_bd, filled from inp.hex (upper halves 0;
+// the generator's uops have kp = 0); O2 = 1 (with K2): acc / out inside in two halves (zeroed, gathered into acc.m / out.m before the
+// compare), and out read once more through the store port st_out (latency 2) against out_exp
 `timescale 1ns / 1ps
 
 // byte-addressed BRAM, two ports, read latency 1 or 2 (output register moves only while EN, as blk_mem_gen)
@@ -51,6 +54,7 @@ endmodule
 
 module tb_g2sys;
   parameter ASYNC = 0, LH = 9, BN = 0;   // BN: gemm_2clka narrow acc B (2026-12-07)
+  parameter K2 = 0, O2 = 0, PK = 0;      // #### JO added (2026-12-07; PK: 2b)
   localparam NWG = 16;
   reg clk_f = 0, clk_s = 0;
   real tf = 1.798, ts = 2.5, ph = 0.37;
@@ -146,7 +150,8 @@ module tb_g2sys;
   wire [31:0] aa_addr, ab_addr, o_addr, i_addr; wire aa_en, ab_en, o_en, i_en; wire [63:0] aa_we, ab_we; wire [15:0] o_we, i_we;
   wire [511:0] aa_din, ab_din, aa_dout, ab_dout; wire [127:0] o_din, i_din, i_dout;
   wire [31:0] w_addr [0:NWG-1]; wire w_en [0:NWG-1]; wire [127:0] w_dout [0:NWG-1];
-  gemm_2clk_bd #(.DW(12), .SW(12), .WW(11), .UB(160), .DWU(1), .ASYNC(ASYNC), .LH(LH), .BN(BN)) g (
+  reg [31:0] so_addr = 0; reg so_en = 0; wire [127:0] so_dout;   // #### JO added (2026-12-07, O2): the store's read port
+  gemm_2clk_bd #(.DW(12), .SW(12), .WW(11), .UB(160), .DWU(1), .ASYNC(ASYNC), .LH(LH), .BN(BN), .K2(K2), .O2(O2), .PK(PK)) g (
     .clk(clk_s), .clk_f(clk_f), .rstn(rstn),
     .s_uop_tdata(c_uop_d), .s_uop_tvalid(c_uop_v), .s_uop_tready(c_uop_r),
     .m_done_tdata(c_done_d), .m_done_tvalid(c_done_v), .m_done_tready(c_done_r),
@@ -164,6 +169,8 @@ module tb_g2sys;
     .mem_acc_b_addr(ab_addr), .mem_acc_b_clk(), .mem_acc_b_din(ab_din), .mem_acc_b_dout(ab_dout), .mem_acc_b_en(ab_en), .mem_acc_b_we(ab_we), .mem_acc_b_rst(),
     .mem_out_addr(o_addr), .mem_out_clk(), .mem_out_din(o_din), .mem_out_dout(128'd0), .mem_out_en(o_en), .mem_out_we(o_we), .mem_out_rst(),
     .mem_inp_addr(i_addr), .mem_inp_clk(), .mem_inp_din(), .mem_inp_dout(i_dout), .mem_inp_en(i_en), .mem_inp_we(), .mem_inp_rst(),
+    .ld_inp_addr(32'd0), .ld_inp_clk(clk_s), .ld_inp_din(128'd0), .ld_inp_dout(), .ld_inp_en(1'b0), .ld_inp_we(16'd0), .ld_inp_rst(1'b0),
+    .st_out_addr(so_addr), .st_out_clk(clk_s), .st_out_din(128'd0), .st_out_dout(so_dout), .st_out_en(so_en), .st_out_we(16'd0), .st_out_rst(1'b0),
 `define MW(k) .mem_wgt``k``_addr(w_addr[k]), .mem_wgt``k``_clk(), .mem_wgt``k``_din(), .mem_wgt``k``_dout(w_dout[k]), .mem_wgt``k``_en(w_en[k]), .mem_wgt``k``_we(), .mem_wgt``k``_rst()
     `MW(0), `MW(1), `MW(2), `MW(3), `MW(4), `MW(5), `MW(6), `MW(7), `MW(8), `MW(9), `MW(10), `MW(11), `MW(12), `MW(13), `MW(14), `MW(15));
 
@@ -179,10 +186,33 @@ module tb_g2sys;
       .clkb(clk_f), .enb(w_en[j]), .web(16'd0), .addrb(w_addr[j]), .dinb(128'd0), .doutb(w_dout[j]));
   end endgenerate
 
+  //#### JO added (2026-12-07): K2 / O2 memories inside gemm_2clk_bd
+  event snap;
+  integer kk;
+  generate
+    if (ASYNC && K2) begin : gi_k2
+      initial begin
+        #1;
+        for (kk = 0; kk < 4096; kk = kk + 1) begin g.ga.gk2.im0[kk] = inp.m[kk]; g.ga.gk2.im1[kk] = 0; end
+      end
+    end
+    if (ASYNC && K2 && O2) begin : gi_o2
+      initial for (kk = 0; kk < 2048; kk = kk + 1) begin
+        g.ga.go2.am0[kk] = 0; g.ga.go2.am1[kk] = 0; g.ga.go2.om0[kk] = 0; g.ga.go2.om1[kk] = 0;
+      end
+      always @(snap)
+        for (kk = 0; kk < 4096; kk = kk + 1) begin
+          acc.m[kk] = kk[11] ? g.ga.go2.am1[kk % 2048] : g.ga.go2.am0[kk % 2048];
+          out.m[kk] = kk[11] ? g.ga.go2.om1[kk % 2048] : g.ga.go2.om0[kk % 2048];
+        end
+    end
+  endgenerate
+
   // ---------------- program ----------------
   reg [255:0] prog [0:4095];
   reg [511:0] acc_exp [0:4095];
   reg [127:0] out_exp [0:4095];
+  integer ea = 0, eo = 0, es = 0;   //#### JO added (2026-12-07): errors per kind
   integer np, ntl, nts, fd, k, errs = 0, sent = 0, dl = 0, ds = 0, idle;
   always @(posedge clk_s) begin if (m_g2l_v) dl = dl + 1; if (m_g2s_v) ds = ds + 1; end
   //#### JO added (2026-12-04): uop_ext writes while gemm_2clk has work (uop LOADs that did not wait, vta.cc sa_ulo / sa_uhi) and
@@ -215,7 +245,7 @@ module tb_g2sys;
     $readmemh($sformatf("%s/insn.hex", dir), prog);
     $readmemh($sformatf("%s/uop.hex", dir), um.m);
     $readmemh($sformatf("%s/bias.hex", dir), dm.m);
-    $readmemh($sformatf("%s/inp.hex", dir), inp.m);
+    $readmemh($sformatf("%s/inp.hex", dir), inp.m);   // (K2: copied into gemm_2clk_bd at #1)
     $readmemh($sformatf("%s/wgt0.hex", dir), wg[0].m.m);   $readmemh($sformatf("%s/wgt1.hex", dir), wg[1].m.m);
     $readmemh($sformatf("%s/wgt2.hex", dir), wg[2].m.m);   $readmemh($sformatf("%s/wgt3.hex", dir), wg[3].m.m);
     $readmemh($sformatf("%s/wgt4.hex", dir), wg[4].m.m);   $readmemh($sformatf("%s/wgt5.hex", dir), wg[5].m.m);
@@ -241,10 +271,23 @@ module tb_g2sys;
     // wait until gemm_2clk has been idle for 5000 clk_s cycles
     idle = 0;
     while (idle < 5000) begin @(posedge clk_s); idle = gbusy ? 0 : idle + 1; end
-    for (k = 0; k < 4096; k = k + 1) begin
-      if (acc.m[k] !== acc_exp[k]) begin if (errs < 8) $display("ERR acc[%0d] dut %h exp %h", k, acc.m[k], acc_exp[k]); errs = errs + 1; end
-      if (out.m[k] !== out_exp[k]) begin if (errs < 8) $display("ERR out[%0d] dut %h exp %h", k, out.m[k], out_exp[k]); errs = errs + 1; end
+    -> snap; #0.1;
+    //#### JO added (2026-12-07, O2): out through the store port: the address changes right after an edge (as the store's address
+    //#### register), the BRAM takes it on the next edge and its output register on the one after (RD_LAT 2): after the edge
+    //#### that ends iteration k the data of address k - 1 is out
+    if (O2) begin
+      for (k = 0; k < 4096 + 1; k = k + 1) begin
+        so_addr <= (k % 4096) * 16; so_en <= 1;
+        @(posedge clk_s); #0.01;
+        if (k >= 1 && so_dout !== out_exp[k-1]) begin if (errs < 8) $display("ERR st_out[%0d] dut %h exp %h", k-1, so_dout, out_exp[k-1]); errs = errs + 1; es = es + 1; end
+      end
+      so_en <= 0;
     end
+    for (k = 0; k < 4096; k = k + 1) begin
+      if (acc.m[k] !== acc_exp[k]) begin if (ea < 6) $display("ERR acc[%0d] dut %h exp %h", k, acc.m[k], acc_exp[k]); errs = errs + 1; ea = ea + 1; end
+      if (out.m[k] !== out_exp[k]) begin if (eo < 4) $display("ERR out[%0d] dut %h exp %h", k, out.m[k], out_exp[k]); errs = errs + 1; eo = eo + 1; end
+    end
+    if (errs) $display("ERR count: acc %0d, out %0d, st_out %0d", ea, eo, es);   //#### JO added (2026-12-07)
     if (gerr != 0) begin $display("ERR gemm_2clka err %b", gerr); errs = errs + 1; end
     if (dl != ntl || ds != nts) begin $display("ERR tokens g2l %0d / %0d g2s %0d / %0d", dl, ntl, ds, nts); errs = errs + 1; end
     $display("RESULT %s: %0d instructions, %0d entries differ -> %s (%0d cycles, %0d uop writes beside a busy GEMM)", dir, np, errs,

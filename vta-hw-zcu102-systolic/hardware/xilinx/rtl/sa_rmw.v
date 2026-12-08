@@ -78,8 +78,9 @@ module sa_rmw #(
   reg [1:0]      k5, k6, k7;
   (* max_fanout = 64 *) reg [4:0] sh5;
   reg [7:0]      lo5, lo6, hi5, hi6;
-  reg [31:0]     hb4, hm4;                   // 2^(shift-1) (0 without round / shift 0), and minus 1 for round 2
-  reg            m4;                         // round 2: a negative sum takes hm4
+  //#### JO changed (2026-12-07, 2b build): max_fanout (synthesis had merged these of the two O2 halves' sa_rmw: 32 loads per bit)
+  (* max_fanout = 16 *) reg [31:0]     hb4, hm4;   // 2^(shift-1) (0 without round / shift 0), and minus 1 for round 2
+  (* max_fanout = 16 *) reg            m4;         // round 2: a negative sum takes hm4
   reg [32*N-1:0] t5, h6;
   reg [8*N-1:0]  o7;
 

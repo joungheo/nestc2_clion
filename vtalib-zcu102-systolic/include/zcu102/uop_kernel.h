@@ -180,6 +180,16 @@ class UopKernel {
     b = (b & ~m) | (1ull << VTA_UOP_K2) | ((uint64_t)wgt2_index << VTA_UOP_WGT2_0 & m);
     memcpy(&seq_.back(), &b, sizeof b);
   }
+  //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.9): an output-pair step of a 32 x 32 GEMM (bitstreams "_o2"): uop bit
+  //#### VTA_UOP_O2, with the input pair (kp, wgt2) when kp
+  void PushO2(uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index, bool kp) {
+    if (kp) PushK2(dst_index, src_index, wgt_index, wgt2_index);
+    else Push(0, 0, dst_index, src_index, wgt_index, 0, 0, 0);
+    uint64_t b;
+    memcpy(&b, &seq_.back(), sizeof b);
+    b |= 1ull << VTA_UOP_O2;
+    memcpy(&seq_.back(), &b, sizeof b);
+  }
   //#### JO added (2026-12-02, docs/evta_fusion_gemm_design.md §10): on a GEMM=p2c2 bitstream (VTAHasPixelPair) a GEMM kernel's uop
   //#### followed by the next pixel (dst + 1, src + 1 or any src for a plain reset, the same wgt) becomes one uop with bit
   //#### VTA_UOP_PAIR and the second is dropped: gemm_sa_mx computes both pixels in one step. Once per kernel, before its

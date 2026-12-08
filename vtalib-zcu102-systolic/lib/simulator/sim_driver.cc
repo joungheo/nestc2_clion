@@ -422,9 +422,23 @@ class Device {
             acc_idx += y * op->dst_factor_out + x * op->dst_factor_in;
             inp_idx += y * op->src_factor_out + x * op->src_factor_in;
             wgt_idx += y * op->wgt_factor_out + x * op->wgt_factor_in;
+            //#### JO changed (2026-12-07, docs/evta_gemm_2clk.md §10.9): an output-pair step (uop bit VTA_UOP_O2) runs the step body
+            //#### twice: acc[dst without VTA_ACC_HALF] with wgt / wgt2, acc[dst | VTA_ACC_HALF] with wgt / wgt2 ^ VTA_WGT_HALF
+            uint64_t ub0;
+            memcpy(&ub0, uop_ptr, sizeof ub0);
+            const bool op2 = (ub0 >> VTA_UOP_O2) & 1;
+            if (op2) {
+              static uint64_t no = 0;
+              static bool reg = [] { atexit([] { fprintf(stderr, "EVTA sim: O2 output-pair steps %llu\n", (unsigned long long)no); }); return true; }();
+              (void)reg;
+              no++;
+            }
+            for (uint32_t half = 0; half < (op2 ? 2u : 1u); half++) {
+            if (op2) acc_idx = (acc_idx & ~VTA_ACC_HALF) | (half ? VTA_ACC_HALF : 0);
+            const uint32_t wx = half ? VTA_WGT_HALF : 0;
             BitPacker<VTA_ACC_WIDTH> acc(acc_.BeginPtr(acc_idx));
             BitPacker<VTA_INP_WIDTH> inp(inp_.BeginPtr(inp_idx));
-            BitPacker<VTA_WGT_WIDTH> wgt(wgt_.BeginPtr(wgt_idx));
+            BitPacker<VTA_WGT_WIDTH> wgt(wgt_.BeginPtr(wgt_idx ^ wx));
             //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.8): a paired step (uop bit VTA_UOP_K2) adds the upper half of the
             //#### inp entry times wgt[wgt2] (wgt2 with the same offsets)
             uint64_t ub;
@@ -432,14 +446,14 @@ class Device {
             const bool kp = (ub >> VTA_UOP_K2) & 1;
             uint32_t wgt2_idx = (uint32_t)((ub >> VTA_UOP_WGT2_0) & ((1u << VTA_LOG_WGT_BUFF_DEPTH) - 1)) +
                                 y * op->wgt_factor_out + x * op->wgt_factor_in;
-            if (kp) {   // the paired steps, printed at exit (tests/run_k2_test.sh)
+            if (kp && half == 0) {   // the paired steps, printed at exit (tests/run_k2_test.sh)
               static uint64_t nk = 0;
               static bool reg = [] { atexit([] { fprintf(stderr, "EVTA sim: K2 paired steps %llu\n", (unsigned long long)nk); }); return true; }();
               (void)reg;
               nk++;
             }
             BitPacker<VTA_INP_WIDTH> inp2(inp_hi_.BeginPtr(inp_idx));
-            BitPacker<VTA_WGT_WIDTH> wgt2(wgt_.BeginPtr(kp ? wgt2_idx : wgt_idx));
+            BitPacker<VTA_WGT_WIDTH> wgt2(wgt_.BeginPtr((kp ? wgt2_idx : wgt_idx) ^ wx));
 
             // gemm loop
             for (uint32_t i = 0; i < VTA_BATCH; ++i) {
@@ -460,6 +474,7 @@ class Device {
                                                                   (int)op->rq_shift, (int)op->rq_lo, (int)op->rq_hi);
               }
             }
+            }   //#### JO: half (2026-12-07)
           }
         }
       }

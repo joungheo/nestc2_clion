@@ -13,6 +13,7 @@
 
 struct Shape {
   int H, W, C, KN, K, pad, stride, nvt, tile;
+  int tileW = 0;   // #### JO added (2026-12-08): 0 = tile (square)
 };
 
 static void *vbufRand(size_t n, std::mt19937 &g, int lo, int hi) {
@@ -38,7 +39,7 @@ static void run(int idx, const Shape &s, bool relu, int shift) {
   VTABufferFlush(vb, 0, bias.size() * 4);
   void *vo = VTABufferAlloc(n);
   convolution_wo_tr((int8_t *)vin, (int8_t *)vw, (int32_t *)vb, (int8_t *)vo, 1, s.H, s.W, s.C, s.KN, s.K, s.K, s.pad,
-                    s.stride, relu, true, shift, OH, OW, h, s.nvt, s.tile, s.tile, 0);
+                    s.stride, relu, true, shift, OH, OW, h, s.nvt, s.tile, s.tileW ? s.tileW : s.tile, 0);
   VTABufferInvalidate(vo, 0, n);
   const uint8_t *o = (const uint8_t *)VTABufferGetVirtAddr(vo);
   uint64_t hs = 1469598103934665603ull;
@@ -63,6 +64,7 @@ int main(int argc, char **argv) {
       {28, 28, 64, 64, 3, 1, 2, 2, 7},     // 3x3 stride 2
       {7, 7, 512, 64, 3, 1, 1, 2, 7},      // 32 blocks, weights per pair
       {16, 16, 32, 16, 3, 1, 1, 1, 8},     // one output block
+      {56, 56, 64, 64, 3, 1, 1, 2, 8, 56}, // #### JO added (2026-12-08): Resnet18 layer1 (vt 2, 8 x 56): nF 1 -> 2 with O2
   };
   const int nc = sizeof(cases) / sizeof(cases[0]);
   for (int i = 0; i < nc; i++)

@@ -96,6 +96,13 @@ puts "gemm_2clka: BN $g2abn"
 #### load through ld_inp)
 set k2 [expr {$g2async && [info exists ::env(VTA_K2)] && $::env(VTA_K2) eq "1" ? 1 : 0}]
 puts "32 x 16 GEMM (K2) $k2"
+#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.9): Makefile O2=1 -> 32 x 32 GEMM: gemm_2clk_bd O2 (acc / out inside it, the store
+#### reads out through st_out with read latency 2): no acc_mem / out_mem
+set o2 [expr {$k2 && [info exists ::env(VTA_O2)] && $::env(VTA_O2) eq "1" ? 1 : 0}]
+puts "32 x 32 GEMM (O2) $o2"
+#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.10): Makefile PK=1 -> O2 by DSP packing (gemm_2clk_bd PK)
+set o2pk [expr {$o2 && [info exists ::env(VTA_PK)] && $::env(VTA_PK) eq "1" ? 1 : 0}]
+puts "32 x 32 GEMM by DSP packing (PK) $o2pk"
 #### JO added (2026-12-01): VTA_DMA_MAXOUT=<n> -> bursts in flight of the RTL load / store (default 16)
 set dma_maxout [expr {[info exists ::env(VTA_DMA_MAXOUT)] && $::env(VTA_DMA_MAXOUT) ne "" ? $::env(VTA_DMA_MAXOUT) : 16}]
 puts "RTL DMA bursts in flight $dma_maxout"
@@ -167,7 +174,9 @@ if {$systolic} {
   set rtl_dir [file normalize [file join [file dirname [info script]] .. rtl]]
   add_files -norecurse [list $rtl_dir/sa_pe.v $rtl_dir/sa_array.v $rtl_dir/sa_ctrl.v $rtl_dir/sa_rmw.v $rtl_dir/sa_dw.v $rtl_dir/gemm_sa.v $rtl_dir/gemm_sa_bd.v]
   if {$rtl_load} { add_files -norecurse [list $rtl_dir/load_dma.v [expr {$load_2p ? "$rtl_dir/load_dma2p_bd.v" : "$rtl_dir/load_dma_bd.v"}]] }
-  if {$g2clk} { add_files -norecurse [list $rtl_dir/sa_uexp.v $rtl_dir/gemm_2clk.v $rtl_dir/gemm_2clka.v $rtl_dir/gemm_2clk_bd.v] }
+  #### JO changed (2026-12-07, 2b): + the packed arrays (gemm_sa PK)
+  if {$g2clk} { add_files -norecurse [list $rtl_dir/sa_uexp.v $rtl_dir/gemm_2clk.v $rtl_dir/gemm_2clka.v $rtl_dir/gemm_2clk_bd.v \
+                                           $rtl_dir/sa_pe_pk.v $rtl_dir/sa_array_pk.v] }
   if {$rtl_store} { add_files -norecurse [list $rtl_dir/store_dma.v $rtl_dir/store_dma_bd.v] }
   if {$sa_mx} { add_files -norecurse [list $rtl_dir/sa_pe_px.v $rtl_dir/sa_array_px.v $rtl_dir/sa_ctrl_px.v $rtl_dir/gemm_sa_mx.v \
                                            $rtl_dir/sa_mem_mx.v $rtl_dir/gemm_sa_mx_bd.v] }
@@ -350,11 +359,19 @@ if {$systolic} {
     connect_bd_intf_net [get_bd_intf_pins load_0/inp_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/ld_inp]
   }
   set gemm_sa_0 [get_bd_cells gemm_sa_0]
+  if {$o2} {
+    #### JO added (2026-12-07): acc / out inside gemm_2clk_bd; the store reads out through st_out (latency 2)
+    set_property CONFIG.O2 1 $gemm_sa_0
+    if {$o2pk} { set_property CONFIG.PK 1 $gemm_sa_0 }
+    connect_bd_intf_net [get_bd_intf_pins store_0/out_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/st_out]
+    set_property CONFIG.RD_LAT 2 $store_0
+  } else {
   set acc_mem [ create_bd_cell -type ip -vlnv xilinx.com:ip:blk_mem_gen:8.4 acc_mem ]
   [ init_bram_property $acc_mem 512 $out_mem_depth true ]
   set_property CONFIG.Register_PortA_Output_of_Memory_Primitives {true} $acc_mem
   connect_bd_intf_net [get_bd_intf_pins gemm_sa_0/mem_acc_a] [get_bd_intf_pins acc_mem/BRAM_PORTA]
   connect_bd_intf_net [get_bd_intf_pins gemm_sa_0/mem_acc_b] [get_bd_intf_pins acc_mem/BRAM_PORTB]
+  }
   connect_bd_intf_net [get_bd_intf_pins compute_0/acc_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/hls_acc_a]
   connect_bd_intf_net [get_bd_intf_pins compute_0/acc_mem_V_PORTB] [get_bd_intf_pins gemm_sa_0/hls_acc_b]
   connect_bd_intf_net [get_bd_intf_pins compute_0/out_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/hls_out]
@@ -468,7 +485,8 @@ for {set i 0} {$i < $wgt_part} {incr i} {
 
 # Create and connect out_mem partitions
 #### JO changed (2026-12-01): none with gemm_sa_mx_bd (out is inside it, the store reads it through st_out)
-for {set i 0} {$i < ($sa_mx ? 0 : $out_part)} {incr i} {
+#### JO changed (2026-12-07): none with O2 either (out inside gemm_2clk_bd)
+for {set i 0} {$i < ($sa_mx || $o2 ? 0 : $out_part)} {incr i} {
   # Create instance: out_mem, and set properties
   set out_mem [ create_bd_cell -type ip -vlnv xilinx.com:ip:blk_mem_gen:8.4 out_mem_${i} ]
   [ init_bram_property $out_mem $out_mem_width $out_mem_depth ]

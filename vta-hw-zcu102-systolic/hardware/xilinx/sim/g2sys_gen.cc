@@ -50,6 +50,12 @@ int main(int argc, char **argv) {
   for (int i = 0; i < VTA_WGT_BUFF_DEPTH; i++)
     for (int j = 0; j < WGT_MAT_AXI_RATIO; j++)
       for (int k = 0; k < VTA_BUS_WIDTH / 32; k++) wgt_mem[i][j].range(32 * k + 31, 32 * k) = rnd() ^ (rnd() << 8);
+  //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.10): WCLIP=1: no weight -128 (the packed GEMM, gemm_sa PK)
+  if (getenv("WCLIP") && atoi(getenv("WCLIP")))
+    for (int i = 0; i < VTA_WGT_BUFF_DEPTH; i++)
+      for (int j = 0; j < WGT_MAT_AXI_RATIO; j++)
+        for (int k = 0; k < VTA_BUS_WIDTH / 8; k++)
+          if (wgt_mem[i][j].range(8 * k + 7, 8 * k) == 0x80) wgt_mem[i][j].range(8 * k + 7, 8 * k) = 0x81;
   for (int i = 0; i < NU; i++) {
     uop_T u = 0;
     u.range(VTA_UOP_GEM_0_1, VTA_UOP_GEM_0_0) = rnd();
@@ -129,6 +135,9 @@ int main(int argc, char **argv) {
     i.wgt_factor_out = rnd(); i.wgt_factor_in = rnd();
     i.reset_reg = rnd() % 4 == 0;
     i.bias_reset = i.reset_reg && (rnd() & 1);
+    //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.9): NOBIAS=1: no bias reset (an "_o2" gemm_2clk_bd reads a bias row's src
+    //#### in the acc half of its dst, the C model the flat acc; the random src / dst here do not keep to that; tb_gemm_sa_o2 tests it)
+    if (getenv("NOBIAS") && atoi(getenv("NOBIAS"))) i.bias_reset = 0;
     i.rq_en = rnd() & 1; i.rq_round = rnd() % 3; i.rq_shift = rnd() % 32;
     i.rq_lo = (int) (rnd() % 256) - 128; i.rq_hi = (int) (rnd() % 256) - 128;
     if (i.rq_hi < i.rq_lo) { int t = i.rq_hi; i.rq_hi = i.rq_lo; i.rq_lo = t; }
