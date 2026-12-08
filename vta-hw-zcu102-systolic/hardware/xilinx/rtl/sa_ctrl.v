@@ -114,7 +114,14 @@ module sa_ctrl #(
   wire          in_op    = O2 ? s_uop_tdata[UOW-1] : 1'b0;                                  // #### JO added (2026-12-07)
   //wire          in_newrun = !have_prev || in_wgt != prev_wgt || in_first || (K2 && in_wgt2 != prev_wgt2);
   wire          in_newrun = !have_prev || in_wgt != prev_wgt || in_first || (K2 && in_wgt2 != prev_wgt2) || (O2 && in_op != prev_op);
-  assign s_uop_tready = !rst && !f_full && !(in_newrun && q_full);
+  //assign s_uop_tready = !rst && !f_full && !(in_newrun && q_full);
+  //#### JO changed (2026-12-08, docs/evta_gemm_2clk.md §10.10, O2 at 580 MHz: wp -> f_full -> tready -> sa_uexp od was -0.166 ns):
+  //#### with O2 "room for one more" is a register made a cycle earlier (one FIFO / run queue entry less), so tready no longer
+  //#### depends on the pointers combinationally
+  //#### JO changed (2026-12-08): f_ok / q_ok are the exact next-cycle "not full" (count after this cycle's enq / issue, start), made
+  //#### below the fill engine; the first version ("count + 1 < depth" one cycle late) cost 24 % GEMM cycles (rtl tb, GAP 0)
+  reg f_ok = 1'b0, q_ok = 1'b0;
+  assign s_uop_tready = O2 ? (!rst && f_ok && !(in_newrun && !q_ok)) : (!rst && !f_full && !(in_newrun && q_full));
   wire          enq = s_uop_tvalid && s_uop_tready;
 
   // head
@@ -144,6 +151,13 @@ module sa_ctrl #(
   wire          issue = !f_empty && (!h_newrun || ready);
   wire          latch = issue && h_newrun;
   wire          start = !q_empty && (!pend || latch);
+  //#### JO added (2026-12-08, O2): the counts after this cycle (FD + 2 / RD + 2 bits)
+  wire [FD+1:0] f_next = {1'b0, wp - rp} + enq - issue;
+  wire [RD+1:0] q_next = {1'b0, qw - qr} + (enq && in_newrun) - start;
+  always @(posedge clk) begin
+    f_ok <= !rst && f_next < (1 << FD);
+    q_ok <= !rst && q_next < (1 << RD);
+  end
 
   always @(posedge clk) begin
     if (rst) begin

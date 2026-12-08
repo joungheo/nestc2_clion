@@ -28,7 +28,7 @@ PIECES = [
     (r'w2u', lambda m: 'w2 + compute의 uop LOAD가 보낸 GEMM을 다 기다리지 않음 (`BUILD_TAG=w2u`; docs/evta_gemm_2clk.md §9.2)'),
     (r'g(\d+)', lambda m: 'GEMM 클럭 약 %s MHz (`GFREQ=`)' % m.group(1)),
     (r'k2', lambda m: '32 x 16 GEMM: 입력 블록 둘을 한 step에 (`K2=1`; inp entry 256 bit, uop bit 61 / wgt2; vtalib `evtaK2`, `EVTA_K2`; docs/evta_gemm_2clk.md §10.8)'),
-    (r'o2(pk)?', lambda m: '32 x 32 GEMM: 출력 블록 둘을 한 step에 (`O2=1`; acc / out 두 반쪽, uop bit 60; vtalib `evtaO2`, `EVTA_O2`; docs/evta_gemm_2clk.md §10.9)' + ('. DSP 하나에 weight 둘 (`PK=1`, 2b; weight -127..127, vtalib가 -128을 -127로 `EVTA_WCLIP`; §10.10)' if m.group(1) else '')),
+    (r'o2(pkh?)?', lambda m: '32 x 32 GEMM: 출력 블록 둘을 한 step에 (`O2=1`; acc / out 두 반쪽, uop bit 60; vtalib `evtaO2`, `EVTA_O2`; docs/evta_gemm_2clk.md §10.9)' + ('. DSP 하나에 weight 둘 (`PK=1`, 2b; weight -127..127, vtalib가 -128을 -127로 `EVTA_WCLIP`; §10.10)' if m.group(1) else '') + ('; 하드웨어가 load에서 -128을 -127로 (load_dma WCLIP, vtalib clip 없음)' if m.group(1) == 'pkh' else '')),
     (r'bn', lambda m: 'gemm_2clka request ring의 acc B 쓰기를 128-bit lane 하나로 (`G2ABN=1`; docs/evta_gemm_2clk.md §10.7)'),
     (r'dma', lambda m: 'RTL load DMA (`DMA=1`)'),
     (r'(\d+)mhz', lambda m: 'EVTA 클럭 약 %s MHz (`FREQ=` 또는 배선 뒤 MMCM 조정)' % m.group(1)),

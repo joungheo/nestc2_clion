@@ -183,7 +183,7 @@ module gemm_sa #(
   wire          tv0 = tv && (!O2 || top || !td[DW-1]);
   wire          done0, rbusy0;
   wire [1:0]    dtok0;
-  sa_rmw #(.N(N), .PW(PR), .DW(DW)) rmw (
+  sa_rmw #(.N(N), .PW(PR), .DW(DW), .OREG(O2)) rmw (   //#### JO: OREG (2026-12-08)
     .clk(clk), .rst(rst), .row(row), .tag_valid(tv0), .tag_dst(tdm), .tag_reset(tz), .tag_bias(tb), .tag_src(tsm), .tag_rq(trq), .tag_last(tl), .tag_tok(tk),
     .acc_rd_en(acc_rd_en), .acc_rd_addr(acc_rd_addr), .acc_rd_data(acc_rd_data),
     .acc_wr_en(acc_wr_en), .acc_wr_addr(acc_wr_addr), .acc_wr_data(acc_wr_data),
@@ -193,7 +193,7 @@ module gemm_sa #(
     if (O2) begin : g_rmw1
       wire done1, rbusy1;
       wire [1:0] dtok1;
-      sa_rmw #(.N(N), .PW(PR), .DW(DW)) rmw1 (
+      sa_rmw #(.N(N), .PW(PR), .DW(DW), .OREG(O2)) rmw1 (   //#### JO: OREG (2026-12-08)
         .clk(clk), .rst(rst), .row(row_b), .tag_valid(tv && (top || td[DW-1])), .tag_dst(tdm), .tag_reset(tz), .tag_bias(tb),
         .tag_src(tsm), .tag_rq(trq), .tag_last(tl), .tag_tok(tk),
         .acc_rd_en(acc1_rd_en), .acc_rd_addr(acc1_rd_addr), .acc_rd_data(acc1_rd_data),

@@ -15,6 +15,7 @@
 #include <cassert>
 #include <cstring>
 #include <map>
+#include <set>   //#### JO added (2026-12-08): wclipConst
 #include <tuple>
 #include <mutex>
 #include "llvm/ADT/ArrayRef.h"
@@ -108,6 +109,14 @@ void *VTAConstBufferAlloc(const void *src, size_t size) {
   VTABufferCopy(src, 0, b, 0, size, 1);
   constBuffers.push_back({b, size, h, 1});
   return b;
+}
+
+//#### JO added (2026-12-08): the size of a constant buffer (0 when buf is not one)
+static size_t constBufferSize(const void *buf) {
+  std::lock_guard<std::mutex> lock(constBufferMutex);
+  for (auto &c : constBuffers)
+    if (c.buf == buf) return c.size;
+  return 0;
 }
 
 void VTAConstBufferFree(void *buf) {
@@ -1466,18 +1475,49 @@ static bool evtaWClip() {
 #else
     char name[256] = {0};
     FILE *f = fopen("/tmp/evta_bitstream", "r");
-    bool r = f && fgets(name, sizeof(name), f) && strstr(name, "_o2pk") && strncmp(name, "FAILED", 6);
+    //#### JO changed (2026-12-08): not on "_o2pkh" (the load clips the weights in hardware)
+    bool r = f && fgets(name, sizeof(name), f) && strstr(name, "_o2pk") && !strstr(name, "_o2pkh") && strncmp(name, "FAILED", 6);
     if (f) fclose(f);
     return r;
 #endif
   }();
   return on;
 }
+//#### JO changed (2026-12-08): 8 bytes at a time (DeiT's run-time weights took about 3.4 ms per image byte by byte)
+static bool clip8(int8_t *p, size_t n) {
+  bool ch = false;
+  size_t i = 0;
+  if (((uintptr_t)p & 7) == 0)
+    for (; i + 8 <= n; i += 8) {
+      const uint64_t x = *(const uint64_t *)(p + i) ^ 0x8080808080808080ull;   // a byte -128 becomes 0
+      if (!((x - 0x0101010101010101ull) & ~x & 0x8080808080808080ull)) continue;
+      for (int k = 0; k < 8; k++)
+        if (p[i + k] == -128) { p[i + k] = -127; ch = true; }
+    }
+  for (; i < n; i++)
+    if (p[i] == -128) { p[i] = -127; ch = true; }
+  return ch;
+}
 static void wclipBuf(void *buf, size_t n) {
   if (!evtaWClip()) return;
-  int8_t *p = (int8_t *)VTABufferGetVirtAddr(buf);
-  for (size_t i = 0; i < n; i++)
-    if (p[i] == -128) p[i] = -127;
+  clip8((int8_t *)VTABufferGetVirtAddr(buf), n);
+}
+extern "C" void VTAMarkWgtClipped(const void *buf);
+static size_t constBufferSize(const void *buf);
+//#### JO added (2026-12-08, docs/evta_gemm_2clk.md §10.10): a conv's weight buffer, when it is a bundle constant (VTAConstBufferAlloc),
+//#### is clipped whole the first time a conv uses it (one pass, 8 bytes at a time) and marked, so its LOADs skip the per-region scan
+static void wclipConst(void *buf) {
+  if (!buf || !evtaWClip()) return;
+  static std::mutex m;
+  static std::set<void *> done;
+  {
+    std::lock_guard<std::mutex> lock(m);
+    if (!done.insert(buf).second) return;
+  }
+  const size_t n = constBufferSize(buf);
+  if (!n) return;   // not a constant: the LOAD clips its region
+  if (clip8((int8_t *)VTABufferGetVirtAddr(buf), n)) VTABufferFlush(buf, 0, n);
+  VTAMarkWgtClipped(buf);
 }
 static bool evtaP2c2() {
 #if (NESTC_USE_VTASIM)
@@ -1566,6 +1606,7 @@ void conv_kernel(uint32_t sizeOutTileH,
                  const ConvPool *pool = nullptr,     //#### JO added (2026-11-02): pool
                  const ConvDw *dw = nullptr) {       //#### JO added (2026-11-08): depthwise
 
+  wclipConst(vta_filter_buf);   //#### JO added (2026-12-08)
   uint32_t resizedOutTileH = (sizeInTileH-KH) / stride_size + 1;
   uint32_t resizedOutTileW = (sizeInTileW-KW) / stride_size + 1;
   uint32_t resizedInTileH =  (resizedOutTileH - 1) * stride_size + KH;

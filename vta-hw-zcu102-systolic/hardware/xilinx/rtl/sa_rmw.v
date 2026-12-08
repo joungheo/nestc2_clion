@@ -25,7 +25,11 @@ module sa_rmw #(
   parameter N = 16,
   parameter PW = 20,
   parameter DW = 12,
-  parameter BFWD = 1    // #### JO added (2026-12-02): 0 = a bias row is never forwarded (gemm_sa_mx reads it from another bank)
+  parameter BFWD = 1,   // #### JO added (2026-12-02): 0 = a bias row is never forwarded (gemm_sa_mx reads it from another bank)
+  //#### JO added (2026-12-08, docs/evta_gemm_2clk.md §10.10, 2b at 580 MHz): OREG = 1: the out stages take two more cycles (the
+  //#### arithmetic shift in two steps, the clip compares registered before the select; out written in S9), and the round constants
+  //#### are made one stage earlier and copied per lane (keep: synthesis had merged the two O2 halves' copies). acc is unchanged.
+  parameter OREG = 0
 ) (
   input  wire              clk,
   input  wire              rst,
@@ -83,6 +87,9 @@ module sa_rmw #(
   (* max_fanout = 16 *) reg            m4;         // round 2: a negative sum takes hm4
   reg [32*N-1:0] t5, h6;
   reg [8*N-1:0]  o7;
+  reg            v8, v9, l8, l9;   //#### JO added (2026-12-08, OREG)
+  reg [DW-1:0]   d8, d9;
+  reg [1:0]      k8, k9;
 
   // forwarding flags. S1 (for p3 in S2): the rows 2 / 3 / 4 ahead are now in S3 / S4 / W1. S2 (for the add in S3): the row
   // 1 ahead is now in S3. g*z / f1z: that row writes 0.
@@ -94,20 +101,56 @@ module sa_rmw #(
   wire [32*N-1:0] old = f1 ? (f1z ? {32*N{1'b0}} : s4) : p3;
   wire [32*N-1:0] sum;
   genvar k;
+  //#### JO added (2026-12-08, OREG): the round constants one stage earlier (from q2) and per-lane copies in S4
+  wire       qe2 = q2[0];
+  wire [1:0] qr2 = q2[2:1];
+  wire [4:0] qs2 = q2[7:3];
+  reg [31:0] hb3, hm3;
+  reg        m3;
+  always @(posedge clk) begin
+    hb3 <= (qe2 && qr2 != 2'd0 && qs2 != 5'd0) ? (32'd1 << (qs2 - 5'd1)) : 32'd0;
+    hm3 <= (qe2 && qr2 != 2'd0 && qs2 != 5'd0) ? (32'd1 << (qs2 - 5'd1)) - 32'd1 : 32'd0;
+    m3  <= qe2 && qr2 == 2'd2 && qs2 != 5'd0;
+  end
+  // OREG stages: u7 (the shift by 8 x sh[4:3]), h7 (by sh[2:0]), c8 (the compares), o9 (the select)
+  reg [4:0] sh6;
+  reg       e7, e8;
+  reg [7:0] lo7, hi7, lo8, hi8;
+  wire [8*N-1:0] o_last;
   generate
     for (k = 0; k < N; k = k + 1) begin : lane
       assign sum[32*k+31:32*k] = old[32*k+31:32*k] + {{(32-PW){r3[PW*k+PW-1]}}, r3[PW*k+PW-1:PW*k]};
-      assign out_wr_data[8*k+7:8*k] = o7[8*k+7:8*k];
       wire [31:0] sk = s4[32*k+31:32*k];
       wire [31:0] tk = t5[32*k+31:32*k];
       wire signed [31:0] hk = h6[32*k+31:32*k];
-      always @(posedge clk) begin
-        t5[32*k+31:32*k] <= sk + ((m4 && sk[31]) ? hm4 : hb4);
-        h6[32*k+31:32*k] <= $signed(tk) >>> sh5;
-        o7[8*k+7:8*k]    <= !e6 ? hk[7:0] :
-                            hk < $signed({{24{lo6[7]}}, lo6}) ? lo6 :
-                            hk > $signed({{24{hi6[7]}}, hi6}) ? hi6 : hk[7:0];
+      if (!OREG) begin : o0
+        always @(posedge clk) begin
+          t5[32*k+31:32*k] <= sk + ((m4 && sk[31]) ? hm4 : hb4);
+          h6[32*k+31:32*k] <= $signed(tk) >>> sh5;
+          o7[8*k+7:8*k]    <= !e6 ? hk[7:0] :
+                              hk < $signed({{24{lo6[7]}}, lo6}) ? lo6 :
+                              hk > $signed({{24{hi6[7]}}, hi6}) ? hi6 : hk[7:0];
+        end
+        assign o_last[8*k+7:8*k] = o7[8*k+7:8*k];
+      end else begin : o1
+        (* keep = "true" *) reg [31:0] hbl, hml;
+        (* keep = "true" *) reg        ml;
+        reg signed [31:0] u6, h7;
+        reg lt8, gt8;
+        reg [7:0] w8, o9;
+        always @(posedge clk) begin
+          hbl <= hb3; hml <= hm3; ml <= m3;                              // S4 (as hb4 / hm4 / m4)
+          t5[32*k+31:32*k] <= sk + ((ml && sk[31]) ? hml : hbl);         // S5
+          u6 <= $signed(tk) >>> {sh5[4:3], 3'd0};                        // S6
+          h7 <= u6 >>> sh6[2:0];                                         // S7
+          lt8 <= h7 < $signed({{24{lo7[7]}}, lo7});                      // S8
+          gt8 <= h7 > $signed({{24{hi7[7]}}, hi7});
+          w8 <= h7[7:0];
+          o9 <= !e8 ? w8 : lt8 ? lo8 : gt8 ? hi8 : w8;                   // S9
+        end
+        assign o_last[8*k+7:8*k] = o9;
       end
+      assign out_wr_data[8*k+7:8*k] = o_last[8*k+7:8*k];
     end
   endgenerate
 
@@ -130,6 +173,11 @@ module sa_rmw #(
     d7 <= d6; l7 <= l6; k7 <= k6;
     if (rst) begin v5 <= 0; v6 <= 0; v7 <= 0; end
     else begin v5 <= v4; v6 <= v5; v7 <= v6; end
+    //#### JO added (2026-12-08, OREG): S6..S9 of the longer out path (sh6 / e / lo / hi with the data, d / l / k / v to S9)
+    sh6 <= sh5; e7 <= e6; lo7 <= lo6; hi7 <= hi6; e8 <= e7; lo8 <= lo7; hi8 <= hi7;
+    d8 <= d7; l8 <= l7; k8 <= k7; d9 <= d8; l9 <= l8; k9 <= k8;
+    if (rst) begin v8 <= 0; v9 <= 0; end
+    else begin v8 <= v7; v9 <= v8; end
   end
 
   always @(posedge clk) begin
@@ -153,9 +201,11 @@ module sa_rmw #(
   assign acc_wr_en   = v4;
   assign acc_wr_addr = d4;
   assign acc_wr_data = z4 ? {32*N{1'b0}} : s4;
-  assign out_wr_en   = v7;
-  assign out_wr_addr = d7;
-  assign done        = v7 && l7;
-  assign done_tok    = (v7 && l7) ? k7 : 2'b00;
-  assign busy        = v1 || v2 || v3 || v4 || v5 || v6 || v7;
+  //#### JO changed (2026-12-08, OREG): the out write, done and tokens two cycles later
+  wire           vo = OREG ? v9 : v7, lo_ = OREG ? l9 : l7;
+  assign out_wr_en   = vo;
+  assign out_wr_addr = OREG ? d9 : d7;
+  assign done        = vo && lo_;
+  assign done_tok    = (vo && lo_) ? (OREG ? k9 : k7) : 2'b00;
+  assign busy        = v1 || v2 || v3 || v4 || v5 || v6 || v7 || (OREG && (v8 || v9));
 endmodule

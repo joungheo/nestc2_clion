@@ -28,7 +28,10 @@ module load_dma #(
   parameter integer TOK_DELAY = 0,       // cycles between the last SRAM write and the l2g token (registered SRAM ports)
   parameter [3:0] AXI_CACHE = 4'b0011,
   parameter [2:0] AXI_PROT = 3'b000,
-  parameter integer WP2 = 0              // 1: wgt LOADs over two read ports (see above)
+  parameter integer WP2 = 0,             // 1: wgt LOADs over two read ports (see above)
+  //#### JO added (2026-12-08, docs/evta_gemm_2clk.md §10.10): WCLIP = 1 writes every weight byte -128 (0x80) as -127 (0x81): the
+  //#### packed 32 x 32 GEMM (gemm_sa PK) needs weights in -127..127; done here the runtime does not touch the weights
+  parameter integer WCLIP = 0
 ) (
   input  wire          clk,
   input  wire          rstn,
@@ -119,6 +122,16 @@ module load_dma #(
   wire [15:0] i_xs   = ins[95:80];
   wire [15:0] i_xst  = ins[111:96];
   wire [15:0] i_pads = ins[127:112];
+  //#### JO added (2026-12-08, WCLIP): a weight beat with each byte 0x80 made 0x81
+  function automatic [127:0] wclip(input [127:0] d);
+    integer b;
+    begin
+      wclip = d;
+      if (WCLIP != 0)
+        for (b = 0; b < 16; b = b + 1)
+          if (d[8*b +: 8] == 8'h80) wclip[8*b +: 8] = 8'h81;
+    end
+  endfunction
   wire        i_wgt  = i_mem == MEM_WGT;
   reg  [15:0] row;               // rows issued
   reg  [31:0] row_addr;          // byte address of the current row
@@ -272,7 +285,7 @@ module load_dma #(
           if (w_inp) begin
             inp_addr <= w_sram; inp_din <= rdata; inp_we <= 1'b1; w_sram <= w_sram + 1'b1;
           end else begin
-            wgt_addr <= w_sram; wgt_din <= rdata; wgt_we <= 16'd1 << w_beat; w_beat <= w_beat + 1'b1;
+            wgt_addr <= w_sram; wgt_din <= wclip(rdata); wgt_we <= 16'd1 << w_beat; w_beat <= w_beat + 1'b1;
             if (w_beat == 4'd15) w_sram <= w_sram + 1'b1;
           end
           if (!w_inp && w_beat != 4'd15) ;   // more beats of this wgt entry
@@ -289,11 +302,11 @@ module load_dma #(
         W_W2S: begin a0 <= 1'b1; a1 <= w_tot > 1; wst <= W_W2; end   // w_tot is set now
         W_W2: begin   // WP2 wgt: lane 0 from port 0, lane 1 from port 1, until both have written their entries
           if (rbeat) begin
-            wgt_addr <= w_sram + n0[15:0]; wgt_din <= rdata; wgt_we <= 16'd1 << k0; k0 <= k0 + 1'b1;
+            wgt_addr <= w_sram + n0[15:0]; wgt_din <= wclip(rdata); wgt_we <= 16'd1 << k0; k0 <= k0 + 1'b1;
             if (k0 == 4'd15) begin n0 <= n0 + 2; a0 <= a0nx; end
           end
           if (rbeat1) begin
-            wgt_addr1 <= w_sram + n1[15:0]; wgt_din1 <= rdata1; wgt_we1 <= 16'd1 << k1; k1 <= k1 + 1'b1;
+            wgt_addr1 <= w_sram + n1[15:0]; wgt_din1 <= wclip(rdata1); wgt_we1 <= 16'd1 << k1; k1 <= k1 + 1'b1;
             if (k1 == 4'd15) begin n1 <= n1 + 2; a1 <= a1nx; end
           end
           if (!a0 && !a1) wst <= W_TOK;

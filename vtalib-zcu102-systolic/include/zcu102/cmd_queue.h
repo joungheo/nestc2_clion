@@ -136,7 +136,8 @@ class CommandQueue {
       if (e && *e) return atoi(e) > 0;
       char name[256] = {0};
       FILE *f = fopen("/tmp/evta_bitstream", "r");
-      bool r = f && fgets(name, sizeof(name), f) && strstr(name, "_o2pk") && strncmp(name, "FAILED", 6);
+      //#### JO changed (2026-12-08): not on "_o2pkh" (the load clips the weights in hardware)
+      bool r = f && fgets(name, sizeof(name), f) && strstr(name, "_o2pk") && !strstr(name, "_o2pkh") && strncmp(name, "FAILED", 6);
       if (f) fclose(f);
       return r;
     }();
@@ -163,6 +164,8 @@ class CommandQueue {
   //#### JO added (2026-12-08): the wgt LOAD regions LoadBuffer2D has clipped (a recording LOADs the same weights for every tile:
   //#### scanning them each time cost about 130 ms in the first image of Resnet18 / VGG16)
   static std::unordered_set<uint64_t>& ClippedLoads() { static std::unordered_set<uint64_t> s; return s; }
+  //#### JO added (2026-12-08): whole wgt buffers the bundle library clipped at their first use (VTAMarkWgtClipped)
+  static std::unordered_set<const void *>& WgtClippedBufs() { static std::unordered_set<const void *> s; return s; }
 
   void LoadBuffer2D(void* src_dram_addr,
                     uint32_t src_elem_offset,
@@ -181,7 +184,7 @@ class CommandQueue {
     insn->sram_base = dst_sram_index;
     DataBuffer* src = DataBuffer::FromHandle(src_dram_addr);
     //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.10): weights -128 -> -127 in DRAM before a wgt LOAD (WgtClip)
-    if (dst_memory_type == VTA_MEM_ID_WGT && WgtClip()) {
+    if (dst_memory_type == VTA_MEM_ID_WGT && WgtClip() && !WgtClippedBufs().count(src_dram_addr)) {   //#### JO: + WgtClippedBufs (2026-12-08)
       //#### JO changed (2026-12-08): once per region (address, rows, row length, stride); weights written at run time are clipped
       //#### where they are made (wclipBuf), so a region seen before is not scanned again
       const uint64_t key = ((uint64_t)(src->phy_addr() / VTA_WGT_ELEM_BYTES + src_elem_offset) << 24) ^

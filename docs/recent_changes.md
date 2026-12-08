@@ -21,6 +21,16 @@
 
 ---
 
+### 2026-12-08 밤 ubuntu2 — single `SYS_BIN`을 32 × 32 GEMM 2b 403 / 580(`_o2pkh`)으로
+- **바뀐 것:**
+  - systolic RTL: `load_dma` `WCLIP`(weight −128 → −127, `PK=1`일 때), `sa_rmw` `OREG`, `sa_ctrl` 다음 cycle tready 레지스터, BD out 쓰기 레지스터(O2에서만). Makefile 이름 `_o2pkh`.
+  - vtalib-systolic: `_o2pkh`에서는 소프트웨어 weight clip 없음; `wclipBuf` 8 byte 단위, 상수 weight buffer 전체 clip(`VTAMarkWgtClipped`).
+  - `run_all.sh` single `SYS_BIN` = `vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clka9_dma2_w2_403mhz_g580_bn_k2_o2pkh_rq.bin`. 태그 `hw-single-o2pkh-261208`.
+  - 보드 `/lib/firmware`에서 2b 시험판 셋(`..._348mhz_g501_bn_k2_o2pk_rq.bin`, `..._364mhz_g523_bn_k2_o2pk_rq.bin`, `..._396mhz_g570_bn_k2_o2pkh_rq.bin`)을 지웠다(364 판은 `bit/` 보관 dir에 남음).
+- **다른 쪽이 할 일:**
+  - `실행 파일 다시 빌드`: vtalib-systolic을 쓰는 모든 build dir. 이 commit 전의 vtalib으로 새 `SYS_BIN`을 쓰면 O2가 꺼진 채 돈다(출력은 맞음, 느림; `_o2` 판정은 12-08 commit부터).
+  - `bitstream`: 보드 `bit/evta_single_amul_dw_2clka9_dma2_w2_k2_bn_o2pkh_403MHz_g580_261208/`, `/lib/firmware`에 같은 이름.
+
 ### 2026-12-08 ubuntu2 — 32 × 32 GEMM 2b(`O2=1 PK=1`, 364 / 523 MHz), vtalib O2 / weight clip
 - **바뀐 것:**
   - systolic RTL: `sa_ctrl` / `gemm_sa` / `sa_uexp` / `gemm_2clka` / `gen_gemm_2clk_bd.py` 파라미터 `O2`, `PK`(기본 0은 그대로), `sa_array_pk` `SPLIT`; Makefile `O2=1 PK=1`(`_o2pk`), `vivado.tcl`(acc / out을 RTL 안에, store `st_out`). 시험 `run_gemm_sa_o2.sh`, `run_gemm_2clka.sh` / `run_g2sys.sh`의 `O2` / `PK`.

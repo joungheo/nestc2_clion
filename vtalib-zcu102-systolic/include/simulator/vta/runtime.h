@@ -233,6 +233,7 @@ TVM_DLL void VTAUopPush(VTACommandHandle cmdH,
 //#### shifts inp[src] into the window, emit = 1 adds sum_k w[wgt][j][k] * win_k[j] to acc[dst][j]
 TVM_DLL void VTAUopPushK2(VTACommandHandle cmdH, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index);   //#### JO added (2026-12-07)
 TVM_DLL void VTAUopPushO2(VTACommandHandle cmdH, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index, uint32_t kp);   //#### JO added (2026-12-07)
+TVM_DLL void VTAMarkWgtClipped(const void *buf);   //#### JO added (2026-12-08): a whole wgt buffer already clipped (-128 -> -127)
 TVM_DLL void VTAUopPushDw(VTACommandHandle cmdH, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t emit);
 
 

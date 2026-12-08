@@ -1788,6 +1788,8 @@ void VTAUopPushK2(VTACommandHandle cmdH, uint32_t dst_index, uint32_t src_index,
   static_cast<vta::CommandQueue*>(cmdH)->record_kernel()->PushK2(dst_index, src_index, wgt_index, wgt2_index);
 }
 //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.9)
+void VTAMarkWgtClipped(const void *buf) { (void)buf; }   //#### JO added (2026-12-08): the simulator has no weight clip
+
 void VTAUopPushO2(VTACommandHandle cmdH, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index, uint32_t kp) {
   static_cast<vta::CommandQueue*>(cmdH)->record_kernel()->PushO2(dst_index, src_index, wgt_index, wgt2_index, kp != 0);
 }

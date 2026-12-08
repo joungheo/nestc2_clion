@@ -1110,7 +1110,40 @@ Vgg16Cifar10Test:  EVTA_SCHED='34,32,16,64,3,1:1,16,32;16,16,64,128,3,1:2,16,16'
   - **2b가 클럭이 10 % 낮은데도 Resnet 셋은 K2보다 9–11 % 빠르다.** O2가 같은 클럭에서 18 % 줄인다(전에는 7–11 %).
   - MobileNetV2 둘도 O2가 이득이 됐다(+5.8 % → −2.4 %). EVTA run 합 5.52 → 5.33 ms, 명령 9,316 → 8,998개. 다만 클럭이 낮아 K2보다 4.6 % 느리다.
   - VGG16의 차이 대부분은 첫 장 clip(30 ms / 100장)이다. DeiT는 `wclipBuf`(장마다 약 3.4 ms, byte 단위 loop)가 남았다.
-- **다음:** `wclipBuf`도 8 byte 단위로, 첫 장 clip을 모델을 불러올 때로. RTL은 `sa_rmw` requantize 단과 uop FIFO 출력에 레지스터를 더해 580 MHz에 다시 도전한다.
+- **weight clip 비용 줄이기(vtalib, 2026-12-08):** `wclipBuf`를 8 byte 단위로(DeiT 장마다 3.4 → 약 0.9 ms). conv가 bundle 상수 weight buffer를 처음 쓸 때 buffer 전체를 한 번에 고치고 표시한다(`wclipConst`, `VTAMarkWgtClipped`). 첫 장 비용(약 29 ms)은 줄지 않았다. 훑기 자체가 아닌 다른 첫 장 처리로 보이며, 아래 하드웨어 clip으로 이 경로 자체를 쓰지 않게 됐다.
+- **하드웨어 weight clip(`load_dma` `WCLIP`, 2026-12-08):** load DMA가 wgt SRAM에 쓰는 세 곳(1 포트, 2 포트의 두 lane)에서 beat의 16 byte마다 0x80을 0x81로 쓴다(같은 cycle 안의 비교와 선택). `PK=1`일 때 `vivado.tcl`이 켜고, 이름은 `_o2pkh`다(h: 하드웨어 clip). vtalib는 `_o2pkh` 판에서 소프트웨어 clip을 하지 않는다. 시험: `run_load_dma2p.sh WCLIP=1`(기대값도 clip, 시험 데이터에 0x80 2,814 byte) PASS.
+- **580 MHz용 RTL(O2 판에서만 켜짐):**
+  - `sa_rmw` `OREG`: out 쪽 shift를 두 단으로, clip은 비교와 선택을 나누고, round 상수를 한 단 일찍 만들어 차선마다 `keep` 사본을 둔다. out 쓰기 / done / token이 2 cycle 늦다(acc 쪽 그대로).
+  - `sa_ctrl`: `s_uop_tready`를 레지스터에서(`wp` → tready → `sa_uexp` `od` 경로를 끊음).
+  - BD: out 반쪽 BRAM 쓰기 앞에 레지스터 한 단(store는 g2s token 뒤에 읽는다).
+  - **tready 버그:** 첫 판은 "한 cycle 전 개수 + 1 < depth"로 판단해 자리가 있어도 막는 cycle이 생겼다. 그래서 GEMM cycle이 24 % 늘었다(`tb_gemm_sa_o2` GAP 0, seed 1: 1,960 → 2,421). 보드에서도 그 판(396 / 570 MHz, 하드웨어 clip, dump는 같음)이 클럭이 9 % 높은데 364 / 523 판보다 빠르지 않았다(Resnet18 10.16 대 9.61 ms; GEMM이 많은 run이 17 % 느림). 이번 cycle의 넣기 / 꺼내기를 반영한 다음 cycle의 정확한 개수로 고쳤다(`f_next`, `q_next`). cycle은 이전 RTL + 2(`OREG` 지연)다.
+  - 시험: `run_gemm_sa_o2.sh` PK=1 / 0, `run_gemm_sa_k2.sh`, `run_gemm_2clka.sh K2=1 O2=1 PK=1`, `run_g2sys.sh ... PK=1` 모두 PASS.
+
+| 빌드(403 / 580) | 전략 | GEMM WNS<br>ns | 결과 |
+|---|---|---|---|
+| t5(tready 버그 판) | `Congestion_SpreadLogic_high` | −0.029 | phys_opt −0.025 → 396.2 / 569.6 MHz로 낮춤(시험판) |
+| t6 | `Performance_ExtraTimingOpt` | – | row Y219 근처 배선 충돌로 실패 |
+| t7 | `Congestion_SpreadLogic_high` | – | 배선 충돌로 실패 |
+| **t8** | `Congestion_SpreadLogic_medium` | −0.002 | **phys_opt로 0.000: 403.07 / 579.41 MHz 그대로** |
+
+- t8: WNS EVTA +0.031, GEMM 0.000, HP +0.180 ns, WHS 0.000 ns. bitstream `..._sa_amul_dw_2clka9_dma2_w2_403mhz_g580_bn_k2_o2pkh_rq.bin`, 보관 `bit/evta_single_amul_dw_2clka9_dma2_w2_k2_bn_o2pkh_403MHz_g580_261208/`.
+- timing 위주 전략은 이 보드에서 row Y219 바로 아래 HLS compute net이 겹쳐 세 번 실패했다(t2, t6, t7). 혼잡을 펴는 전략이 맞다.
+- **보드(2026-12-08 밤):** 7개 모델 conv dump 1,267개가 K2 판 + `EVTA_WCLIP=1`과 같다(0 differ; 소프트웨어 clip 없이 하드웨어 clip). 1장 ms(25장 × 4, 번갈아 2번 평균):
+
+| 모델 | K2 bn<br>403 / 580 | 2b O2 끔<br>403 / 580 | **2b O2 켬**<br>403 / 580 | K2 대비 | fps | top-1 float → int8<br>% (%p) |
+|---|---|---|---|---|---|---|
+| Resnet18 | 10.86 | 10.88 | **8.98** | −17.3 % | 111.4 | 58.16 → 55.67<br>(−2.49) |
+| Resnet50 | 28.53 | 28.62 | **23.60** | −17.3 % | 42.4 | 57.50 → 52.92<br>(−4.58) |
+| Resnet50Tv | 27.87 | 27.96 | **22.86** | −18.0 % | 43.7 | 75.54 → 75.50<br>(val 10,000장) |
+| VGG16 CIFAR-10 | 4.13 | 4.19 | **4.05** | −1.9 % | 246.9 | 86.58 → 86.41<br>(−0.17) |
+| MobileNetV2 | 7.39 | 7.41 | **7.25** | −1.9 % | 137.9 | 56.27 → 56.08<br>(10,000장) |
+| MobileNetV2Tf | 7.39 | 7.43 | **7.27** | −1.6 % | 137.6 | 68.87 → 68.91<br>(val 10,000장) |
+| DeiT-tiny | 71.45 | 71.41 | **70.41** | −1.5 % | 14.2 | 60.50 → 60.53<br>(10,000장) |
+
+- 클럭당 MAC(밖 클럭, GEMM 2배로 셈): K2 1,024, 2b 2,048. peak(실제 GEMM 클럭): K2 593.3, 2b 1,186.6 GOPS.
+- top-1: −128 weight가 있는 넷은 K2 판(clip 없음) → 2b 판(10,000장)이다. 나머지 셋은 출력이 K2와 같아 그 값이다.
+- **2b가 7개 모델 모두 K2보다 빠르다.** O2를 끄면 K2와 같다(packing과 넓어진 채우기의 손해가 없다). Resnet 셋은 O2가 GEMM step을 거의 반으로 줄여 17–18 % 빠르다. MobileNetV2 / VGG16 / DeiT는 GEMM 밖(depthwise, LOAD / STORE, CPU)이 커서 2 % 안팎이다.
+- 다음 후보: ALU / reset을 반쪽 둘에 명령 하나로(바깥 loop 2, dst 간격 2,048), O2에서 `nFilterinLoop` 2배(입력 재LOAD 반). 2b를 single 기본(`SYS_BIN`)으로 할지는 정확도(−128 weight가 있는 모델이 ±0.2 %p 바뀜)를 보고 정한다.
 - **다음:**
   - `EVTA_REPLAY_LOG=2`로 run마다 GEMM / ALU 반복 수와 시간을 O2 켬 / 끔으로 비교한다.
   - vtalib: ALU를 반쪽 둘에 명령 하나로(바깥 loop 2, dst 간격 2,048), `nFilterinLoop` 2배, bias 재사용 되살리기.

@@ -332,10 +332,17 @@ module gemm_2clk_bd #(
     end
     assign aa_dout = a0q; assign ab_dout = b0q; assign a1a_dout = a1q; assign a1b_dout = b1q;
     // out halves: port A clk_f write, port B the store's read on clk (latency 2, then the half of the address two cycles before)
+    //#### JO changed (2026-12-08, docs/evta_gemm_2clk.md §10.10, 580 MHz: sa_rmw o -> om BRAM was -0.156 ns): the writes one cycle
+    //#### later through registers (the store reads out only after the g2s token, which crosses to clk in two or more cycles)
+    reg [15:0] ow0, ow1;
+    reg [DW-2:0] oad0, oad1;
+    reg [127:0] od0, od1;
     always @(posedge clk_f) begin
+      ow0 <= oa_en ? oa_we : 16'd0; oad0 <= oa_addr[DW-2:0]; od0 <= oa_din;
+      ow1 <= o1a_en ? o1a_we : 16'd0; oad1 <= o1a_addr[DW-2:0]; od1 <= o1a_din;
       for (y = 0; y < 16; y = y + 1) begin
-        if (oa_en && oa_we[y]) om0[oa_addr[DW-2:0]][8*y +: 8] <= oa_din[8*y +: 8];
-        if (o1a_en && o1a_we[y]) om1[o1a_addr[DW-2:0]][8*y +: 8] <= o1a_din[8*y +: 8];
+        if (ow0[y]) om0[oad0][8*y +: 8] <= od0[8*y +: 8];
+        if (ow1[y]) om1[oad1][8*y +: 8] <= od1[8*y +: 8];
       end
     end
     reg [127:0] s0r, s0q, s1r, s1q;

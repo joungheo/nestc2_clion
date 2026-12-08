@@ -5,7 +5,8 @@ module load_dma_bd #(
   parameter integer MAX_OUT = 16,
   parameter integer BANK_REG = 0,     // 1: a register stage per SRAM bank (addr / din / we), placed near its bank
   parameter integer AXI_CACHE = 3,   // ARCACHE value (vivado.tcl: AXI_CACHE_BITS)
-  parameter integer AXI_PROT = 2     // ARPROT value (AXI_PROT_BITS)
+  parameter integer AXI_PROT = 2,    // ARPROT value (AXI_PROT_BITS)
+  parameter integer WCLIP = 0        // 1: weight bytes -128 written as -127 (load_dma WCLIP, 2026-12-08; vivado.tcl with PK)
 ) (
   (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_axi_CONTROL_BUS:m_axi_data_port:load_queue_V_V:g2l_dep_queue_V:l2g_dep_queue_V:inp_mem_V_PORTA:wgt_mem_0_V_PORTA:wgt_mem_1_V_PORTA:wgt_mem_2_V_PORTA:wgt_mem_3_V_PORTA:wgt_mem_4_V_PORTA:wgt_mem_5_V_PORTA:wgt_mem_6_V_PORTA:wgt_mem_7_V_PORTA:wgt_mem_8_V_PORTA:wgt_mem_9_V_PORTA:wgt_mem_10_V_PORTA:wgt_mem_11_V_PORTA:wgt_mem_12_V_PORTA:wgt_mem_13_V_PORTA:wgt_mem_14_V_PORTA:wgt_mem_15_V_PORTA, ASSOCIATED_RESET ap_rst_n" *)
   (* X_INTERFACE_INFO = "xilinx.com:signal:clock:1.0 ap_clk CLK" *) input wire ap_clk,
@@ -212,7 +213,7 @@ module load_dma_bd #(
   assign m_axi_data_port_AWCACHE = AXI_CACHE[3:0]; assign m_axi_data_port_AWPROT = AXI_PROT[2:0]; assign m_axi_data_port_AWVALID = 0;
   assign m_axi_data_port_WDATA = 0; assign m_axi_data_port_WSTRB = 0; assign m_axi_data_port_WLAST = 0; assign m_axi_data_port_WVALID = 0; assign m_axi_data_port_BREADY = 1;
   wire [15:0] inp_a, wgt_a, wgt_a1; wire inp_we; wire [15:0] wgt_we, wgt_we1; wire [127:0] inp_d, wgt_d, wgt_d1;
-  load_dma #(.MAX_OUT(MAX_OUT), .TOK_DELAY(BANK_REG ? 2 : 0), .AXI_CACHE(AXI_CACHE[3:0]), .AXI_PROT(AXI_PROT[2:0]), .WP2(0)) core (
+  load_dma #(.MAX_OUT(MAX_OUT), .TOK_DELAY(BANK_REG ? 2 : 0), .AXI_CACHE(AXI_CACHE[3:0]), .AXI_PROT(AXI_PROT[2:0]), .WP2(0), .WCLIP(WCLIP)) core (
     .clk(ap_clk), .rstn(ap_rst_n),
     .insn_tdata(load_queue_V_V_TDATA), .insn_tvalid(load_queue_V_V_TVALID), .insn_tready(load_queue_V_V_TREADY),
     .g2l_tdata(g2l_dep_queue_V_TDATA), .g2l_tvalid(g2l_dep_queue_V_TVALID), .g2l_tready(g2l_dep_queue_V_TREADY),

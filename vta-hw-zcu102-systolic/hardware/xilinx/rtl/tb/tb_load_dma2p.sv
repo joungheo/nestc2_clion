@@ -41,7 +41,11 @@ module axi_rd_slave #(parameter integer P = 0) (
   end
 endmodule
 
-module tb_load_dma2p;
+module tb_load_dma2p #(parameter integer WCLIP = 0);
+  function automatic [127:0] clipref(input [127:0] d);   // #### JO added (2026-12-08): load_dma WCLIP
+    clipref = d;
+    if (WCLIP != 0) for (int b = 0; b < 16; b++) if (d[8*b +: 8] == 8'h80) clipref[8*b +: 8] = 8'h81;
+  endfunction   // #### JO: WCLIP (2026-12-08)
   reg clk = 0, rstn = 0;
   always #1.25 clk = ~clk;
 
@@ -53,7 +57,7 @@ module tb_load_dma2p;
   wire [127:0] rdata, rdata1; wire rvalid, rlast, rready, rvalid1, rlast1, rready1;
   wire [15:0] inp_addr, wgt_addr, wgt_addr1; wire inp_we; wire [15:0] wgt_we, wgt_we1; wire [127:0] inp_din, wgt_din, wgt_din1;
 
-  load_dma #(.MAX_OUT(16), .WP2(1)) dut(.clk(clk), .rstn(rstn),
+  load_dma #(.MAX_OUT(16), .WP2(1), .WCLIP(WCLIP)) dut(.clk(clk), .rstn(rstn),
     .insn_tdata(insn_tdata), .insn_tvalid(insn_tvalid), .insn_tready(insn_tready),
     .g2l_tdata(g2l_tdata), .g2l_tvalid(g2l_tvalid), .g2l_tready(g2l_tready),
     .l2g_tdata(l2g_tdata), .l2g_tvalid(l2g_tvalid), .l2g_tready(l2g_tready),
@@ -116,7 +120,7 @@ module tb_load_dma2p;
     end else if (mem == 1) begin
       for (int y = 0; y < ys; y++)
         for (int x = 0; x < xs; x++) begin
-          for (int b = 0; b < 16; b++) wgt_ref[s % 2048][b] = dram_beat((d + y * st + x) * 256 + 16 * b);
+          for (int b = 0; b < 16; b++) wgt_ref[s % 2048][b] = clipref(dram_beat((d + y * st + x) * 256 + 16 * b));
           s++;
         end
     end

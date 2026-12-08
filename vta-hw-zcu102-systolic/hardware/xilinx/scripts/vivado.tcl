@@ -294,6 +294,8 @@ if {$rtl_load} {
   set dma_bankreg [expr {[info exists ::env(VTA_DMA_BANKREG)] && $::env(VTA_DMA_BANKREG) eq "1" ? 1 : 0}]
   set_property -dict [ list CONFIG.AXI_CACHE [expr 0b$axi_cache] CONFIG.AXI_PROT [expr 0b$axi_prot] CONFIG.BANK_REG $dma_bankreg CONFIG.MAX_OUT $dma_maxout ] $load_0
   puts "load_dma BANK_REG $dma_bankreg"
+  #### JO added (2026-12-08, docs/evta_gemm_2clk.md §10.10): PK -> the load writes weight bytes -128 as -127 (load_dma WCLIP)
+  if {$o2pk} { set_property CONFIG.WCLIP 1 $load_0; puts "load_dma WCLIP 1" }
 } else {
 set load_0 [ create_bd_cell -type ip -vlnv xilinx.com:hls:load:1.0 load_0 ]
 set_property -dict [ list \

@@ -7,7 +7,7 @@ T=$(cd "$(dirname "$0")" && pwd); R=$(cd $T/.. && pwd); W=$(cd $R/../../.. && pw
 mkdir -p $W
 docker exec -u ubuntu -w $W vivado2020-build bash -c "source /tools/Xilinx/v2020.1/Vivado/2020.1/settings64.sh >/dev/null; \
   xvlog -sv $R/load_dma.v $T/tb_load_dma2p.sv > xvlog.log 2>&1 || { grep -E 'ERROR|WARNING' xvlog.log | head -20; exit 1; }; \
-  xelab -timescale 1ns/1ps tb_load_dma2p -s tb > xelab.log 2>&1 || { grep -E 'ERROR|WARNING: \[VRFC' xelab.log | head -20; exit 1; }"
+  xelab -timescale 1ns/1ps -generic_top WCLIP=${WCLIP:-0} tb_load_dma2p -s tb > xelab.log 2>&1 || { grep -E 'ERROR|WARNING: \[VRFC' xelab.log | head -20; exit 1; }"
 if [ -n "$PERF" ]; then
   docker exec -u ubuntu -w $W vivado2020-build bash -c "source /tools/Xilinx/v2020.1/Vivado/2020.1/settings64.sh >/dev/null; \
     xsim tb -R -testplusarg perf=1 -testplusarg rowb=${ROWB:-4096} -testplusarg rows=${ROWS:-64} -testplusarg lat=${LAT:-100} > xsim_perf.log 2>&1"

@@ -244,6 +244,12 @@ void VTAUopPushK2(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, 
 }
 
 //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.9): an output-pair 32 x 32 GEMM step (bitstreams "_o2"), with the input pair when kp
+//#### JO added (2026-12-08, docs/evta_gemm_2clk.md §10.10): the bundle clipped this whole wgt buffer (a constant): its LOADs skip
+//#### the per-region scan (cmd_queue.h LoadBuffer2D)
+void VTAMarkWgtClipped(const void *buf) {
+  vta::CommandQueue::WgtClippedBufs().insert(buf);
+}
+
 void VTAUopPushO2(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index, uint32_t kp) {
   static_cast<vta::CommandQueue*>(cmd)->record_kernel()->PushO2(dst_index, src_index, wgt_index, wgt2_index, kp != 0);
 }
