@@ -532,7 +532,7 @@ multi4: 395.8 MHz 판(MMCM 배수 조정)으로 먼저 통과했다. 그 다음 
 - **22.15 → 10.86 ms(2.04배).** 가장 큰 몫은 32 × 16 GEMM이다. 같은 판에서 짝을 끄고 켜면 18.10 → 11.80 ms(−35 %)다. 0단계 추정(EVTA run 15.19 → 9.01 ms, −6.18)과 실측(−6.30)이 맞았다.
 - **p2c2(GEMM 4배, 10.67 ms)도 비슷하게 빠르지만 기본으로 하지 않았다.** x를 −127로 잘라 출력이 조금 달라지고, DeiT가 느리고, multi4에 들어가지 않는다.
 - **가동률이 떨어진다(80 → 57 %).** GEMM이 빨라질수록 GEMM 밖(ALU, LOAD / STORE, run 시작 / 끝)의 몫이 커진다. 비용 모델([evta_gemm_2clk.md](evta_gemm_2clk.md) §10.3)로 보면 Resnet18은 GEMM을 반으로 해도 LOAD / STORE를 모두 없앤 이득이 0.38 ms뿐이다. 남는 것은 주로 ALU와 run 시작 / 끝이다.
-- **2b(32 × 32)가 가장 빠르다(8.98 ms, K2 대비 −17.3 %).** 2026-12-08에 K2와 같은 403 / 580 MHz로 맞췄다(t8, `Congestion_SpreadLogic_medium` + 배선 뒤 phys_opt). 같은 클럭에서 O2가 10.88 → 8.98 ms를 줄인다. 그 전 판들은 클럭을 낮춰야 했다(364 / 523: 9.88 ms). weight −128 → −127은 load DMA가 하드웨어로 한다([evta_gemm_2clk.md](evta_gemm_2clk.md) §10.10).
+- **2b(32 × 32)가 가장 빠르다(8.98 ms, K2 대비 −17.3 %).** 2026-12-08에 K2와 같은 403 / 580 MHz로 맞췄다(t8, `Congestion_SpreadLogic_medium` + 배선 뒤 phys_opt). 같은 클럭에서 O2가 10.88 → 8.98 ms를 줄인다. 그 전 판들은 클럭을 낮춰야 했다(364 / 523: 9.88 ms). weight −128 → −127은 load DMA가 하드웨어로 한다([evta_gemm_32x32.md](evta_gemm_32x32.md) §4).
 
 
 ### 5.2 32 × 32 GEMM 2b (2026-12-07 ~ 08)
@@ -551,7 +551,7 @@ multi4: 395.8 MHz 판(MMCM 배수 조정)으로 먼저 통과했다. 그 다음 
    - vtalib O2 첫 판이 오히려 느렸다(MobileNetV2 +6 %). bias 재사용이 꺼졌고, 짝수 / 홀수 커널을 stride 2로 읽어 LOAD / STORE가 작은 행으로 쪼개졌고, 홀수 커널 수에서 GEMM이 둘이었다. 짝을 (f, f + nP)로 바꾸고, 반쪽마다 bias를 재사용하고, 커널 수를 짝수로 맞췄다.
    - 580 MHz용 RTL 고침 중 tready 레지스터 첫 판이 GEMM cycle을 24 % 늘렸다. RTL 시뮬레이션 cycle 비교로 찾아 고쳤다.
 4. 마지막 빌드(t8)가 배선 뒤 phys_opt 한 번으로 K2와 같은 403.07 / 579.41 MHz에서 맞았다. 지금 single 기본(`SYS_BIN`)이다.
-- 자세한 기록: [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.9–10.10, 코드 리뷰 [evta_gemm_2clk_code_review.md](evta_gemm_2clk_code_review.md) §12.
+- 자세한 기록: [evta_gemm_32x32.md](evta_gemm_32x32.md) §3–4, 코드 리뷰 [evta_gemm_2clk_code_review.md](evta_gemm_2clk_code_review.md) §12.
 
 **검증.** 7개 모델 conv dump 1,267개가 K2 판에서 weight만 −127로 자른 것(`EVTA_WCLIP=1`)과 byte까지 같다. Resnet18에는 −128 weight가 없어 출력이 K2 판과 같다(top-1 55.67 % 그대로).
 - **Resnet18에서 찾은 버그:** 커널 수를 짝수로 맞추며 layer1(28 × 28 tile, thread 2)의 nF가 1 → 2가 되자, residual을 inp에 넣는 영역이 4,096 entry를 넘었다(보드 dump 80개 중 72개 틀림). 같은 Resnet18 bundle을 PC 시뮬레이터 vtalib에 붙여 재현하고(배열 밖 쓰기), residual이 들어갈 때만 nF를 늘리게 고쳤다.

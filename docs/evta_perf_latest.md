@@ -94,7 +94,7 @@ B 구조(비동기 다리)를 넣은 multi4 판(2026-12-07, [evta_gemm_2clk.md](
 - op/clk: 둘 다 EVTA마다 256 MAC. top-1: EVTA 4개 모두 conv dump가 기본판과 같다.
 - 2026-12-07 재빌드 g2b(ring 좁힘, `..._2clka9_dma2_360mhz_g495_bn_hp313_rq.bin`, EVTA 360.0 / GEMM 495.0 / HP 313.0 MHz; 세 판 번갈아 2번): Resnet18 **215.4**, Resnet50 **79.5**, Resnet50Tv **79.9**, VGG16 **614.0**, MobileNetV2Tf **356.8**, DeiT **47.9** fps (기본 대비 +17.8 / +14.5 / +14.1 / +3.7 / +4.7 / +2.5 %; dump 같음). 기본(`SYS_BIN`)은 아직 바꾸지 않았다.
 
-single 32 × 16 GEMM(2026-12-07, [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.8; `..._sa_amul_dw_2clka9_dma2_w2_363mhz_g522_k2_rq.bin`, EVTA 363.4 / GEMM 522.2 MHz, 실행 파일 `_pcsysk2`; 1장 ms, B와 번갈아 2번):
+single 32 × 16 GEMM(2026-12-07, [evta_gemm_32x32.md](evta_gemm_32x32.md) §2; `..._sa_amul_dw_2clka9_dma2_w2_363mhz_g522_k2_rq.bin`, EVTA 363.4 / GEMM 522.2 MHz, 실행 파일 `_pcsysk2`; 1장 ms, B와 번갈아 2번):
 
 | 모델 | B 403 / 580<br>ms | k2 363 / 522<br>ms | **k2 bn 403 / 580**<br>ms | B 대비 | fps | top-1 float → int8<br>% (%p) |
 |---|---|---|---|---|---|---|
@@ -109,7 +109,7 @@ single 32 × 16 GEMM(2026-12-07, [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.8; 
 - 세 판 번갈아 2번(오후 측정; k2 363 열은 오전 표와 0.01 ms 안). 실행 파일 B `_pcsyssch`, k2 둘 `_pcsys`(vtalib `8465730`).
 - op/clk: B 256 MAC, k2 짝 step 512 MAC. dump 1,267개 B와 같음.
 - **single 기본(`SYS_BIN`)은 2026-12-07 오후부터 k2 bn 403 / 580**(`..._403mhz_g580_bn_k2_rq.bin`, §10.8).
-- **2026-12-08부터 single 기본은 32 × 32 GEMM 2b 403 / 580**(`..._403mhz_g580_bn_k2_o2pkh_rq.bin`, [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.10). 1장 ms(K2 bn → 2b, 번갈아 2번): Resnet18 10.86 → **8.98**, Resnet50 28.53 → **23.60**, Resnet50Tv 27.87 → **22.86**, VGG16 4.13 → **4.05**, MobileNetV2 7.39 → **7.25**, MobileNetV2Tf 7.39 → **7.27**, DeiT 71.45 → **70.41**. 클럭당 MAC(밖 클럭) 2,048, peak 1,186.6 GOPS. top-1: −128 weight가 있는 넷은 10,000장 MobileNetV2 56.08, MobileNetV2Tf 68.91(K2 판 68.87), DeiT 60.53(60.50), Resnet50Tv 75.50(75.54) %.
+- **2026-12-08부터 single 기본은 32 × 32 GEMM 2b 403 / 580**(`..._403mhz_g580_bn_k2_o2pkh_rq.bin`, [evta_gemm_32x32.md](evta_gemm_32x32.md) §4). 1장 ms(K2 bn → 2b, 번갈아 2번): Resnet18 10.86 → **8.98**, Resnet50 28.53 → **23.60**, Resnet50Tv 27.87 → **22.86**, VGG16 4.13 → **4.05**, MobileNetV2 7.39 → **7.25**, MobileNetV2Tf 7.39 → **7.27**, DeiT 71.45 → **70.41**. 클럭당 MAC(밖 클럭) 2,048, peak 1,186.6 GOPS. top-1: −128 weight가 있는 넷은 10,000장 MobileNetV2 56.08, MobileNetV2Tf 68.91(K2 판 68.87), DeiT 60.53(60.50), Resnet50Tv 75.50(75.54) %.
 
 ## 1. 조건 (2026-11-26 측정)
 

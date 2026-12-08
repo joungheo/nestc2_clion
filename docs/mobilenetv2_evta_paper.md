@@ -428,7 +428,7 @@ MobileNetV2는 VTA 계열 NPU의 GEMM 모양에 맞지 않는 층이 많다. 처
 
 - **11.62 → 7.37 ms(−37 %, 1.58배).** 가장 큰 몫은 두 클럭(밖 403, GEMM 580 MHz)과 32 × 16이다.
 - **가동률은 오히려 떨어졌다(28.5 → 15.1 %).** MobileNetV2는 GEMM 밖(depthwise의 LOAD / STORE, requantize, 많은 run의 시작 / 끝) 시간이 커서 peak만큼 빨라지지 않는다. [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.3의 비용 모델로는 GEMM을 반으로 한 B 판에서 GEMM 뒤에 숨지 못하는 LOAD / STORE가 1.75 ms(EVTA run 합 5.17 ms의 34 %)다. run이 60개라 run 끝 STORE가 겹치지 못하는 몫이 가장 크다(1.00 ms).
-- **2b(32 × 32)가 가장 빠르다(7.27 ms, K2 대비 −1.6 %).** 2026-12-08에 403 / 580 MHz로 맞췄다(K2와 같은 클럭; `sa_rmw` 출력 단 2개, 다음 cycle tready 레지스터, out 쓰기 레지스터). weight −128 → −127은 load DMA가 하드웨어로 한다(`_o2pkh`). depthwise는 O2를 쓰지 않아 이득은 1 × 1 / 3 × 3 conv에서만이다. 처음에는 O2가 6 % 느렸는데 원인은 vtalib 배치였다(bias 재사용이 꺼짐, 짝수 / 홀수 커널을 stride 2로 읽어 LOAD가 작은 행으로 쪼개짐, 홀수 커널 수에서 GEMM 둘; [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.10).
+- **2b(32 × 32)가 가장 빠르다(7.27 ms, K2 대비 −1.6 %).** 2026-12-08에 403 / 580 MHz로 맞췄다(K2와 같은 클럭; `sa_rmw` 출력 단 2개, 다음 cycle tready 레지스터, out 쓰기 레지스터). weight −128 → −127은 load DMA가 하드웨어로 한다(`_o2pkh`). depthwise는 O2를 쓰지 않아 이득은 1 × 1 / 3 × 3 conv에서만이다. 처음에는 O2가 6 % 느렸는데 원인은 vtalib 배치였다(bias 재사용이 꺼짐, 짝수 / 홀수 커널을 stride 2로 읽어 LOAD가 작은 행으로 쪼개짐, 홀수 커널 수에서 GEMM 둘; [evta_gemm_32x32.md](evta_gemm_32x32.md) §4).
 
 ### 8.3 EVTA 4개와 DPU
 

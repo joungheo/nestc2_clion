@@ -694,7 +694,7 @@ VTASave 옵션은 모두 기본 켜짐이고, 끄면 그 단계 이전과 같은
    - vtalib O2 첫 판이 오히려 느렸다(MobileNetV2 +6 %). bias 재사용이 꺼졌고, 짝수 / 홀수 커널을 stride 2로 읽어 LOAD / STORE가 작은 행으로 쪼개졌고, 홀수 커널 수에서 GEMM이 둘이었다. 짝을 (f, f + nP)로 바꾸고, 반쪽마다 bias를 재사용하고, 커널 수를 짝수로 맞췄다.
    - 580 MHz용 RTL 고침 중 tready 레지스터 첫 판이 GEMM cycle을 24 % 늘렸다. RTL 시뮬레이션 cycle 비교로 찾아 고쳤다.
 4. 마지막 빌드(t8)가 배선 뒤 phys_opt 한 번으로 K2와 같은 403.07 / 579.41 MHz에서 맞았다. 지금 single 기본(`SYS_BIN`)이다.
-- 자세한 기록: [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.9–10.10, 코드 리뷰 [evta_gemm_2clk_code_review.md](evta_gemm_2clk_code_review.md) §12.
+- 자세한 기록: [evta_gemm_32x32.md](evta_gemm_32x32.md) §3–4, 코드 리뷰 [evta_gemm_2clk_code_review.md](evta_gemm_2clk_code_review.md) §12.
 
 **검증.** 7개 모델 conv dump 1,267개가 K2 판에서 weight만 −127로 자른 것(`EVTA_WCLIP=1`)과 byte까지 같다. DeiT는 −128 weight가 있어 출력이 조금 바뀐다. ImageNetV2 10,000장 top-1은 60.50 → 60.53 %로 흔들림 수준이다. 실행 때 만드는 attention matmul의 weight도 load DMA가 자르므로, 소프트웨어 clip(`wclipBuf`, 장마다 약 0.9–3.4 ms)이 없어졌다.
 
@@ -729,7 +729,7 @@ VTASave 옵션은 모두 기본 켜짐이고, 끄면 그 단계 이전과 같은
 
 - **열:** 클럭당 MAC = 밖(데이터) 클럭 한 번의 곱셈-덧셈 수. GEMM이 자기 클럭에서 도는 판은 GEMM 클럭을 밖의 2배로 보고 GEMM 배열 MAC × 2로 적었다(실제 비 1.44 / 1.38). 클럭 열은 밖(EVTA) / GEMM 클럭이다(GEMM이 따로 없는 판은 같은 값, DPU는 데이터 / DSP 클럭). EVTA 4개 줄의 1장 ms는 copy 하나의 시간(4 × 1000 / fps)이다. GOPS = 2.182 GOP × fps.
 - **top-1:** ImageNetV2 10,000장. "같음"은 출력 byte가 `_alux3` 판과 같아 60.50 %다.
-- **측정:** OMP 1, `run_prof.sh -n 25`. `_alux3_dma2` 12-04, B / K2 12-07, 2b 12-08(그 판의 weight clip 비용은 `cmd_queue.h` `wclip_done`으로 고치는 중, [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.10), EVTA 4개 `m4perf.sh` 12-07(세 판 번갈아 2번). 원자료: [evta_perf_latest.md](evta_perf_latest.md) §0, [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.7–10.10.
+- **측정:** OMP 1, `run_prof.sh -n 25`. `_alux3_dma2` 12-04, B / K2 12-07, 2b 12-08(그 판의 weight clip 비용은 `cmd_queue.h` `wclip_done`으로 고치는 중, [evta_gemm_32x32.md](evta_gemm_32x32.md) §4), EVTA 4개 `m4perf.sh` 12-07(세 판 번갈아 2번). 원자료: [evta_perf_latest.md](evta_perf_latest.md) §0, [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.7–10.10.
 - **EVTA 4개:** multi4 판에는 처음부터 ALU 확장 2 / 3단계가 없다(EVTA 4개에 넣으면 LUT가 모자람, §6.5). 그래서 4개 합(47.9 fps)이 `_alux3` EVTA 1개(29.9 fps)의 1.6배뿐이다.
 - **AMD DPU:** ZCU102 DPU 표에는 Transformer 값이 없어 견주지 못한다(§0).
 - **다음:** single K2 판에 ALU 확장 3단계를 다시 넣으면 GEMM(K2)과 ALU(`_alux3`)의 이득을 함께 얻는다. single은 LUT 여유가 있지만(K2 판 53.5k / 274k), 그 판이 403 / 580 MHz를 지킬지는 빌드해 봐야 안다.
