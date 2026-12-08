@@ -3,7 +3,7 @@
 <style>table { border-collapse: collapse; } th, td { border: 1px solid #888; padding: 3px 6px; }</style>
 
 ZCU102 위 EVTA와 NEST-C로 MobileNetV2 1장을 줄인 과정이다. 처음에는 1,048 ms에 분류도 틀렸다(293). 소프트웨어로 **18.7 ms**(1코어)가 됐고, 그 뒤 하드웨어 확장으로 **12.1 ms**(EVTA 1개, 82.6 fps), EVTA 4개 **282.6 fps**가 됐다([evta_perf_latest.md](evta_perf_latest.md) §2).
-2026-12-07에는 GEMM을 하드웨어로 키워(RTL DMA, GEMM 2배 클럭, 32 × 16 GEMM) EVTA 1개 **7.39 ms**(135.3 fps), MobileNetV2Tf EVTA 4개 **356.8 fps**(DPU S의 132 %)다(§0, 아래 표, [mobilenetv2_evta_paper.md](mobilenetv2_evta_paper.md) §8). 단계마다 왜 바꿨는지, 어떻게 바꿨는지, 얼마나 줄었는지, 어떻게 검증했는지를 적었다. **정확도는 단계마다 유지했다**(아래 표의 top-1 열).
+2026-12-08에는 GEMM을 하드웨어로 키워(RTL DMA, GEMM 2배 클럭, 32 × 16 GEMM, 32 × 32 GEMM 2b) EVTA 1개 **7.25 ms**(137.9 fps), MobileNetV2Tf EVTA 4개 **356.8 fps**(DPU S의 132 %)다(§0, 아래 표, [mobilenetv2_evta_paper.md](mobilenetv2_evta_paper.md) §8). 단계마다 왜 바꿨는지, 어떻게 바꿨는지, 얼마나 줄었는지, 어떻게 검증했는지를 적었다. **정확도는 단계마다 유지했다**(아래 표의 top-1 열).
 
 - **자세한 기록:** `docs/evta_runtime_compare.md` §7.20, §7.21, §7.29
 - **그 뒤의 하드웨어 확장과 기능별 기여도(같은 날 번갈아 잼):** [mobilenetv2_evta_paper.md](mobilenetv2_evta_paper.md). DPU와 같은 float 모델(TF-slim `MobileNetV2TfTest`)로 잰다.
@@ -24,13 +24,13 @@ ZCU102 위 EVTA와 NEST-C로 MobileNetV2 1장을 줄인 과정이다. 처음에�
 | **EVTA ×4**<br>`MultiEVTAMobileNetV2TfTest`<br>`_amul_dw`, int8 입력 | **1,024** | 400 / 400 | 819.2 | **23** | 13.73 | **291.4** | **192** | 71.80 →<br>**68.43** | **108** |
 | EVTA ×4<br>같은 bundle, float 입력을<br>매번 quantize | 1,024 | 400 / 400 | 819.2 | 23 | 14.26 | 280.6 | 185 | 같음 | 104 |
 | EVTA ×1<br>`MobileNetV2TfTest`<br>`_alux3_dw` | 256 | 387.5 / 387.5 | 198.4 | **28.5** | 11.62 | 86.0 | 56.6 | 같음 | 32 |
-| **EVTA ×4 (12-07)**<br>`MultiEVTAMobileNetV2TfTest`<br>g2b `_2clka9_dma2 bn`, int8 입력 | **2,048** | 360.0 / 495.0 | 1,013.8 | 23 | 11.21 | **356.8** | **235** | 같음 | **132** |
-| **EVTA ×1 (12-07)**<br>`MobileNetV2TfTest`<br>K2 bn(32 × 16) | 1,024 | 403.1 / 579.4 | 593.3 | 15 | **7.37** | **135.7** | **89.3** | 같음 | 50 |
-| **EVTA ×1 (12-08)**<br>`MobileNetV2TfTest`<br>2b(32 × 32, O2 + DSP 패킹) | 2,048 | 403.1 / 579.4 | 1,186.6 | 8 | **7.27** | **137.6** | **90.5** | 68.87 →<br>68.91<br>(val 10,000장) | 51 |
+| **EVTA ×4 g2b**<br>`MultiEVTAMobileNetV2TfTest`<br>g2b `_2clka9_dma2 bn`, int8 입력 | **2,048** | 360.0 / 495.0 | 1,013.8 | 23 | 11.21 | **356.8** | **235** | 같음 | **132** |
+| **EVTA ×1 K2**<br>`MobileNetV2TfTest`<br>K2 bn(32 × 16) | 1,024 | 403.1 / 579.4 | 593.3 | 15 | **7.37** | **135.7** | **89.3** | 같음 | 50 |
+| **EVTA ×1 2b**<br>`MobileNetV2TfTest`<br>2b(32 × 32, O2 + DSP 패킹) | 2,048 | 403.1 / 579.4 | 1,186.6 | 8 | **7.27** | **137.6** | **90.5** | 68.87 →<br>68.91<br>(val 10,000장) | 51 |
 
 - **구성:** DPU S 값은 Vitis AI 3.0 Model Zoo `tf_mobilenetv2_1.0_imagenet_224_224_602M`(ZCU102)이다. 11-27의 EVTA 세 줄은 같은 때 번갈아 잰 값이다([mobilenetv2_evta_paper.md](mobilenetv2_evta_paper.md) §5.4).
 - **클럭당 MAC은 밖(데이터) 클럭 한 번의 값이다.** DPU의 2,048(= B4096의 4,096 op / 2)이 데이터 클럭 281 MHz 기준이므로 우리도 밖(EVTA) 클럭 기준으로 센다. GEMM이 자기 클럭에서 도는 판(12-07 줄들)은 GEMM 클럭을 밖의 2배로 보고 GEMM 배열의 MAC × 2로 적었다: g2b 256 × 2 × 4 = 2,048, K2 512 × 2 = 1,024, 2b 1,024 × 2 = 2,048. 실제 비는 2가 아니다(K2 579.4 / 403.1 = 1.44, 2b 1.44, g2b 1.38). 그래서 **peak는 실제 GEMM 클럭으로 계산했다**(2 × GEMM 배열 MAC × GEMM 클럭; 2배로 치면 K2 825.5, 2b 1,490.7, g2b 1,474.6 GOPS).
-- **12-07 두 줄:** 클럭은 밖 / GEMM. EVTA ×4는 `m4perf.sh`(세 판 번갈아 2번, 1장 시간 = copy 하나의 시간 4 × 1000 / fps), EVTA ×1은 `run_prof.sh`(float 입력, 두 판 번갈아 2번)다([mobilenetv2_evta_paper.md](mobilenetv2_evta_paper.md) §8). K2 / g2b는 출력 byte가 11-27과 같아 top-1이 같다. 2b는 weight −128을 −127로 바꿔 출력이 달라, val 앞 10,000장으로 쟀다(같은 10,000장에서 K2 판 68.87 %). 2b는 K2와 같은 403 / 580 MHz에서 O2가 7.43 → 7.27 ms(−2.2 %)를 줄여 K2보다 1.6 % 빠르다([evta_gemm_2clk.md](evta_gemm_2clk.md) §10.10; vtalib O2 배치를 고치기 전에는 O2가 6 % 손해였다). multi4에는 32 × 16 GEMM이 DSP가 모자라 들어가지 않아 EVTA ×4 줄은 16 × 16 두 클럭 판이다.
+- **g2b / K2 / 2b 줄:** 클럭은 밖 / GEMM. EVTA ×4는 `m4perf.sh`(세 판 번갈아 2번, 1장 시간 = copy 하나의 시간 4 × 1000 / fps), EVTA ×1은 `run_prof.sh`(float 입력, 두 판 번갈아 2번)다([mobilenetv2_evta_paper.md](mobilenetv2_evta_paper.md) §8). K2 / g2b는 출력 byte가 11-27과 같아 top-1이 같다. 2b는 weight −128을 −127로 바꿔 출력이 달라, val 앞 10,000장으로 쟀다(같은 10,000장에서 K2 판 68.87 %). 2b는 K2와 같은 403 / 580 MHz에서 O2가 7.43 → 7.27 ms(−2.2 %)를 줄여 K2보다 1.6 % 빠르다([evta_gemm_2clk.md](evta_gemm_2clk.md) §10.10; vtalib O2 배치를 고치기 전에는 O2가 6 % 손해였다). multi4에는 32 × 16 GEMM이 DSP가 모자라 들어가지 않아 EVTA ×4 줄은 16 × 16 두 클럭 판이다.
 - **열:** 클럭당 MAC = 클럭마다 하는 곱셈-덧셈 수(op로는 × 2). 1장 시간 = 한 장을 넣고 결과가 나올 때까지의 시간. GOPS = 0.658 GOP × fps. top-1 = ImageNet val 50,000장.
 - **float 대비 손실:** DPU −2.46 %p, 우리 −3.37 %p. 이 문서의 모델(TFLite QAT)을 ImageNet val로 잰 `MobileNetV2ValTest`는 70.91 → 69.24 %(−1.67 %p)다.
 - **클럭당 MAC(DPU와 같은 기준):** B4096은 데이터 클럭(281 MHz)마다 2,048 MAC이다. 안에서는 DSP가 데이터 클럭의 정확히 2배(562 MHz)로 돌고 DSP 하나가 int8 곱 2개를 한다(PG338, WP486). 우리 GEMM을 2배 클럭으로 돌리는 것(2clk / 2clka)과 같은 구조다.
@@ -71,7 +71,7 @@ ZCU102 위 EVTA와 NEST-C로 MobileNetV2 1장을 줄인 과정이다. 처음에�
 - **열:** ms = 1장 시간(1코어 = OMP 1, 4코어 = `-t 4`). fps = 1000 / ms(1코어), GOPS = 0.658 GOP × fps(`run_prof.sh`가 찍는 연산량, `evta_perf_latest.md`와 같은 기준). top-1 = ImageNetV2 10,000장(float 58.71 %). 바꾼 곳: Q 양자화, C 컴파일러, V vtalib, S schedule, P calibration profile, H 하드웨어. § = `evta_runtime_compare.md`의 절; a = `evta_accuracy.md` §6, b = `evta_perf_latest.md` §2와 [mobilenetv2_evta_paper.md](mobilenetv2_evta_paper.md).
 - **단계의 내용:** ① `-enable-channelwise-depthwise` + NEON `cw_convolution`, ② `-vta-pad-channels`, ③ `-vta-round-shift`, ⑤ kernel 개선 포함, ⑥ 1×1 conv를 EVTA fc로, ⑧ 대각 weight GEMM(vtalib-systolic), ⑨ `EVTA_CONV_BURST`(24.30 → 18.74 ms). 정확도 고침: conv0 bias 반올림 버그 고침 + calibration 그림 200장(14.45 → 14.44 ms, `_alux3` bitstream). 하드웨어 확장: ALU 확장 3단계, depthwise 창 장치(`_alux3_dw` 387.5 MHz) 등.
 
-- 1코어 기준 1,048 → 18.7 ms(⑨)로 **56배**, 12.1 ms(하드웨어 확장)로 **87배**, 7.39 ms(32 × 16 GEMM, 12-07)로 **142배** 빨라졌다.
+- 1코어 기준 1,048 → 18.7 ms(⑨)로 **56배**, 12.1 ms(하드웨어 확장)로 **87배**, 7.39 ms(32 × 16 GEMM, 12-07)로 **142배**, 7.25 ms(32 × 32 GEMM 2b, 12-08)로 **145배** 빨라졌다.
 - 2b 줄: weight를 −127로 잘라 출력이 바뀌어 top-1을 다시 쟀다(56.27 → 56.08 %, 10,000장 흔들림 수준). 2026-12-08 403 / 580 MHz 판(하드웨어 clip)에서 K2(7.39)보다 1.9 % 빠르다. vtalib O2 배치(짝 (f, f + nP), bias 재사용, 짝수 nF)를 고친 뒤의 값이다.
 - 마지막 네 줄(11-30 ~ 12-07)은 PC cross build 실행 파일(`_pcsys*`)로 쟀다. 그 앞 줄과 실행 파일 / bitstream이 달라 `_alux3_dma2`(창 장치 없음)가 12.10보다 조금 느리다. "8.36 →"은 같은 날 B 판(bias 재사용, schedule 포함)의 값이다. fps = 1000 / ms, GOPS = 0.658 GOP × fps(`run_prof.sh`가 찍는 연산량, `evta_perf_latest.md`와 같은 기준).
 - **정확도(top-1 열):** ImageNetV2 10,000장, 보드에서 잼(`evta_accuracy.md` §3, §6). ①–③은 정확도를 위한 단계라 출력이 바뀌었고 그때는 그림 한 장의 확률만 봤다(–). ④부터 ⑨까지는 출력 byte가 같다(확률 0.944157 그대로, EVTA conv dump 같음, `EVTA_RES_CHECK` 0 differ). 그래서 정확도 고침 전에 그 bundle로 잰 56.19 %가 그 모든 줄의 값이다. 고친 뒤 56.27 %(float 대비 −2.44 %p)이고, 그 뒤 단계도 출력 byte가 같다.
@@ -278,23 +278,56 @@ sudo hw/script/run_prof.sh -s _systimed -r -t 4 MobileNetV2Test
 | logits EVTA fc | `-vta-evta-fc=false` |
 | DMA 묶기 | 실행할 때 `EVTA_CONV_BURST=0` |
 
-## 7. 결과
+## 7. 32 × 32 GEMM 2b (2026-12-07 ~ 08)
+
+**무엇을 만들었나.**
+- 32 × 16 GEMM(K2: 입력 채널 32개를 한 step에)에 출력 블록 짝(O2: 필터 32개를 한 step에)을 더해, 한 step이 32 × 32 = 1,024 MAC이다(GEMM 클럭 기준; 밖 클럭 기준으로 세면 2,048).
+- 배열을 4개로 늘리지 않고, K2의 16 × 16 배열 둘에서 DSP 하나에 weight 둘(커널 k와 k + 1)을 넣는다(DSP 패킹, 2b). DSP는 K2 판과 같은 512개다. 배열 4개(2a)는 이 보드의 고장 난 row Y219 아래에 DSP가 모자라 배치되지 않았다.
+- acc / out을 두 반쪽(주소 bit 11)으로 나눠, 커널 k는 아래 반쪽, k + 1은 위 반쪽에 쓴다. 결과 행을 바꿔 넣는 mux가 없다.
+- DSP 하나에 weight 둘을 19 bit 간격으로 넣으므로 weight −128은 쓸 수 없다. load DMA가 weight를 SRAM에 쓸 때 −128을 −127로 바꾼다(하드웨어, 비용 0). bitstream 이름은 `_o2pkh`다.
+
+**어떻게 왔나 (2026-12-07 ~ 08).**
+1. RTL(`sa_ctrl`, `gemm_sa`, `sa_array_pk`, `gemm_2clka`, BD)과 vtalib(`VTAUopPushO2`, `conv_kernel` O2 배치)을 만들고 RTL / 시뮬레이터 시험으로 확인했다.
+2. 첫 빌드들은 403 / 580 MHz를 못 맞춰 클럭을 낮춘 시험판(348 / 501, 364 / 523)으로 보드에 올렸다.
+3. 보드에서 찾은 것:
+   - replay가 다른 conv의 기록을 쓸 때 weight clip을 건너뛰어 한 채널이 틀렸다(소프트웨어 clip 시절). 이것이 하드웨어 clip으로 가는 이유가 됐다.
+   - vtalib O2 첫 판이 오히려 느렸다(MobileNetV2 +6 %). bias 재사용이 꺼졌고, 짝수 / 홀수 커널을 stride 2로 읽어 LOAD / STORE가 작은 행으로 쪼개졌고, 홀수 커널 수에서 GEMM이 둘이었다. 짝을 (f, f + nP)로 바꾸고, 반쪽마다 bias를 재사용하고, 커널 수를 짝수로 맞췄다.
+   - 580 MHz용 RTL 고침 중 tready 레지스터 첫 판이 GEMM cycle을 24 % 늘렸다. RTL 시뮬레이션 cycle 비교로 찾아 고쳤다.
+4. 마지막 빌드(t8)가 배선 뒤 phys_opt 한 번으로 K2와 같은 403.07 / 579.41 MHz에서 맞았다. 지금 single 기본(`SYS_BIN`)이다.
+- 자세한 기록: [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.9–10.10, 코드 리뷰 [evta_gemm_2clk_code_review.md](evta_gemm_2clk_code_review.md) §12.
+
+**검증.** 7개 모델 conv dump 1,267개가 K2 판에서 weight만 −127로 자른 것(`EVTA_WCLIP=1`)과 byte까지 같다. MobileNetV2 둘은 −128 weight가 있어 출력이 조금 바뀐다. 10,000장 top-1은 QAT 56.27 → 56.08 %(ImageNetV2), TF-slim 68.87 → 68.91 %(ImageNet val 앞 10,000장)로 흔들림 수준이다.
+- **MobileNetV2에서 O2가 처음에 느렸던 이유**(364 / 523 판, `EVTA_REPLAY_LOG=2`로 run마다 잼): O2를 켜면 EVTA run 합이 5.52 → 5.77 ms로 늘었다. GEMM 반복은 12 %만 줄었는데(depthwise는 O2를 쓰지 않음) 명령이 7,824 → 9,316개(+19 %)로 늘었다. 느려진 run은 모두 ALU를 쓰지 않는 1 × 1 conv였다.
+  - 가장 큰 run은 bias LOAD 2 → 224개, GEMM과 bias reset GEMM 112 → 224개였다(bias 재사용이 꺼지고, 홀수 커널 수라 GEMM이 둘).
+  - 고친 뒤: run 합 5.33 ms, 명령 8,998개로 O2가 이득이 됐다.
+
+| 판 | 클럭당<br>MAC | 클럭<br>밖 / GEMM<br>MHz | peak<br>GOPS | QAT 1장<br>ms | TF-slim 1장<br>ms | TF-slim<br>fps | TF-slim<br>GOPS | 가동률<br>% |
+|---|---|---|---|---|---|---|---|---|
+| K2 bn(32 × 16) | 1,024 | 403.1 / 579.4 | 593.3 | 7.39 | 7.39 | 135.3 | 89.0 | 15 |
+| 2b, O2 끔 | 1,024 | 403.1 / 579.4 | 1,186.6 | 7.41 | 7.43 | 134.6 | 88.6 | 7 |
+| **2b, O2 켬**<br>(single 기본) | 2,048 | 403.1 / 579.4 | 1,186.6 | **7.25** | **7.27** | **137.6** | **90.5** | 8 |
+
+- 1장 ms: OMP 1, `run_prof.sh -n 25`(× 4), 세 줄을 번갈아 2번 평균(2026-12-08). GOPS = 0.658 GOP × fps.
+- **K2보다 1.6–1.9 % 빠르다.** Resnet18(−17 %)보다 작은 이유는 MobileNetV2의 시간 대부분이 GEMM 밖이기 때문이다. depthwise conv(O2를 쓰지 않음), 많은 run의 LOAD / STORE와 run 끝 STORE, requantize가 그 몫이다. 다음 후보는 depthwise 두 블록을 한 step에 하기(위 / 아래 배열 쌍에 대각 weight), 층 묶기(inverted residual)로 run 수 줄이기다.
+- multi4(EVTA 4개)는 2b가 들어가지 않는다. EVTA 하나가 DSP 589개(배열 512개)인데, row Y219 아래에 1,044개, 위에 1,440개뿐이다. 그래서 EVTA 4개 값(356.8 fps)은 16 × 16 두 클럭 판(g2b)이다.
+
+## 8. 결과
 
 **MobileNetV2의 세 결과(2026-12-07).**
 - **모델:** MobileNetV2(TFLite QAT, TF-slim float 둘)를 EVTA에서 돌게 만들었다. depthwise conv, 24채널 conv, 비대칭 pad의 첫 conv, logits까지 EVTA로 간다. top-1은 TF-slim 71.80 → 68.43 %(−3.37 %p, DPU int8 67.67 %보다 높다)다.
 - **속도:** EVTA 4개로 **235 GOPS**, 같은 ZCU102의 AMD DPU S(178 GOPS)의 132 %다.
-- **fps:** EVTA 4개 **356.8 fps**, DPU S(270.0 fps)의 **132 %**로 목표 105 %를 넘었다. EVTA 1개는 135.7 fps(7.37 ms)다.
+- **fps:** EVTA 4개 **356.8 fps**, DPU S(270.0 fps)의 **132 %**로 목표 105 %를 넘었다. EVTA 1개는 137.6 fps(7.27 ms, 32 × 32 GEMM 2b, §7)다.
 
 | 결과 | 목표 | 구성 | 클럭당<br>MAC | 클럭<br>밖 / GEMM<br>MHz | 1장<br>ms | fps | GOPS | top-1 float → int8<br>% (%p) | 달성 |
 |---|---|---|---|---|---|---|---|---|---|
 | (시작) | – | EVTA 1개, 대부분 CPU<br>(QAT 모델) | 256 | 400 / 400 | 1,048 | 1.0 | 0.6 | 분류 틀림 | – |
-| ① 모델 | MobileNetV2를 EVTA에서 | EVTA 1개(K2 bn) | 1,024 | 403.1 / 579.4 | **7.37** | 135.7 | 89.3 | 71.80 → 68.43<br>(−3.37) | **달성** |
+| ① 모델 | MobileNetV2를 EVTA에서 | EVTA 1개(2b, 32 × 32) | 2,048 | 403.1 / 579.4 | **7.27** | 137.6 | 90.5 | 71.80 → 68.43<br>(−3.37)<br>2b 판: val 10,000장<br>68.87 → 68.91 | **달성** |
 | ② 속도 | DPU S보다 높게 | EVTA 4개(multi4 g2b) | 4 × 512 | 360.0 / 495.0 | 11.21 | 356.8 | **235** | 71.80 → 68.43<br>(−3.37) | **달성**<br>(DPU S의 132 %) |
 | ③ fps | DPU S + 5 %<br>(283.5 fps) | EVTA 4개(multi4 g2b) | 4 × 512 | 360.0 / 495.0 | 11.21 | **356.8** | 235 | 71.80 → 68.43<br>(−3.37) | **달성**<br>(132 %) |
 | (비교) AMD DPU S | – | B4096 1개, 1 thread | 2,048 | 281 / 562 | 3.70 | 270.0 | 178 | 70.13 → 67.67<br>(−2.46) | – |
 
 - **열:** 클럭당 MAC = 밖(데이터) 클럭 한 번의 곱셈-덧셈 수. GEMM이 자기 클럭에서 도는 판은 GEMM 클럭을 밖의 2배로 보고 GEMM 배열 MAC × 2로 적었다(실제 비 1.44 / 1.38). 클럭 열은 밖(EVTA) / GEMM 클럭이다(GEMM이 따로 없는 판은 같은 값, DPU는 데이터 / DSP 클럭). EVTA 4개 줄의 1장 ms는 copy 하나의 시간(4 × 1000 / fps)이다. GOPS = 0.658 GOP × fps.
-- **모델:** ① ② ③은 DPU와 같은 TF-slim 모델(`MobileNetV2TfTest`)이다. QAT 모델(`MobileNetV2Test`)은 EVTA 1개 7.39 ms, 135.3 fps, top-1 ImageNetV2 58.71 → 56.27 %다(§0). 시작 줄은 QAT 모델이다.
+- **모델:** ① ② ③은 DPU와 같은 TF-slim 모델(`MobileNetV2TfTest`)이다. QAT 모델(`MobileNetV2Test`)은 EVTA 1개 7.25 ms(2b), 137.9 fps, top-1 ImageNetV2 58.71 → 56.27 %(2b 판 56.08 %)다(§0, §7). 시작 줄은 QAT 모델이다.
 - **top-1:** TF-slim은 ImageNet val 50,000장(DPU 값은 AMD Model Zoo). 속도를 위한 단계는 출력 byte가 이전과 같아 정확도가 바뀌지 않았다.
 - **가동률:** EVTA 4개 235 / 1,013.8 GOPS = 23 %, DPU S 178 / 1,151 = 15 %. 클럭당 MAC은 DPU S와 같지만(2,048), 곱셈기를 더 잘 쓴다.
-- **측정:** 2026-12-07, 보드 조용할 때 판을 번갈아 2번 평균(EVTA 1개 `run_prof.sh -n 25`, EVTA 4개 `m4perf.sh`, int8 입력). bitstream: EVTA 1개 `..._sa_amul_dw_2clka9_dma2_w2_403mhz_g580_bn_k2_rq.bin`, EVTA 4개 `..._4evta_sa_amul_dw_2clka9_dma2_360mhz_g495_bn_hp313_rq.bin`(둘 다 지금 `SYS_BIN`). 자세한 기록: [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.7–10.8, [evta_perf_latest.md](evta_perf_latest.md) §0.
+- **측정:** 2026-12-07 / 08, 보드 조용할 때 판을 번갈아 2번 평균(EVTA 1개 `run_prof.sh -n 25`, EVTA 4개 `m4perf.sh`, int8 입력). bitstream: EVTA 1개 `..._sa_amul_dw_2clka9_dma2_w2_403mhz_g580_bn_k2_o2pkh_rq.bin`(12-08), EVTA 4개 `..._4evta_sa_amul_dw_2clka9_dma2_360mhz_g495_bn_hp313_rq.bin`(둘 다 지금 `SYS_BIN`). 자세한 기록: [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.7–10.8, [evta_perf_latest.md](evta_perf_latest.md) §0.

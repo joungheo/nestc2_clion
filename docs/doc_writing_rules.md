@@ -95,4 +95,5 @@ utils/md2docx/md2docx.py docs/mobilenetv2_optimization.md          # -> docs/doc
 
 - 문서는 한국어로 쓴다. 용어와 약어는 처음 나올 때 짧게 풀어 쓴다.
 - 날짜는 `2026-11-30` 또는 같은 해 안에서 `11-30`으로 쓴다.
+- **판(bitstream, 실행 파일, 단계)은 날짜로 부르지 않고 기호로 부른다**(2026-12-08). 예: "12-07 판", "지금(12-08)", "single 기본 12-08" 대신 "K2 판", "2b 판", "g2b", "(single 기본)", "(이전 single 기본)". 날짜는 언제 했는지 알려 주는 정보로만 괄호나 절 제목에 둔다.
 - 다른 문서는 상대 링크(`[evta_dpu_compare.md](evta_dpu_compare.md) §1`)로 가리킨다.

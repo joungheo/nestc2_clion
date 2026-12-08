@@ -24,12 +24,12 @@ ZCU102 위 EVTA(16×16 int8 GEMM)와 NEST-C로 DeiT-tiny 1장을 3.77 s에서 88
 | 소프트웨어만<br>Linear / attention을 EVTA로, CPU 함수, DMA 묶기 | 88.5 | 11.3 | 24.7 | 37.5 | 82 | 55.84 |
 | ALU 확장 1–3단계와 그 위의 소프트웨어<br>layer norm, softmax, GELU, residual add를 EVTA로 | 37.03 | 27.0 | 58.9 | | | 60.13 |
 | 11-26<br>(`_alux3`, multi4 `_dw`) | 34.38 | 29.1 | 63.5 | 44.2 | 96.4 | 60.50 |
-| **지금(12-07)**<br>EVTA 1개 RTL DMA `_alux3_dma2`,<br>EVTA 4개 g2b(두 클럭) | **33.43** | **29.9** | **65.3** | **47.9** | **104.5** | **60.50** |
+| **지금**<br>EVTA 1개 RTL DMA `_alux3_dma2`,<br>EVTA 4개 g2b(두 클럭) | **33.43** | **29.9** | **65.3** | **47.9** | **104.5** | **60.50** |
 
 - **열:** EVTA ×1 = EVTA 1개, OMP 1. EVTA ×4 = EVTA 4개에 copy 4개를 동시에 돌린다. GOPS = 2.182 GOP × fps. top-1 = ImageNetV2(앞 세 줄은 9,000장, float 62.34 %; 지금 줄은 10,000장, float 62.41 %).
 - **정확도:** int8로 바꾸며 처음 56 %대였던 것을 scale 규칙과 정수 layer norm으로 60.5 %까지 올렸다(§6.6, §6.10). 속도를 위한 단계는 출력 byte가 같거나 0.1–0.35 %p 안에서만 바뀌었다.
 - **AMD DPU:** Vitis AI Model Zoo 3.0 / 3.5 표에서 ViT, BERT 같은 Transformer는 ZCU102 DPU 값이 없다([evta_dpu_compare.md](evta_dpu_compare.md) §2.1). 그래서 직접 견주지 못한다.
-- **GEMM을 키운 판(12-03 ~ 08):** 2배 클럭, 32 × 16(K2), 32 × 32(2b) 판에는 ALU 확장 3단계가 없어 DeiT는 71.5–75.5 ms로 `_alux3_dma2`(33.43 ms)보다 2배 이상 느리다. 비교는 §8.
+- **GEMM을 키운 판(12-03 ~ 08):** 2배 클럭, 32 × 16(K2), 32 × 32(2b) 판에는 ALU 확장 3단계가 없어 DeiT는 71.5–75.5 ms로 `_alux3_dma2`(33.43 ms)보다 2배 이상 느리다. 비교는 §8, §9.
 - **불리한 점:** EVTA 4개 bitstream에는 ALU 확장 2 / 3단계가 들어가지 않아(LUT 부족) layer norm과 softmax가 CPU로 간다. 그래서 4개 동시 fps는 1개의 1.5배뿐이다(§6.5).
 
 ## 1. 대상과 측정 조건
@@ -678,7 +678,38 @@ VTASave 옵션은 모두 기본 켜짐이고, 끄면 그 단계 이전과 같은
 
 - GELU / LayerNorm / softmax를 EVTA ALU로 내는 컴파일러·vtalib 경로(비트스트림 `_alux`에서만 켜짐, 없으면 지금 CPU 경로): `evta_isa_ext.md` §8.10.
 
-## 8. 결과
+## 8. 32 × 32 GEMM 2b (2026-12-07 ~ 08)
+
+**무엇을 만들었나.**
+- 32 × 16 GEMM(K2: 입력 채널 32개를 한 step에)에 출력 블록 짝(O2: 필터 32개를 한 step에)을 더해, 한 step이 32 × 32 = 1,024 MAC이다(GEMM 클럭 기준; 밖 클럭 기준으로 세면 2,048).
+- 배열을 4개로 늘리지 않고, K2의 16 × 16 배열 둘에서 DSP 하나에 weight 둘(커널 k와 k + 1)을 넣는다(DSP 패킹, 2b). DSP는 K2 판과 같은 512개다. 배열 4개(2a)는 이 보드의 고장 난 row Y219 아래에 DSP가 모자라 배치되지 않았다.
+- acc / out을 두 반쪽(주소 bit 11)으로 나눠, 커널 k는 아래 반쪽, k + 1은 위 반쪽에 쓴다. 결과 행을 바꿔 넣는 mux가 없다.
+- DSP 하나에 weight 둘을 19 bit 간격으로 넣으므로 weight −128은 쓸 수 없다. load DMA가 weight를 SRAM에 쓸 때 −128을 −127로 바꾼다(하드웨어, 비용 0). bitstream 이름은 `_o2pkh`다.
+
+**어떻게 왔나 (2026-12-07 ~ 08).**
+1. RTL(`sa_ctrl`, `gemm_sa`, `sa_array_pk`, `gemm_2clka`, BD)과 vtalib(`VTAUopPushO2`, `conv_kernel` O2 배치)을 만들고 RTL / 시뮬레이터 시험으로 확인했다.
+2. 첫 빌드들은 403 / 580 MHz를 못 맞춰 클럭을 낮춘 시험판(348 / 501, 364 / 523)으로 보드에 올렸다.
+3. 보드에서 찾은 것:
+   - replay가 다른 conv의 기록을 쓸 때 weight clip을 건너뛰어 한 채널이 틀렸다(소프트웨어 clip 시절). 이것이 하드웨어 clip으로 가는 이유가 됐다.
+   - vtalib O2 첫 판이 오히려 느렸다(MobileNetV2 +6 %). bias 재사용이 꺼졌고, 짝수 / 홀수 커널을 stride 2로 읽어 LOAD / STORE가 작은 행으로 쪼개졌고, 홀수 커널 수에서 GEMM이 둘이었다. 짝을 (f, f + nP)로 바꾸고, 반쪽마다 bias를 재사용하고, 커널 수를 짝수로 맞췄다.
+   - 580 MHz용 RTL 고침 중 tready 레지스터 첫 판이 GEMM cycle을 24 % 늘렸다. RTL 시뮬레이션 cycle 비교로 찾아 고쳤다.
+4. 마지막 빌드(t8)가 배선 뒤 phys_opt 한 번으로 K2와 같은 403.07 / 579.41 MHz에서 맞았다. 지금 single 기본(`SYS_BIN`)이다.
+- 자세한 기록: [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.9–10.10, 코드 리뷰 [evta_gemm_2clk_code_review.md](evta_gemm_2clk_code_review.md) §12.
+
+**검증.** 7개 모델 conv dump 1,267개가 K2 판에서 weight만 −127로 자른 것(`EVTA_WCLIP=1`)과 byte까지 같다. DeiT는 −128 weight가 있어 출력이 조금 바뀐다. ImageNetV2 10,000장 top-1은 60.50 → 60.53 %로 흔들림 수준이다. 실행 때 만드는 attention matmul의 weight도 load DMA가 자르므로, 소프트웨어 clip(`wclipBuf`, 장마다 약 0.9–3.4 ms)이 없어졌다.
+
+| 판 | ALU 확장<br>3단계 | 클럭당<br>MAC | 클럭<br>밖 / GEMM<br>MHz | 1장<br>ms | fps | GOPS | top-1 float → int8<br>% (%p) |
+|---|---|---|---|---|---|---|---|
+| `_alux3_dma2` | 있음 | 256 | 400 / 400 | **33.43** | **29.9** | **65.3** | 62.41 → 60.50<br>(−1.91) |
+| K2 bn(32 × 16) | 없음 | 1,024 | 403.1 / 579.4 | 71.45 | 14.0 | 30.5 | 같음 |
+| 2b, O2 끔 | 없음 | 1,024 | 403.1 / 579.4 | 71.41 | 14.0 | 30.6 | 60.50 → 60.53<br>(10,000장) |
+| 2b, O2 켬<br>(single 기본) | 없음 | 2,048 | 403.1 / 579.4 | 70.41 | 14.2 | 31.0 | 60.50 → 60.53<br>(10,000장) |
+
+- 1장 ms: OMP 1, `run_prof.sh -n 25`(× 4). K2 / 2b 세 줄은 번갈아 2번 평균(2026-12-08), `_alux3_dma2`는 12-04. GOPS = 2.182 GOP × fps.
+- **2b는 K2보다 1.5 % 빠를 뿐이다.** DeiT는 GEMM이 시간의 작은 몫이다. 이 판들에는 ALU 확장 3단계가 없어 layer norm / softmax / GELU가 CPU에서 돈다. 그래서 GEMM을 4배로 키운 2b도 ALU 확장이 있는 16 × 16 판(`_alux3_dma2`)의 2.1배 걸린다.
+- **다음:** 2b 판에 ALU 확장 3단계를 다시 넣는다. single은 LUT 여유가 있다(2b 판 LUT 64.4k / 274k). 다만 ALU 확장이 들어간 HLS compute가 403 MHz를 지킬지는 빌드해 봐야 안다.
+
+## 9. 결과
 
 **DeiT-tiny의 세 결과(2026-12-07 / 08).**
 - **모델:** Transformer인 DeiT-tiny를 EVTA에서 돌게 만들었다. Linear, attention matmul, layer norm, softmax, GELU, residual add가 EVTA로 간다(ALU 확장 3단계 판). CPU float 3.77 s의 **113배** 빠르고, top-1은 float 62.41 → int8 60.50 %(−1.91 %p)다.
