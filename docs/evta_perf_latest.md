@@ -109,7 +109,7 @@ single 32 × 16 GEMM(2026-12-07, [evta_gemm_32x32.md](evta_gemm_32x32.md) §2; `
 - 세 판 번갈아 2번(오후 측정; k2 363 열은 오전 표와 0.01 ms 안). 실행 파일 B `_pcsyssch`, k2 둘 `_pcsys`(vtalib `8465730`).
 - op/clk: B 256 MAC, k2 짝 step 512 MAC. dump 1,267개 B와 같음.
 - **single 기본(`SYS_BIN`)은 2026-12-07 오후부터 k2 bn 403 / 580**(`..._403mhz_g580_bn_k2_rq.bin`, §10.8).
-- **2026-12-08부터 single 기본은 32 × 32 GEMM 2b 403 / 580**(`..._403mhz_g580_bn_k2_o2pkh_rq.bin`, [evta_gemm_32x32.md](evta_gemm_32x32.md) §4). 1장 ms(K2 bn → 2b, 번갈아 2번): Resnet18 10.86 → **8.98**, Resnet50 28.53 → **23.60**, Resnet50Tv 27.87 → **22.86**, VGG16 4.13 → **4.05**, MobileNetV2 7.39 → **7.25**, MobileNetV2Tf 7.39 → **7.27**, DeiT 71.45 → **70.41**. 클럭당 MAC(밖 클럭) 2,048, peak 1,186.6 GOPS. top-1: −128 weight가 있는 넷은 10,000장 MobileNetV2 56.08, MobileNetV2Tf 68.91(K2 판 68.87), DeiT 60.53(60.50), Resnet50Tv 75.50(75.54) %.
+- **2026-12-08부터 single 기본은 32 × 32 GEMM 2b 403 / 580**(`..._403mhz_g580_bn_k2_o2pkh_rq.bin`, [evta_gemm_32x32.md](evta_gemm_32x32.md) §4). 1장 ms(K2 bn → 2b, 번갈아 2번; 2b는 vtalib의 두 반쪽 합치기와 O2 커널 수 2배 포함, [evta_gemm_32x32.md](evta_gemm_32x32.md) §5): Resnet18 10.86 → **8.97**, Resnet50 28.55 → **22.44**, Resnet50Tv 27.87 → **21.82**, VGG16 4.13 → **4.05**, MobileNetV2 7.37 → **7.15**, MobileNetV2Tf 7.39 → **7.17**, DeiT 71.39 → **70.24**. 클럭당 MAC(밖 클럭) 2,048, peak 1,186.6 GOPS. top-1: −128 weight가 있는 넷은 10,000장 MobileNetV2 56.08, MobileNetV2Tf 68.91(K2 판 68.87), DeiT 60.53(60.50), Resnet50Tv 75.50(75.54) %.
 
 ## 1. 조건 (2026-11-26 측정)
 

@@ -9,7 +9,7 @@ EVTA 1개의 16 × 16 GEMM(256 MAC / GEMM 클럭)을 32 × 16(K2), 32 × 32(2b)�
 ## 목표와 지금 결과
 
 - **무엇:** 한 step이 입력 32채널 × 출력 32채널(1,024 MAC / GEMM 클럭)이다. K2의 16 × 16 배열 둘에서 DSP 하나에 weight 둘(커널 k, k + 1)을 넣어, DSP는 K2와 같은 512개다. acc / out은 두 반쪽(주소 bit 11)이고, weight −128은 load DMA가 −127로 바꾼다.
-- **지금:** 2b 판(`..._403mhz_g580_bn_k2_o2pkh_rq.bin`, 밖 / GEMM 403.07 / 579.41 MHz)이 single 기본(`SYS_BIN`)이다. 7개 모델 모두 K2 판보다 빠르다(Resnet18 10.86 → 8.98 ms, −17 %; MobileNetV2Tf 7.39 → 7.27 ms, −1.6 %).
+- **지금:** 2b 판(`..._403mhz_g580_bn_k2_o2pkh_rq.bin`, 밖 / GEMM 403.07 / 579.41 MHz)이 single 기본(`SYS_BIN`)이다. 7개 모델 모두 K2 판보다 빠르다(Resnet18 10.86 → 8.97 ms, −17 %; Resnet50Tv 27.87 → 21.82 ms, −22 %; MobileNetV2Tf 7.39 → 7.17 ms, −3 %; vtalib §5 포함).
 - **정확도:** Resnet18 / Resnet50 / VGG16은 출력이 K2와 같다. −128 weight가 있는 넷(MobileNetV2 / Tf, DeiT, Resnet50Tv)은 10,000장 top-1이 ±0.2 %p 안에서 바뀐다.
 - **multi4에는 넣지 않는다.** K2 / 2b EVTA 하나가 DSP 589개인데, 이 보드의 고장 난 row Y219 아래에 DSP 1,044개, 위에 1,440개뿐이다(2 + 2개도, 1 + 3개도 넘친다).
 
@@ -23,7 +23,7 @@ EVTA 1개의 16 × 16 GEMM(256 MAC / GEMM 클럭)을 32 × 16(K2), 32 × 32(2b)�
 | 2a | 32 × 32, 배열 넷 | – | – | – | 시뮬레이션만(DSP 1,024개, row Y219 아래에 들어가지 않음) |
 | 2b 348 / 364 | 32 × 32, DSP 패킹, 소프트웨어 weight clip | 348.4 / 500.8,<br>363.9 / 523.2 | 2,048 | 12.14 / 9.88 | 시험판(364만 보관) |
 | 2b 396 | + 하드웨어 clip, 580 MHz용 RTL(tready 버그) | 396.2 / 569.6 | 2,048 | 10.16 | 시험판(지움) |
-| **2b** | + tready 고침 | **403.1 / 579.4** | **2,048** | **8.98** | **single 기본**, 태그 `hw-single-o2pkh-261208` |
+| **2b** | + tready 고침 | **403.1 / 579.4** | **2,048** | **8.97** | **single 기본**, 태그 `hw-single-o2pkh-261208` |
 
 - 단계: §1 추정 → §2 K2 → §3 O2 설계와 2a → §4 2b. 기호 K2 / 2b는 이 문서와 모델 문서([resnet18_optimization.md](resnet18_optimization.md) §5.2, [mobilenetv2_optimization.md](mobilenetv2_optimization.md) §7, [deit_optimization.md](deit_optimization.md) §8)에서 같은 뜻이다.
 
@@ -400,7 +400,44 @@ EVTA 1개의 16 × 16 GEMM(256 MAC / GEMM 클럭)을 32 × 16(K2), 32 × 32(2b)�
 - top-1: −128 weight가 있는 넷은 K2 판(clip 없음) → 2b 판(10,000장)이다. 나머지 셋은 출력이 K2와 같아 그 값이다.
 - **2b가 7개 모델 모두 K2보다 빠르다.** O2를 끄면 K2와 같다(packing과 넓어진 채우기의 손해가 없다). Resnet 셋은 O2가 GEMM step을 거의 반으로 줄여 17–18 % 빠르다. MobileNetV2 / VGG16 / DeiT는 GEMM 밖(depthwise, LOAD / STORE, CPU)이 커서 2 % 안팎이다.
 
-## 5. 다음
+## 5. vtalib: 두 반쪽을 명령 하나로, O2에서 커널 수 2배 (2026-12-09)
+
+- **두 반쪽을 명령 하나로(`EVTA_O2_MERGE`, 기본 켬):** reset, bias reset, 잔차 GEMM, ALU(clip, shift, bias add, relu, 표)의 uop kernel 안에 uop을 반쪽마다 하나씩 둘 넣는다(두 번째는 acc + 2,048, 잔차 GEMM의 inp는 + KS × nP). `VTABundle.cpp` `HalfSpec` / `gHalf`: context가 만들어질 때 반쪽 수와 간격을 가져가고, uop 사본 cache도 그것까지 비교한다. 두 반쪽의 커널 수가 같을 때만 한다.
+- **O2에서 커널 수 2배(`EVTA_O2_NF2`, 기본 켬):** acc / wgt 반쪽마다 원래 nF만큼 들어가므로 반쪽 용량의 2배까지 늘린다(커널 블록 수를 나누고, 1 × 1 conv의 반쪽 weight와 잔차 tile이 들어갈 때만). 묶음 수가 줄어 입력 tile을 다시 LOAD하는 횟수가 준다.
+- **시험:** 시뮬레이터 `run_o2_test.sh`(K2 / O2 넷 hash 같음), `run_epi_test.sh EVTA_O2=1`(66 × 4 0 differ), Resnet18 bundle 전체 O2 켬 / 끔 dump 40개 같음. 보드: 7개 모델 dump 1,267개가 K2 판 + `EVTA_WCLIP=1`과 같다.
+- **1장 ms**(2b 판, 25장 × 4, 다섯 구성 번갈아 2번 평균):
+
+| 모델 | K2 판 | 2b, 이전 vtalib<br>(둘 다 끔) | 반쪽 합치기만 | 커널 수 2배만 | **2b, 둘 다 켬** | 이전 vtalib 대비 | K2 대비 |
+|---|---|---|---|---|---|---|---|
+| Resnet18 | 10.86 | 8.98 | 8.97 | 8.99 | **8.97** | −0.1 % | −17.4 % |
+| Resnet50 | 28.55 | 23.60 | 23.34 | 22.69 | **22.44** | −4.9 % | −21.4 % |
+| Resnet50Tv | 27.87 | 22.84 | 22.65 | 22.03 | **21.82** | −4.5 % | −21.7 % |
+| VGG16 CIFAR-10 | 4.13 | 4.06 | 4.05 | 4.05 | **4.05** | −0.2 % | −1.9 % |
+| MobileNetV2 | 7.37 | 7.24 | 7.23 | 7.16 | **7.15** | −1.2 % | −3.0 % |
+| MobileNetV2Tf | 7.48 | 7.26 | 7.26 | 7.19 | **7.17** | −1.2 % | −4.1 % |
+| DeiT-tiny | 71.39 | 70.35 | 70.46 | 70.29 | **70.24** | −0.2 % | −1.6 % |
+
+  - 몫은 대부분 커널 수 2배다(Resnet50 −1.16 ms 중 커널 수 2배만 −0.91, 반쪽 합치기만 −0.26). 묶음이 여럿인 conv(Resnet50 / Tv의 깊은 층, MobileNetV2의 1 × 1)에서 입력 재LOAD가 준다. 반쪽 합치기는 −0.01 ~ −0.26 ms로 작다(DeiT +0.11은 흔들림).
+  - Resnet18 / VGG16은 묶음이 이미 하나라 그대로다.
+- **EVTA run 시간 분해**(2b 판, 둘 다 켬; `EVTA_REPLAY_LOG=2`의 run 합, `EVTA_MEMEXP`로 전송 하나씩 / 전부 빼고, ms):
+
+| 모델 | 1장 | EVTA run 합 | GEMM 하한<br>(step / 579.4 MHz) | ALU 하한<br>(step / 403.1 MHz) | 숨지 못한 전송<br>inp / wgt / STORE | 나머지<br>(명령, run 시작 / 끝, 채우기) | EVTA 밖<br>(CPU 등) |
+|---|---|---|---|---|---|---|---|
+| Resnet18 | 8.97 | 7.63 | 5.22 | 0.80 | 0.23 / 0.28 / 0.28 | 0.83 | 1.34 |
+| Resnet50Tv | 21.82 | 14.83 | 7.20 | 2.71 | 1.41 / 0.92 / 1.18 | 1.54 | 6.99 |
+| VGG16 CIFAR-10 | 4.05 | 2.40 | 1.32 | 0.02 | 0.01 / 0.57 / 0.04 | 0.45 | 1.65 |
+| MobileNetV2Tf | 7.17 | 4.98 | 1.99 | 0.39 | 0.40 / 0.16 / 0.70 | 1.27 | 2.19 |
+| DeiT-tiny | 70.24 | 1.38 | 0.42 | 0 | 0.11 / 0.13 / 0.16 | 0.56 | 68.9 |
+
+  - 전송 몫 = 그 전송을 뺐을 때 줄어든 run 합(m0 − m1 / m2 / m8). 전부 뺀 run 합에서 GEMM / ALU 하한을 뺀 것이 "나머지"다. GEMM과 ALU는 thread 사이에서 겹칠 수 있어 하한의 합은 근사다.
+  - "EVTA 밖" = 1장 − EVTA run 합. replay되지 않는 EVTA 호출(DeiT의 matmul 등)과 CPU 연산(transpose, quantize, avgpool / fc, DeiT의 layer norm / softmax / GELU)이 여기 들어간다.
+- **읽은 것:**
+  - **32 lane ALU의 상한:** ALU를 반으로 줄이면 Resnet18 −0.40, Resnet50Tv −1.36, MobileNetV2Tf −0.20 ms다(1장의 3–6 %).
+  - **layout 32(N{C/32}HW32)의 상한:** DMA 행 수가 반이 될 뿐 byte는 같다. 숨지 못한 전송은 대부분 run 끝 STORE와 입력을 기다리는 시간이라, 행 수를 줄여 얻는 몫은 그 일부다(위 전송 합 Resnet50Tv 3.5 ms, MobileNetV2Tf 1.3 ms보다 작음).
+  - **가장 큰 몫은 EVTA 밖이다.** Resnet50Tv 7.0 ms(1장의 32 %), MobileNetV2Tf 2.2 ms, DeiT 69 ms. DeiT는 2b 판에 ALU 확장 3단계가 없어 layer norm / softmax가 CPU로 간다(`_alux3_dma2` 판 33.4 ms).
+- 시험한 실행 파일: `_pcsysO`(PC `build_pcsysO`, 이 vtalib). 보드 기록: `/home/xilinx/JO/t17run.log`, `rlog5/`.
+
+## 6. 다음
 
 - 다음 후보: ALU / reset을 반쪽 둘에 명령 하나로(바깥 loop 2, dst 간격 2,048), O2에서 `nFilterinLoop` 2배(입력 재LOAD 반). 2b를 single 기본(`SYS_BIN`)으로 할지는 정확도(−128 weight가 있는 모델이 ±0.2 %p 바뀜)를 보고 정한다.
 - **다음:**

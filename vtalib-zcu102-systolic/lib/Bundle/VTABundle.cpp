@@ -149,12 +149,21 @@ void xlnk_reset() {
 
 
 
+//#### JO added (2026-12-08, docs/evta_gemm_32x32.md §5): the two O2 acc halves in one instruction: a context made while gHalf.n is 2
+//#### pushes each uop twice, the second at + acc (acc entries: dst, and src when it is in acc) / + inp (src in inp) (conv_kernel sets
+//#### it around a tile's resets / ALU passes / residual GEMM when both halves hold the same number of kernels). n 1 = as before.
+struct HalfSpec {
+  uint32_t n = 1, acc = 0, inp = 0;
+  bool operator==(const HalfSpec &o) const { return n == o.n && acc == o.acc && inp == o.inp; }
+};
+thread_local HalfSpec gHalf;
 struct ResetAcc {
 //  VTACommandHandle *cmdH;
   uint32_t base_;
   uint32_t size_;
+  HalfSpec hs_ = gHalf;   //#### JO added (2026-12-08)
   bool operator==(ResetAcc &op) {
-    if (base_ == op.base_ && size_ == op.size_)
+    if (base_ == op.base_ && size_ == op.size_ && hs_ == op.hs_)
       return true;
     return false;
   }
@@ -163,7 +172,7 @@ struct ResetAcc {
 int reset_acc(void *param,VTACommandHandle cmdh) {
   ResetAcc *p = (ResetAcc *) (param);
   VTAUopLoopBegin(cmdh, p->size_, 1, 0, 0);
-  VTAUopPush(cmdh, 0, 1, p->base_, 0, 0, 0, 0, 0);
+  for (uint32_t k = 0; k < p->hs_.n; k++) VTAUopPush(cmdh, 0, 1, p->base_ + k * p->hs_.acc, 0, 0, 0, 0, 0);   //#### JO: hs_ (2026-12-08)
   VTAUopLoopEnd(cmdh);
   return 0;
 }
@@ -412,8 +421,9 @@ struct ShiftContext {
   uint32_t base_;
   uint32_t size_;
   uint8_t shift_;
+  HalfSpec hs_ = gHalf;   //#### JO added (2026-12-08)
   bool operator==(ShiftContext &op){
-    if(base_==op.base_ &&
+    if(hs_ == op.hs_ && base_==op.base_ &&
        size_ == op.size_ &&
        shift_ == op.shift_)
       return true;
@@ -423,7 +433,7 @@ struct ShiftContext {
 int alu_shr(void *param,VTACommandHandle cmdh) {
   ShiftContext *p = (ShiftContext *) (param);
   VTAUopLoopBegin(cmdh, p->size_, 1, 1, 0);
-  VTAUopPush(cmdh, 1, 0, p->base_, p->base_, 0, 3, 1, p->shift_);
+  for (uint32_t k = 0; k < p->hs_.n; k++) VTAUopPush(cmdh, 1, 0, p->base_ + k * p->hs_.acc, p->base_ + k * p->hs_.acc, 0, 3, 1, p->shift_);
   VTAUopLoopEnd(cmdh);
   return 0;
 }
@@ -433,8 +443,9 @@ struct AddContext {
   uint32_t src_;
   uint32_t size_;
   uint32_t iter_;
+  HalfSpec hs_ = gHalf;   //#### JO added (2026-12-08)
   bool operator==(AddContext &op){
-    if(dst_==op.dst_ &&
+    if(hs_ == op.hs_ && dst_==op.dst_ &&
        src_ == op.src_ &&
        size_ == op.size_ &&
        iter_ == op.iter_)
@@ -448,7 +459,7 @@ int alu_add(void *param,VTACommandHandle cmdh) {
   VTAUopLoopBegin(cmdh, p->iter_, p->size_, 1, 0);
   VTAUopLoopBegin(cmdh, p->size_, 1, 0, 0);
 
-  VTAUopPush(cmdh, 1, 0, p->dst_, p->src_, 0, 2, 0, 0);
+  for (uint32_t k = 0; k < p->hs_.n; k++) VTAUopPush(cmdh, 1, 0, p->dst_ + k * p->hs_.acc, p->src_ + k * p->hs_.acc, 0, 2, 0, 0);
 
   VTAUopLoopEnd(cmdh);
   VTAUopLoopEnd(cmdh);
@@ -457,7 +468,7 @@ int alu_add(void *param,VTACommandHandle cmdh) {
 int alu_max(void *param,VTACommandHandle cmdh) {
   ResetAcc *p = (ResetAcc *) (param);
   VTAUopLoopBegin(cmdh, p->size_, 1, 1, 0);
-  VTAUopPush(cmdh, 1, 0, p->base_, p->base_, 0, 1, 1, -128);
+  for (uint32_t k = 0; k < p->hs_.n; k++) VTAUopPush(cmdh, 1, 0, p->base_ + k * p->hs_.acc, p->base_ + k * p->hs_.acc, 0, 1, 1, -128);
   VTAUopLoopEnd(cmdh);
   return 0;
 }
@@ -465,7 +476,7 @@ int alu_max(void *param,VTACommandHandle cmdh) {
 int alu_relu(void *param,VTACommandHandle cmdh) {
   ResetAcc *p = (ResetAcc *) (param);
   VTAUopLoopBegin(cmdh, p->size_, 1, 1, 0);
-  VTAUopPush(cmdh, 1, 0, p->base_, p->base_, 0, 1, 1, 0);
+  for (uint32_t k = 0; k < p->hs_.n; k++) VTAUopPush(cmdh, 1, 0, p->base_ + k * p->hs_.acc, p->base_ + k * p->hs_.acc, 0, 1, 1, 0);
   VTAUopLoopEnd(cmdh);
   return 0;
 }
@@ -473,7 +484,7 @@ int alu_relu(void *param,VTACommandHandle cmdh) {
 int alu_min(void *param,VTACommandHandle cmdh) {
   ResetAcc *p = (ResetAcc *) (param);
   VTAUopLoopBegin(cmdh, p->size_, 1, 1, 0);
-  VTAUopPush(cmdh, 1, 0, p->base_, p->base_, 0, 0, 1, 127);
+  for (uint32_t k = 0; k < p->hs_.n; k++) VTAUopPush(cmdh, 1, 0, p->base_ + k * p->hs_.acc, p->base_ + k * p->hs_.acc, 0, 0, 1, 127);
   VTAUopLoopEnd(cmdh);
   return 0;
 }
@@ -702,15 +713,16 @@ struct AluContext {
   int opcode_;
   int useImm_;
   int imm_;
+  HalfSpec hs_ = gHalf;   //#### JO added (2026-12-08)
   bool operator==(AluContext &op) {
     return base_ == op.base_ && src_ == op.src_ && size_ == op.size_ && opcode_ == op.opcode_ &&
-           useImm_ == op.useImm_ && imm_ == op.imm_;
+           useImm_ == op.useImm_ && imm_ == op.imm_ && hs_ == op.hs_;
   }
 };
 int alu_generic(void *param, VTACommandHandle cmdh) {
   AluContext *p = (AluContext *)(param);
   VTAUopLoopBegin(cmdh, p->size_, 1, 1, 0);
-  VTAUopPush(cmdh, 1, 0, p->base_, p->src_, 0, p->opcode_, p->useImm_, p->imm_);
+  for (uint32_t k = 0; k < p->hs_.n; k++) VTAUopPush(cmdh, 1, 0, p->base_ + k * p->hs_.acc, p->src_ + k * p->hs_.acc, 0, p->opcode_, p->useImm_, p->imm_);
   VTAUopLoopEnd(cmdh);
   return 0;
 }
@@ -902,14 +914,15 @@ struct ResGemmContext {
   uint32_t inp_;
   uint32_t wgt_;
   uint32_t size_;
+  HalfSpec hs_ = gHalf;   //#### JO added (2026-12-08)
   bool operator==(ResGemmContext &op) {
-    return acc_ == op.acc_ && inp_ == op.inp_ && wgt_ == op.wgt_ && size_ == op.size_;
+    return acc_ == op.acc_ && inp_ == op.inp_ && wgt_ == op.wgt_ && size_ == op.size_ && hs_ == op.hs_;
   }
 };
 int gemm_res(void *param, VTACommandHandle cmdh) {
   ResGemmContext *p = (ResGemmContext *)(param);
   VTAUopLoopBegin(cmdh, p->size_, 1, 1, 0);
-  VTAUopPush(cmdh, 0, 0, p->acc_, p->inp_, p->wgt_, 0, 0, 0);
+  for (uint32_t k = 0; k < p->hs_.n; k++) VTAUopPush(cmdh, 0, 0, p->acc_ + k * p->hs_.acc, p->inp_ + k * p->hs_.inp, p->wgt_, 0, 0, 0);
   VTAUopLoopEnd(cmdh);
   return 0;
 }
@@ -1028,15 +1041,16 @@ static uint32_t evtaMinTile(uint32_t dflt) {
 //#### JO changed (2026-12-02): srcF_ = bias entries from one block to the next (1; 4 with the bias in 4 banks, biasRep4)
 struct BiasResetContext {
   uint32_t base_, bias_, T_, nF_, srcF_;
+  HalfSpec hs_ = gHalf;   //#### JO added (2026-12-08)
   bool operator==(BiasResetContext &op) {
-    return base_ == op.base_ && bias_ == op.bias_ && T_ == op.T_ && nF_ == op.nF_ && srcF_ == op.srcF_;
+    return base_ == op.base_ && bias_ == op.bias_ && T_ == op.T_ && nF_ == op.nF_ && srcF_ == op.srcF_ && hs_ == op.hs_;
   }
 };
 int bias_reset_acc(void *param, VTACommandHandle cmdh) {
   BiasResetContext *p = (BiasResetContext *)(param);
   VTAUopLoopBegin(cmdh, p->nF_, p->T_, p->srcF_, 0);
   VTAUopLoopBegin(cmdh, p->T_, 1, 0, 0);
-  VTAUopPush(cmdh, 0, 2, p->base_, p->bias_, 0, 0, 0, 0);
+  for (uint32_t k = 0; k < p->hs_.n; k++) VTAUopPush(cmdh, 0, 2, p->base_ + k * p->hs_.acc, p->bias_ + k * p->hs_.acc, 0, 0, 0, 0);
   VTAUopLoopEnd(cmdh);
   VTAUopLoopEnd(cmdh);
   return 0;
@@ -1691,6 +1705,23 @@ void conv_kernel(uint32_t sizeOutTileH,
   //#### JO changed (2026-12-08): nF + 1 only when a residual add's tiles (nF x the padded tile, in inp from the thread's base or
   //#### above INP_MEM_ENTRY) still fit the thread's inp part (Resnet18 layer1, 28 x 28 tiles, 2 threads: 2 x 784 > 1024 wrote
   //#### past inp entry 4095: wrong on the board, heap corruption in the simulator)
+  //#### JO added (2026-12-08, docs/evta_gemm_32x32.md §5): with O2 each acc / wgt half holds a thread's nP kernels, so up to twice the
+  //#### kernels per group fit (fewer groups: the input tiles are LOADed fewer times). The largest n <= 2 x the one-half capacity
+  //#### (tile + yT + a bias entry + pooled area per slot) that divides the kernel blocks, keeps a 1 x 1 conv's weights of a half
+  //#### in the thread's wgt part and a residual add's n tiles in its inp part. EVTA_O2_NF2=0: as before.
+  static const bool o2Nf2Env = !getenv("EVTA_O2_NF2") || atoi(getenv("EVTA_O2_NF2")) != 0;
+  if (o2ok && o2Nf2Env) {
+    const uint32_t cap = (ACC_MEM_ENTRY / nVirtualThread - (rep4 ? 3 : 0)) / (padT + yT + 1 + poolP);
+    const uint32_t nMax = min(KN / nVirtualThread / 16, 2 * cap);
+    for (uint32_t n = nMax; n > nFilterinLoop; n--) {
+      if ((KN / 16) % (n * nVirtualThread) != 0) continue;
+      if (wgtFitEnv && evtaConvBurst() && KH == 1 && KW == 1 && cBlocks > 1 && (n + 1) / 2 * cBlocks > WGT_MEM_ENTRY / nVirtualThread)
+        continue;
+      if (res && res->add && n * padT > INP_MEM_ENTRY / nVirtualThread) continue;
+      nFilterinLoop = n;
+      break;
+    }
+  }
   const bool o2Up = !(res && res->add) || (nFilterinLoop + 1) * padT <= INP_MEM_ENTRY / nVirtualThread;
   if (o2ok && o2EvenEnv && nFilterinLoop % 2) {
     if (o2Up && (KN / 16) % ((nFilterinLoop + 1) * nVirtualThread) == 0) nFilterinLoop++;
@@ -1700,6 +1731,10 @@ void conv_kernel(uint32_t sizeOutTileH,
   const uint32_t nP = o2 ? (nFilterinLoop + 1) / 2 : nFilterinLoop;   // kernel slots per half
   auto nInHalf = [&](uint32_t h) { return o2 ? (h ? nFilterinLoop / 2 : nP) : nFilterinLoop; };
   const uint32_t nWR = nP;   // weight rows (kernels) of a thread in one wgt half (= nFilterinLoop without O2)
+  //#### JO added (2026-12-08, docs/evta_gemm_32x32.md §5): o2m: both halves hold nP kernels, so a tile's resets, ALU passes and
+  //#### residual GEMM are one instruction for both (gHalf: each uop twice, + ACC_MEM_ENTRY); EVTA_O2_MERGE=0: one per half
+  static const bool o2MergeEnv = !getenv("EVTA_O2_MERGE") || atoi(getenv("EVTA_O2_MERGE")) != 0;
+  const bool o2m = o2 && o2MergeEnv && nInHalf(0) == nInHalf(1);
 #ifdef NESTC_EVTA_PROFILE_AUTOTUNE
   f7 = nFilterinLoop;
   f8 = KN / nFilterinLoop / nVirtualThread / 16;
@@ -1817,8 +1852,14 @@ void conv_kernel(uint32_t sizeOutTileH,
             if (!accKeepHit(idEVTA, threadIdx, h ? 2 : 0, vta_bias_buf, bOff + h * nP, nInHalf(h), sram_offset + h * ACC_MEM_ENTRY))
               VTALoadBuffer2D(vtaCmdH, (int32_t *)vta_bias_buf, bOff + h * nP, nInHalf(h), 1, 16 * nInHalf(h), 0, 0, 0, 0,
                               sram_offset + h * ACC_MEM_ENTRY, 3);
-            pushBiasReset(vtaCmdH, idEVTA, outputSramBaseAddr + h * ACC_MEM_ENTRY, sram_offset + h * ACC_MEM_ENTRY, T,
-                          nInHalf(h), 1);
+            if (!o2m)
+              pushBiasReset(vtaCmdH, idEVTA, outputSramBaseAddr + h * ACC_MEM_ENTRY, sram_offset + h * ACC_MEM_ENTRY, T,
+                            nInHalf(h), 1);
+          }
+          if (o2m) {   //#### JO added (2026-12-08): one bias reset for both halves
+            gHalf = {2, ACC_MEM_ENTRY, 0};
+            pushBiasReset(vtaCmdH, idEVTA, outputSramBaseAddr, sram_offset, T, nP, 1);
+            gHalf = HalfSpec();
           }
         } else {
         if (!accKeepHit(idEVTA, threadIdx, 0, vta_bias_buf, bOff, R * nFilterinLoop, sram_offset))
@@ -1830,7 +1871,9 @@ void conv_kernel(uint32_t sizeOutTileH,
         continue;
       }
       //#### JO changed (2026-12-07, O2): a reset per half
-      for (uint32_t h = 0; h < (o2 ? 2u : 1u); h++) {
+      //#### JO changed (2026-12-08): o2m: one reset for both halves (gHalf)
+      if (o2m) gHalf = {2, ACC_MEM_ENTRY, 0};
+      for (uint32_t h = 0; h < (o2 && !o2m ? 2u : 1u); h++) {
       ResetAcc reset;
       reset.base_ = outputSramBaseAddr + h * ACC_MEM_ENTRY;
       reset.size_ = KS * nInHalf(h);
@@ -1854,6 +1897,7 @@ void conv_kernel(uint32_t sizeOutTileH,
 
       VTAPushGEMMOp(vtaCmdH, uopHandle_reset, &reset_acc, &reset, 0);
       }   //#### JO: h (2026-12-07)
+      gHalf = HalfSpec();
       if (tokIn) VTADepPush(vtaCmdH, 2, 1);   //#### JO: tokIn (2026-11-16, EVTA_LOAD_AHEAD)
     }
     //#### JO added (2026-11-16): resAhead: the first residual LOADs of the run take these (later: the epilogue's tokens)
@@ -2169,7 +2213,9 @@ void conv_kernel(uint32_t sizeOutTileH,
     for (uint32_t threadIdx = 0; threadIdx < nVirtualThread; threadIdx++) {
 
       //#### JO changed (2026-12-07, O2): once per acc half (nFh kernels from the half's base; one half without O2)
-      for (uint32_t half = 0; half < (o2 ? 2u : 1u); half++) {
+      //#### JO changed (2026-12-08): o2m: the body once with gHalf (both halves in each instruction)
+      if (o2m) gHalf = {2, ACC_MEM_ENTRY, KS * nP};
+      for (uint32_t half = 0; half < (o2 && !o2m ? 2u : 1u); half++) {
       const uint32_t nFh = nInHalf(half);
       //uint32_t outputSramBaseAddr = threadIdx * ACC_MEM_ENTRY / nVirtualThread;
       uint32_t outputSramBaseAddr = threadIdx * ACC_MEM_ENTRY / nVirtualThread + half * ACC_MEM_ENTRY;
@@ -2182,9 +2228,10 @@ void conv_kernel(uint32_t sizeOutTileH,
         //#### JO changed (2026-12-07, O2): biasAt; the half's kernels (every other one from kernel half)
         uint32_t sram_offset = outputSramBaseAddr + biasAt;
         if (o2)
-          VTALoadBuffer2D(vtaCmdH, (int32_t *)vta_bias_buf,
-                          filterIdx * nVirtualThread * nFilterinLoop + threadIdx * nFilterinLoop + half * nP,   //#### JO: + half nP (2026-12-08)
-                          nFh, 1, 16 * nFh, 0, 0, 0, 0, sram_offset, 3);
+          for (uint32_t hh = 0; hh < (o2m ? 2u : 1u); hh++)   //#### JO: o2m: both halves' bias (2026-12-08)
+            VTALoadBuffer2D(vtaCmdH, (int32_t *)vta_bias_buf,
+                            filterIdx * nVirtualThread * nFilterinLoop + threadIdx * nFilterinLoop + (half + hh) * nP,   //#### JO: + half nP (2026-12-08)
+                            nFh, 1, 16 * nFh, 0, 0, 0, 0, sram_offset + hh * ACC_MEM_ENTRY, 3);
         else
         VTALoadBuffer2D(vtaCmdH, (int32_t *)vta_bias_buf,
                         filterIdx * nVirtualThread * nFilterinLoop + threadIdx * nFilterinLoop,
@@ -2484,6 +2531,7 @@ void conv_kernel(uint32_t sizeOutTileH,
         }   //#### JO: pool->k
       }
       }   //#### JO: half (2026-12-07, O2)
+      gHalf = HalfSpec();
       //#### JO changed (2026-11-14): the output LUT pass is in the epilogue above (kind1 2)
       //#### JO added (2026-11-16, EVTA_LOAD_AHEAD): this thread's residual entries are free for the next group's LOAD
       if (resAhead && !closeOut) VTADepPush(vtaCmdH, 2, 1);

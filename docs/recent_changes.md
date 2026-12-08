@@ -21,6 +21,10 @@
 
 ---
 
+### 2026-12-09 ubuntu2 — vtalib O2: 두 반쪽을 명령 하나로, 커널 수 2배
+- **바뀐 것:** vtalib-systolic `VTABundle.cpp`: 2b 판에서 reset / bias reset / 잔차 GEMM / ALU를 두 acc 반쪽에 명령 하나로(`HalfSpec`, `EVTA_O2_MERGE`), O2에서 thread의 커널 수를 반쪽 용량의 2배까지(`EVTA_O2_NF2`). 출력은 그대로(7개 모델 dump 같음). Resnet50Tv 22.84 → 21.82 ms. 문서 `evta_gemm_32x32.md` §5(run 시간 분해 포함), 모델 문서의 2b 값.
+- **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir; PC `build_pcsysO`는 이 commit의 판).
+
 ### 2026-12-08 밤 ubuntu2 — single `SYS_BIN`을 32 × 32 GEMM 2b 403 / 580(`_o2pkh`)으로
 - **바뀐 것:**
   - systolic RTL: `load_dma` `WCLIP`(weight −128 → −127, `PK=1`일 때), `sa_rmw` `OREG`, `sa_ctrl` 다음 cycle tready 레지스터, BD out 쓰기 레지스터(O2에서만). Makefile 이름 `_o2pkh`.
