@@ -1015,7 +1015,7 @@ diff -r /tmp/dumpA /tmp/dumpB && echo same; sudo rm -rf /tmp/dumpA /tmp/dumpB   
 | `NESTC_AVGPOOL_NEON=1` | 0 | 비교용 NEON CPU avgpool |
 | `MULTI_MASK=<bits>` | 모두 | multi4 Resnet50 / VGG16: 이 copy만 돌린다(copy i = EVTA i) |
 | `MULTI_RUNS`, `MULTI_LOCKSTEP` | 25, 0 | multi-EVTA main의 copy당 추론 수, lockstep(`run_prof.sh -n`, `-l`이 설정) |
-| `MULTI_FREE`, `MULTI_STAGGER_US` | 0, 0 | multi-EVTA main: 1이면 추론마다 barrier 없이 각자 돈다, copy i의 출발을 i × us 늦춘다. 2번째 run부터의 처리량을 `THROUGHPUT` 줄로 찍는다(`_sys`로 잴 것; 2026-11-24) |
+| `MULTI_FREE`, `MULTI_STAGGER_US` | 1, 0 | multi-EVTA main: 1(2026-12-09부터 기본)이면 copy들이 추론마다 기다리지 않고 각자 돈다(DPU의 multi thread 측정과 같음). 0이면 추론마다 barrier(가장 느린 copy가 속도를 정함; 12-09 전의 multi4 숫자). copy i의 출발을 i × us 늦춘다. 2번째 run부터의 처리량을 `THROUGHPUT` 줄로 찍는다(`_sys`로 잴 것; 2026-11-24) |
 | `PROF_EXE` | (없음) | `run_prof.sh`: Dir의 run 줄 가운데 그 실행 파일만 돌린다(multi4 Dir의 multivta / singlevta 중 하나) |
 | `PROF_INPUT=<file>` | (없음) | `run_prof.sh`: run 줄의 그림 대신 이 입력을 모든 실행 파일에 준다(예: int8 입력 `<name>.i8`). golden 비교는 하지 않는다(2026-11-25) |
 | `RUN_LIST=<file>` | (없음) | `run_prof.sh`: run 줄(과 bitstream 줄)을 `script/run_all.sh` 대신 이 파일에서 읽는다. 파일에 bitstream 줄이 없으면 `BIN=`을 함께 준다(`ablation_mnv2.sh`, 2026-11-27) |
@@ -1319,7 +1319,7 @@ grep THROUGHPUT hw/MobileNetV2TfTest/sys.log
 - **multi4 옵션** (`hw_multievtax4/script/run_prof.sh`):
   - `-l`: copy 넷을 lockstep으로(`MULTI_LOCKSTEP`).
   - `-r`: `chrt -f 10` 실시간 우선순위.
-  - `MULTI_FREE=1`: 장마다 barrier 없이 각자.
+  - `MULTI_FREE=0`: 장마다 barrier(12-09 전의 기본). 지금 기본은 barrier 없이 각자(`MULTI_FREE=1`).
   - `MULTI_STAGGER_US=<us>`: copy i를 i × us 늦게 출발.
   - `MULTI_MASK=<bits>`: 그 copy만.
   - `PROF_EXE=<exe>`: Dir의 두 실행 파일 중 하나만.

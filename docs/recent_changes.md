@@ -21,6 +21,10 @@
 
 ---
 
+### 2026-12-09 밤 ubuntu2 — multi main: copy들이 각자 도는 것이 기본(`MULTI_FREE=1`)
+- **바뀐 것:** `multi_threads_main.cpp`(공통본 15개)의 `MULTI_FREE` 기본값 0 → 1. 추론마다 barrier로 함께 출발하던 것을 하지 않는다(DPU multi thread 측정과 같음). `MULTI_FREE=0`이면 전처럼. 출력은 그대로. multi4 g2b 4개 동시: Resnet50Tv 80.6 → 81.6, VGG16 608 → 652 fps 등([evta_perf_latest.md](evta_perf_latest.md) §0, [resnet50_optimization.md](resnet50_optimization.md) §6.2). 12-09 전의 multi4 숫자는 barrier 값이다.
+- **다른 쪽이 할 일:** `실행 파일 다시 빌드`(multi4 build dir: 보드 `build_multievtax4_sys*`, PC의 `hw_multievtax4/<Dir>/multi_threads_main.cpp`는 `collect_hw_bundles.py --set multievtax4`로 다시 복사해야 바뀐다).
+
 ### 2026-12-09 밤 ubuntu2 — O2 reset / bias reset을 두 반쪽에 uop 하나로
 - **바뀐 것:** vtalib-systolic `VTAUopPushResetO2`, `VTABundle.cpp` `reset_acc` / `bias_reset_acc`가 2b 판에서 O2 bit를 단 uop 하나로 두 acc 반쪽을 reset(`EVTA_O2_RESET=0`이면 전처럼 반쪽마다 uop 하나). 하드웨어는 그대로. 시뮬레이터에 bias reset(`VTAGemInsn.bias_reset`)과 O2 reset. 출력은 그대로(2b, d1 판 7개 모델 dump 같음). Resnet50Tv 21.79 → 21.28 ms. 문서 `evta_gemm_32x32.md` §7.
 - **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir; PC `build_pcsysO`는 이 commit의 판).

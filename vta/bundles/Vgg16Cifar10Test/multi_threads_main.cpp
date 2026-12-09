@@ -23,7 +23,7 @@
 //#### JO added (2026-11-06): one bundle copy per EVTA in its own pthread for any image classifier (multi_model.h names
 //#### the copies' entries, the input and the output, MultiEVTAResnet50Test / MultiEVTAVgg16Cifar10Test); the same as
 //#### MultiEVTAResnet18Test/multi_threads_main.cpp: every copy runs MULTI_RUNS (default 25) inferences, the copies start
-//#### each one together (barrier), MULTI_LOCKSTEP=1 also before every EVTA call (evta_lockstep_hook, timed builds).
+//#### each one together (barrier; since 2026-12-09 only with MULTI_FREE=0), MULTI_LOCKSTEP=1 also before every EVTA call (evta_lockstep_hook, timed builds).
 //#### single_thread_main.cpp includes this file with MULTI_SINGLE: copy 0 alone, 4 x MULTI_RUNS inferences.
 //#### The copies' weights are the same bytes; load_module shares their VTA buffers (vtalib VTAConstBufferAlloc).
 
@@ -362,9 +362,12 @@ struct ThreadArg {
 //#### JO added (2026-11-24): MULTI_FREE=1: the copies do not wait for each other before each inference (only once before
 //#### the first), as independent streams (DPU "multi thread"); MULTI_STAGGER_US=<us>: copy j starts j * us later.
 //#### main prints the throughput from the start of everyone's 2nd run to the last end: images / time.
+//#### JO changed (2026-12-09): free is the default (as the DPU's multi-thread test), MULTI_FREE=0 = a barrier before every
+//#### inference (the slowest copy sets the pace; the multi4 numbers before 2026-12-09 were measured that way).
 static bool multiFree() {
   const char *e = getenv("MULTI_FREE");
-  return e && atoi(e) > 0;
+  // return e && atoi(e) > 0;
+  return !e || !*e || atoi(e) > 0;
 }
 static double nowMs() {
   timeval t;

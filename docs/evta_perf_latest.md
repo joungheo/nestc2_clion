@@ -94,6 +94,22 @@ B 구조(비동기 다리)를 넣은 multi4 판(2026-12-07, [evta_gemm_2clk.md](
 - op/clk: 둘 다 EVTA마다 256 MAC. top-1: EVTA 4개 모두 conv dump가 기본판과 같다.
 - 2026-12-07 재빌드 g2b(ring 좁힘, `..._2clka9_dma2_360mhz_g495_bn_hp313_rq.bin`, EVTA 360.0 / GEMM 495.0 / HP 313.0 MHz; 세 판 번갈아 2번): Resnet18 **215.4**, Resnet50 **79.5**, Resnet50Tv **79.9**, VGG16 **614.0**, MobileNetV2Tf **356.8**, DeiT **47.9** fps (기본 대비 +17.8 / +14.5 / +14.1 / +3.7 / +4.7 / +2.5 %; dump 같음). 기본(`SYS_BIN`)은 아직 바꾸지 않았다.
 
+multi4 g2b(지금 `SYS_BIN`)에서 copy들이 추론마다 서로 기다리는지(2026-12-09 저녁, multi main `MULTI_FREE`; 4개 동시 fps, 지금 vtalib으로 다시 빌드한 `_pcsysO`, 둘을 번갈아 3번 평균, copy당 25장, Resnet50 둘은 100장):
+
+| 모델 | barrier<br>(`MULTI_FREE=0`, 12-09 전) | **각자**<br>**(지금 기본)** | 차이<br>% |
+|---|---|---|---|
+| Resnet18 | 216.3 | **217.4** | +0.5 |
+| Resnet50 | 79.8 | **81.1** | +1.6 |
+| Resnet50Tv | 80.6 | **81.6** | +1.2 |
+| VGG16 CIFAR-10 | 608.2 | **652.2** | +7.2 |
+| MobileNetV2 | 364.2 | **370.1** | +1.6 |
+| MobileNetV2Tf | 365.2 | **369.1** | +1.1 |
+| DeiT-tiny | 47.9 | **48.3** | +0.9 |
+
+- 계산은 그대로라 분류 결과가 같고 틀린 장은 0이다. top-1은 위 표와 같다.
+- VGG16은 1장이 짧아(copy 6 ms) 매 장 가장 느린 copy를 기다리는 몫이 컸다.
+- 위의 12-07 g2b 값은 barrier다. 그 뒤 실행 파일을 지금 vtalib으로 다시 빌드한 몫도 barrier 열에 들어 있다(Resnet50Tv 79.9 → 80.6).
+
 single 32 × 16 GEMM(2026-12-07, [evta_gemm_32x32.md](evta_gemm_32x32.md) §2; `..._sa_amul_dw_2clka9_dma2_w2_363mhz_g522_k2_rq.bin`, EVTA 363.4 / GEMM 522.2 MHz, 실행 파일 `_pcsysk2`; 1장 ms, B와 번갈아 2번):
 
 | 모델 | B 403 / 580<br>ms | k2 363 / 522<br>ms | **k2 bn 403 / 580**<br>ms | B 대비 | fps | top-1 float → int8<br>% (%p) |
