@@ -20,4 +20,10 @@ echo "== window mode (EVTA_DWU=1)"
 EVTA_DWU=1 EVTA_REQUANT=1 ./dw_evta_test || rc=1
 echo "== diagonal GEMM (EVTA_DWU=0)"
 EVTA_DWU=0 EVTA_REQUANT=1 ./dw_evta_test || rc=1
+#### JO added (2026-12-09, docs/evta_gemm_32x32.md §6): the window mode with two channel blocks per step on a 2b bitstream (EVTA_K2=1
+#### EVTA_O2=1, EVTA_DW2 default on) and with EVTA_DW2=0
+echo "== window mode, two blocks per step (EVTA_O2=1 EVTA_K2=1)"
+EVTA_DWU=1 EVTA_O2=1 EVTA_K2=1 EVTA_REQUANT=1 ./dw_evta_test || rc=1
+echo "== window mode, O2 bitstream, one block per step (EVTA_DW2=0)"
+EVTA_DWU=1 EVTA_O2=1 EVTA_K2=1 EVTA_DW2=0 EVTA_REQUANT=1 ./dw_evta_test || rc=1
 exit $rc

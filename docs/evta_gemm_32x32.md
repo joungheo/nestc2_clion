@@ -24,8 +24,9 @@ EVTA 1개의 16 × 16 GEMM(256 MAC / GEMM 클럭)을 32 × 16(K2), 32 × 32(2b)�
 | 2b 348 / 364 | 32 × 32, DSP 패킹, 소프트웨어 weight clip | 348.4 / 500.8,<br>363.9 / 523.2 | 2,048 | 12.14 / 9.88 | 시험판(364만 보관) |
 | 2b 396 | + 하드웨어 clip, 580 MHz용 RTL(tready 버그) | 396.2 / 569.6 | 2,048 | 10.16 | 시험판(지움) |
 | **2b** | + tready 고침 | **403.1 / 579.4** | **2,048** | **8.97** | **single 기본**, 태그 `hw-single-o2pkh-261208` |
+| 2b + DW2 | + depthwise 블록 둘 / step(창 장치 둘) | 373.3 / 536.6 | 2,048 | 9.44 | 시험판(보관), §6 |
 
-- 단계: §1 추정 → §2 K2 → §3 O2 설계와 2a → §4 2b. 기호 K2 / 2b는 이 문서와 모델 문서([resnet18_optimization.md](resnet18_optimization.md) §5.2, [mobilenetv2_optimization.md](mobilenetv2_optimization.md) §7, [deit_optimization.md](deit_optimization.md) §8)에서 같은 뜻이다.
+- 단계: §1 추정 → §2 K2 → §3 O2 설계와 2a → §4 2b → §5 vtalib → §6 DW2. 기호 K2 / 2b는 이 문서와 모델 문서([resnet18_optimization.md](resnet18_optimization.md) §5.2, [mobilenetv2_optimization.md](mobilenetv2_optimization.md) §7, [deit_optimization.md](deit_optimization.md) §8)에서 같은 뜻이다.
 
 ## 1. 생각과 추정 (2026-12-06 / 07)
 
@@ -419,28 +420,99 @@ EVTA 1개의 16 × 16 GEMM(256 MAC / GEMM 클럭)을 32 × 16(K2), 32 × 32(2b)�
 
   - 몫은 대부분 커널 수 2배다(Resnet50 −1.16 ms 중 커널 수 2배만 −0.91, 반쪽 합치기만 −0.26). 묶음이 여럿인 conv(Resnet50 / Tv의 깊은 층, MobileNetV2의 1 × 1)에서 입력 재LOAD가 준다. 반쪽 합치기는 −0.01 ~ −0.26 ms로 작다(DeiT +0.11은 흔들림).
   - Resnet18 / VGG16은 묶음이 이미 하나라 그대로다.
-- **EVTA run 시간 분해**(2b 판, 둘 다 켬; `EVTA_REPLAY_LOG=2`의 run 합, `EVTA_MEMEXP`로 전송 하나씩 / 전부 빼고, ms):
+- **EVTA run 시간 분해**(2b 판, 둘 다 켬; `EVTA_REPLAY_LOG=2`의 run 시간을 장마다 모두 더함, `EVTA_MEMEXP`로 전송 하나씩 / 전부 빼고, ms):
 
-| 모델 | 1장 | EVTA run 합 | GEMM 하한<br>(step / 579.4 MHz) | ALU 하한<br>(step / 403.1 MHz) | 숨지 못한 전송<br>inp / wgt / STORE | 나머지<br>(명령, run 시작 / 끝, 채우기) | EVTA 밖<br>(CPU 등) |
+| 모델 | 1장 | EVTA run 합 | GEMM 하한<br>(step / 579.4 MHz) | ALU 하한<br>(step / 403.1 MHz) | 숨지 못한 전송<br>inp / wgt / STORE | 나머지<br>(명령, run 시작 / 끝, 채우기) | run 밖 |
 |---|---|---|---|---|---|---|---|
 | Resnet18 | 8.97 | 7.63 | 5.22 | 0.80 | 0.23 / 0.28 / 0.28 | 0.83 | 1.34 |
-| Resnet50Tv | 21.82 | 14.83 | 7.20 | 2.71 | 1.41 / 0.92 / 1.18 | 1.54 | 6.99 |
-| VGG16 CIFAR-10 | 4.05 | 2.40 | 1.32 | 0.02 | 0.01 / 0.57 / 0.04 | 0.45 | 1.65 |
-| MobileNetV2Tf | 7.17 | 4.98 | 1.99 | 0.39 | 0.40 / 0.16 / 0.70 | 1.27 | 2.19 |
-| DeiT-tiny | 70.24 | 1.38 | 0.42 | 0 | 0.11 / 0.13 / 0.16 | 0.56 | 68.9 |
+| Resnet50Tv | 21.82 | 19.20 | 9.88 | 3.10 | 1.89 / 1.11 / 1.52 | 1.82 | 2.62 |
+| VGG16 CIFAR-10 | 4.05 | 2.65 | 1.33 | 0.02 | 0.01 / 0.73 / 0.03 | 0.54 | 1.40 |
+| MobileNetV2Tf | 7.17 | 6.13 | 2.49 | 0.49 | 0.43 / 0.18 / 0.96 | 1.50 | 1.04 |
+| DeiT-tiny | 70.24 | 6.72 | 2.78 | 0 | 0.88 / 0.59 / 1.21 | 1.36 | 63.5 |
 
-  - 전송 몫 = 그 전송을 뺐을 때 줄어든 run 합(m0 − m1 / m2 / m8). 전부 뺀 run 합에서 GEMM / ALU 하한을 뺀 것이 "나머지"다. GEMM과 ALU는 thread 사이에서 겹칠 수 있어 하한의 합은 근사다.
-  - "EVTA 밖" = 1장 − EVTA run 합. replay되지 않는 EVTA 호출(DeiT의 matmul 등)과 CPU 연산(transpose, quantize, avgpool / fc, DeiT의 layer norm / softmax / GELU)이 여기 들어간다.
+  - 전송 몫 = 그 전송을 뺐을 때 줄어든 run 합. 전부 뺀 run 합에서 GEMM / ALU 하한을 뺀 것이 "나머지"다. GEMM과 ALU는 thread 사이에서 겹칠 수 있어 하한의 합은 근사다.
+  - **"run 밖" = 1장 − EVTA run 합이다. 대부분 CPU 연산이 아니다.** 문장별 시간 실행 파일(`_pcsystimed`, 25장, 두 번째 장부터 중앙값)로 재면 Resnet50Tv 1장 19.39 ms 가운데 EVTA 호출 밖은 0.19 ms, MobileNetV2Tf 6.31 ms 가운데 0.18 ms다. 1장 칸(`perfk.sh`, 전체 시간 / 장 수)과의 차이(Resnet50Tv 2.4 ms)는 첫 장의 기록(record)과 main의 입력 처리다. `EVTA_CALL_TIME=1`로 보면 Resnet50Tv 호출 하나의 CPU 일(bundle, ReplayBegin, 시작, hook)은 장마다 1.1 ms이고 나머지는 EVTA를 기다리는 시간이다.
+  - 처음 이 표를 만들 때 run 종류(replay id)마다 한 번만 더해, 같은 replay를 한 장에 여러 번 쓰는 모델(Resnet50Tv 69 run / 장, DeiT 102)에서 run 합을 작게 셌다(Resnet50Tv 14.83 → 19.20 ms). 그래서 "Resnet50Tv의 EVTA 밖 7 ms"는 계산 실수였다.
+  - DeiT의 run 밖 63.5 ms는 실제로 CPU다(2b 판에 ALU 확장 3단계가 없어 layer norm / softmax / GELU가 CPU에서 돈다).
 - **읽은 것:**
-  - **32 lane ALU의 상한:** ALU를 반으로 줄이면 Resnet18 −0.40, Resnet50Tv −1.36, MobileNetV2Tf −0.20 ms다(1장의 3–6 %).
-  - **layout 32(N{C/32}HW32)의 상한:** DMA 행 수가 반이 될 뿐 byte는 같다. 숨지 못한 전송은 대부분 run 끝 STORE와 입력을 기다리는 시간이라, 행 수를 줄여 얻는 몫은 그 일부다(위 전송 합 Resnet50Tv 3.5 ms, MobileNetV2Tf 1.3 ms보다 작음).
-  - **가장 큰 몫은 EVTA 밖이다.** Resnet50Tv 7.0 ms(1장의 32 %), MobileNetV2Tf 2.2 ms, DeiT 69 ms. DeiT는 2b 판에 ALU 확장 3단계가 없어 layer norm / softmax가 CPU로 간다(`_alux3_dma2` 판 33.4 ms).
+  - **32 lane ALU의 상한:** ALU를 반으로 줄이면 Resnet18 −0.40, Resnet50Tv −1.55, MobileNetV2Tf −0.25 ms다(1장의 3–7 %).
+  - **layout 32(N{C/32}HW32)의 상한:** DMA 행 수가 반이 될 뿐 byte는 같다. 숨지 못한 전송은 대부분 run 끝 STORE와 입력을 기다리는 시간이라, 행 수를 줄여 얻는 몫은 그 일부다(위 전송 합 Resnet50Tv 4.5 ms, MobileNetV2Tf 1.6 ms보다 작음).
+  - Resnet50Tv의 남은 시간은 GEMM 하한(9.88 ms)이 반, 나머지는 ALU 3.1, 전송 4.5, 명령 / run 1.8 ms다. MobileNetV2Tf는 GEMM 하한이 2.49 ms(41 %)이고 전송과 명령 / run이 3.0 ms다.
+  - DeiT는 run 밖(CPU) 63.5 ms가 거의 전부다.
+- **MobileNetV2Tf의 depthwise run**(DWU = depthwise 창 장치; `EVTA_DWU=0`으로 돌려 GEMM step이 바뀌는 run을 depthwise로 골랐다; 1장 ms):
+
+| | run 수 | run 합 | GEMM 하한 | ALU 하한 | 숨지 못한 전송 | 나머지 |
+|---|---|---|---|---|---|---|
+| depthwise (DWU) | 17 | 2.60 | 1.23 | 0.36 | 0.36 | 0.65 |
+| depthwise (DWU 끔, 대각 GEMM) | 17 | 3.96 | 2.51 | 0.36 | 0.40 | 0.69 |
+| 그 밖의 conv, fc, pool | 43 | 3.53 | 1.26 | 0.13 | 1.29 | 0.85 |
+
+  - DWU는 가로 3탭을 한 step에 하고 세로 3탭은 acc에 세 번 더한다. 그래서 GEMM step이 대각 GEMM의 반(1,456k → 714k)이다.
+  - 3 × 3 9탭을 한 step에 하면 GEMM 하한이 약 1/3(1.23 → 약 0.41 ms)이 된다. 나머지가 그대로면 이득은 많아야 0.8 ms(1장의 11 %)다.
+  - depthwise의 ALU(채널별 shift, 0.36 ms)는 GEMM보다 작다.
 - 시험한 실행 파일: `_pcsysO`(PC `build_pcsysO`, 이 vtalib). 보드 기록: `/home/xilinx/JO/t17run.log`, `rlog5/`.
 
-## 6. 다음
+## 6. depthwise 채널 블록 둘을 한 step에 (DW2, 2026-12-09)
 
-- 다음 후보: ALU / reset을 반쪽 둘에 명령 하나로(바깥 loop 2, dst 간격 2,048), O2에서 `nFilterinLoop` 2배(입력 재LOAD 반). 2b를 single 기본(`SYS_BIN`)으로 할지는 정확도(−128 weight가 있는 모델이 ±0.2 %p 바뀜)를 보고 정한다.
-- **다음:**
-  - `EVTA_REPLAY_LOG=2`로 run마다 GEMM / ALU 반복 수와 시간을 O2 켬 / 끔으로 비교한다.
-  - vtalib: ALU를 반쪽 둘에 명령 하나로(바깥 loop 2, dst 간격 2,048), `nFilterinLoop` 2배, bias 재사용 되살리기.
-  - multi4에 K2는 넣지 않는다. K2 EVTA 하나가 DSP 589개인데, row Y219 아래 DSP는 1,044개, 위는 1,440개뿐이다. 2 + 2개(아래 1,178)도, 1 + 3개(위 1,767)도 넘친다(2026-12-07).
+- **왜:** §5의 MobileNetV2Tf depthwise run(2.60 ms / 장)은 GEMM 하한이 1.23 ms로 가장 크다. 2b의 배열은 출력 32채널인데 창 장치(DWU)는 16채널 블록 하나만 계산했다. 9탭을 한 step에 하는 것(GEMM step 1/3)보다 먼저, 같은 창 장치를 하나 더 두어 블록 둘을 한 step에 하는 것을 해 보았다.
+- **결과:** MobileNetV2Tf 7.459 → 7.157 ms(−4.0 %), 하지만 이 판은 373 / 537 MHz에서만 타이밍이 맞아 Resnet 계열이 2b 판(403 / 580)보다 4–5 % 느리다. **single 기본(`SYS_BIN`)은 2b 그대로다.**
+
+### 6.1 구조
+
+- `gemm_sa` 파라미터 `DW2`(Makefile `DW2=1`, `O2=1 DWU=1` 필요, 이름 조각 `_dw2`): 두 번째 `sa_dw`(창 장치)가 inp 위 반쪽(32채널 inp entry의 채널 16–31)과 wgt2를 받는다. go는 두 번째 배열처럼 한 cycle 늦다.
+- uop에 O2 bit가 있는 dw step: acc 아래 반쪽(dst)에 inp 아래 × wgt의 창, 위 반쪽(dst + 2,048)에 inp 위 × wgt2의 창을 쓴다. O2 bit가 없는 dw step은 전과 같다(창 하나, dst bit 11의 반쪽).
+- 2b(PK)에서는 위 반쪽 dw 행을 고르는 선택 신호를 tag_op 세 cycle 앞에서 레지스터로 만들었다(`sa_ctrl` `tag_op_e3`, 복제, max_fanout 24). PK가 없으면 한 cycle 앞(`tag_op_e`).
+- vtalib-systolic(`VTABundle.cpp` `conv_kernel`, `evtaDw2()`: 이름에 `_dw2`, `EVTA_DW2=0|1`):
+  - 블록 f와 f + nP를 짝짓는다(nP = 반쪽의 블록 수). f + nP의 inp는 inp 위 반쪽(`VTA_INP_HI_BIT`), weight는 wgt + nP × KH(`wgt_pair_`)에 LOAD한다. uop은 `VTAUopPushDwO2`(O2 bit + wgt2).
+  - 블록 수 m은 홀수도 된다. 단계 수는 블록 / m × ceil(m / 2)이고, 홀수면 마지막 블록이 따로 GEMM 하나(짝 없이)로 돈다.
+  - 스케줄의 virtual thread 수로 짝을 못 지을 때만 thread 1개로 내린다(`EVTA_DW2_VT1=0`이면 내리지 않음). 보드에서 112 × 112 × 32 층은 2 → 1 thread, m 2로 392 → 358 us였지만, thread 2 m 3으로 짝이 지어지는 96채널 층을 1 thread m 6으로 돌리면 378 → 468 us였다(LOAD가 GEMM과 겹치지 않는다).
+  - `EVTA_DW2_LOG=1`은 depthwise conv마다 고른 thread 수, m, 짝 여부를 찍는다.
+- bias reset step(약 160k / 장)은 짝짓지 않는다. 2b의 reset은 이미 반쪽 둘에 uop 둘(§5 `gHalf`)이라 step 수가 그대로다(§7).
+
+### 6.2 시험
+
+- RTL: `rtl/tb/run_gemm_sa_o2.sh`에 `DWP=<dw 명령 %>`(bench 모델이 두 창을 계산). `PK=0 / 1` × `GAP=0 / 20 / 50` × seed 5개 모두 PASS(dw step 469–936개, 짝 dw 90–205개).
+- vtalib 시뮬레이터: `run_dw_test.sh`(창 모드, 대각, 2b DW2 켬, 2b `EVTA_DW2=0`) 모두 PASS. MobileNetV2Tf bundle 전체 conv dump 208개 DW2 켬 / 끔 0 differ(282, 0.322088).
+- 보드(아래 d1 판): 7개 모델 dump 1,267개가 K2 판 + `EVTA_WCLIP=1`과 같다.
+
+### 6.3 빌드
+
+| 판 | 전략 | 배선 뒤 WNS<br>ns | 끝 | 비고 |
+|---|---|---|---|---|
+| 2b t8(DW2 없음, 비교) | `Congestion_SpreadLogic_medium` | −0.002 | 배선 뒤 phys_opt로 0.000 | 지금 single 기본(§4.5) |
+| **d1** | `Congestion_SpreadLogic_medium` | −0.124 | phys_opt −0.123, `g2a_retime.tcl`로 MMCM 75.125: **373.29 / 536.6 MHz** | 보관 |
+| d2 | `Congestion_SpreadLogic_high` | – | 배선 실패(`RTSTAT-13 Insufficient Routing`) | 버림 |
+
+- d1 retime 뒤: EVTA +0.117 / GEMM +0.001 / HP +0.102 ns, WHS +0.005 ns 이상.
+- 자원(t8 → d1): LUT 64.4k → 65.6k, FF 91.9k → 92.6k, DSP 605 → 653(창 장치 하나 48), BRAM 287 그대로.
+- d1의 실패 경로는 클럭마다 300개가 넘고 GEMM(qrb → x, rmw, uexp → ctrl, am0 / am1)과 HLS compute / load에 퍼져 있다. 한 경로가 아니라 배치가 빡빡해진 것이다.
+- bitstream `..._sa_amul_dw_2clka9_dma2_w2_373mhz_g537_bn_k2_o2pkh_dw2_rq.bin`, 보관 `bit/evta_single_amul_dw_2clka9_dma2_w2_k2_bn_o2pkh_dw2_373MHz_g537_261209/`(README 있음).
+
+### 6.4 보드 결과
+
+같은 d1 판에서 `EVTA_DW2=0 / 1`을 번갈아 3번(1장 ms; 마지막 열은 같은 실행 파일로 잰 2b 판 403 / 580):
+
+| 모델 | DW2 끔<br>373 / 537 | **DW2 켬**<br>373 / 537 | 차이 | 2b 판<br>403 / 580 |
+|---|---|---|---|---|
+| MobileNetV2Tf | 7.459 | **7.157** | −0.302 (−4.0 %) | 7.197 |
+| MobileNetV2 | 7.441 | **7.105** | −0.336 (−4.5 %) | 7.161 |
+| Resnet18 | 9.438 | 9.444 | 0 | 8.971 |
+| Resnet50 | 23.437 | 23.445 | 0 | 22.434 |
+| Resnet50Tv | 22.745 | 22.749 | 0 | 21.791 |
+| VGG16 CIFAR-10 | 4.155 | 4.156 | 0 | 4.048 |
+| DeiT-tiny | 70.382 | 70.475 | 0 | 70.195 |
+
+- top-1: 출력이 2b 판과 같다(dump 같음). 그래서 §4.7의 값 그대로다.
+- MobileNetV2Tf depthwise run 17개(1장): run 합 2,764 → 2,423 us, 전송을 뺀 run 합(`EVTA_MEMEXP=15`) 2,410 → 1,998 us, GEMM step 714k → 476k, ALU step 146k 그대로.
+- run별(us, 끔 → 켬): 첫 층(112 × 112 × 32) 392 → 358, 96채널 431 → 378, 144채널 484 → 416, 144채널 stride 2는 짝 없음(14 × 28 tile의 입력이 1,653 entry라 m이 2까지인데 블록 9개가 2로 나뉘지 않음) 207 → 207, 192채널 3개 각 156 → 129, 384채널 7개 각 86 → 73, 576채널 3개 각 128 → 105.
+- **읽은 것:**
+  - 같은 클럭에서 DW2는 MobileNetV2 두 모델을 4 % 줄이고 다른 모델은 그대로다.
+  - 클럭이 7 % 낮아 2b 판(DW2 없음, 403 / 580)과 견주면 MobileNetV2Tf −0.04 ms뿐이고 Resnet 계열은 +4–5 %다. 403 / 580에서 맞추지 않으면 기본으로 쓸 이유가 없다.
+  - 남은 dw GEMM step 476k 중 약 160k가 bias reset이다(§7).
+
+## 7. 다음
+
+- **bias reset 반쪽 둘을 한 step에:** 2b에서 reset / bias reset은 반쪽마다 uop 하나(§5)라 step이 줄지 않는다. 두 반쪽을 한 step에 쓰면 MobileNetV2Tf depthwise의 약 160k step(약 0.3 ms)과 다른 conv의 reset step이 준다.
+- **DW2를 403 / 580에서:** 다른 빌드 전략이나 RTL 레지스터. 맞으면 2b 대신 기본으로.
+- **9탭 한 step:** DW2와 reset 결과를 보고 정한다(MobileNetV2Tf GEMM 하한 기준 약 −0.3 ms 추정).
+- multi4에 K2는 넣지 않는다. K2 EVTA 하나가 DSP 589개인데, row Y219 아래 DSP는 1,044개, 위는 1,440개뿐이다. 2 + 2개(아래 1,178)도, 1 + 3개(위 1,767)도 넘친다(2026-12-07).

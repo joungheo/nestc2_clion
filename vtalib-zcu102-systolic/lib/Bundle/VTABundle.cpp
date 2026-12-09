@@ -40,6 +40,8 @@
 //#### JO added (2026-11-24, docs/evta_dw_unit.md): declared here as VTARequant below (the board build includes vta/vtalib's
 //#### runtime.h); defined in this copy's lib/zcu102/api.cc and lib/simulator/runtime.cc
 extern "C" void VTAUopPushDw(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t emit);
+extern "C" void VTAUopPushDwO2(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index,
+                               uint32_t emit);   //#### JO added (2026-12-09)
 extern "C" void VTAUopPushK2(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index);
 extern "C" void VTAUopPushO2(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index, uint32_t kp);   //#### JO added (2026-12-07)
 
@@ -359,8 +361,13 @@ int gemmop_dw(void *param, VTACommandHandle cmdh) {
   for (uint32_t oy = 0; oy < ctx->tile_size_h_; oy++)
     for (uint32_t x = 0; x < wi; x++) {
       const bool e = x + 1 >= ctx->kernel_w_ && (x + 1 - ctx->kernel_w_) % s == 0;
-      VTAUopPushDw(cmdh, ctx->output_base_addr_ + oy * ctx->tile_size_w_ + (e ? (x + 1 - ctx->kernel_w_) / s : 0),
-                   ctx->input_base_addr_ + oy * ctx->stride_h_ * ctx->in_tile_size_w_ + x, ctx->weight_base_addr_, e);
+      const uint32_t d = ctx->output_base_addr_ + oy * ctx->tile_size_w_ + (e ? (x + 1 - ctx->kernel_w_) / s : 0);
+      const uint32_t sx = ctx->input_base_addr_ + oy * ctx->stride_h_ * ctx->in_tile_size_w_ + x;
+      //#### JO added (2026-12-09, docs/evta_gemm_32x32.md §6): o2_: the blocks f and f + nP in one step (the upper inp half, the
+      //#### upper acc half, wgt + wgt_pair_)
+      if (ctx->o2_) VTAUopPushDwO2(cmdh, d, sx, ctx->weight_base_addr_, ctx->weight_base_addr_ + ctx->wgt_pair_, e);
+      else
+      VTAUopPushDw(cmdh, d, sx, ctx->weight_base_addr_, e);
     }
   VTAUopLoopEnd(cmdh);
   VTAUopLoopEnd(cmdh);
@@ -977,7 +984,8 @@ struct AccKeep {
   const void *buf;
   uint32_t off, n, sram;
 };
-static AccKeep gAccKeep[4][4][3];   // [idEVTA][thread][0 bias, 1 dw shift, 2 bias of the O2 upper acc half (2026-12-08)]
+//#### JO changed (2026-12-09): + 3 dw shift of the upper acc half (DW2)
+static AccKeep gAccKeep[4][4][4];   // [idEVTA][thread][0 bias, 1 dw shift, 2 bias of the O2 upper acc half (2026-12-08), 3 dw shift upper]
 static bool evtaBiasKeep() {
   static const bool on = !getenv("EVTA_BIAS_KEEP") || atoi(getenv("EVTA_BIAS_KEEP")) != 0;
   return on;
@@ -1095,13 +1103,14 @@ struct ConvDw {
 // acc[base + f * T + i] >>= acc[src + f], i < T, f < nF
 struct DwShrContext {
   uint32_t base_, src_, T_, nF_;
-  bool operator==(DwShrContext &op) { return base_ == op.base_ && src_ == op.src_ && T_ == op.T_ && nF_ == op.nF_; }
+  HalfSpec hs_ = gHalf;   //#### JO added (2026-12-09, DW2): both acc halves in one instruction
+  bool operator==(DwShrContext &op) { return base_ == op.base_ && src_ == op.src_ && T_ == op.T_ && nF_ == op.nF_ && hs_ == op.hs_; }
 };
 int alu_dw_shr(void *param, VTACommandHandle cmdh) {
   DwShrContext *p = (DwShrContext *)(param);
   VTAUopLoopBegin(cmdh, p->nF_, p->T_, 1, 0);
   VTAUopLoopBegin(cmdh, p->T_, 1, 0, 0);
-  VTAUopPush(cmdh, 1, 0, p->base_, p->src_, 0, 3, 0, 0);
+  for (uint32_t k = 0; k < p->hs_.n; k++) VTAUopPush(cmdh, 1, 0, p->base_ + k * p->hs_.acc, p->src_ + k * p->hs_.acc, 0, 3, 0, 0);
   VTAUopLoopEnd(cmdh);
   VTAUopLoopEnd(cmdh);
   return 0;
@@ -1477,6 +1486,24 @@ static bool evtaO2() {
 #endif
   return on;
 }
+//#### JO added (2026-12-09, docs/evta_gemm_32x32.md §6): two depthwise channel blocks per step (gemm_sa DW2: Makefile DW2=1, "_dw2" in
+//#### the bitstream name; with EVTA_O2 in the simulator). EVTA_DW2=0|1 overrides (1 on a bitstream without it gives wrong results).
+static bool evtaDw2() {
+  static const bool on = [] {
+    const char *e = getenv("EVTA_DW2");
+    if (e && *e) return atoi(e) > 0;
+#if (NESTC_USE_VTASIM)
+    return true;
+#else
+    char name[256] = {0};
+    FILE *f = fopen("/tmp/evta_bitstream", "r");
+    bool r = f && fgets(name, sizeof(name), f) && strstr(name, "_dw2") && strncmp(name, "FAILED", 6);
+    if (f) fclose(f);
+    return r;
+#endif
+  }();
+  return on;
+}
 //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.10): weights in -127..127 for the packed 32 x 32 GEMM ("_o2pk"; EVTA_WCLIP=0|1
 //#### overrides, as the runtime's wgt LOAD clip in cmd_queue.h). wclipBuf: for weights written at run time (the attention matmuls),
 //#### which replays LOAD without the runtime seeing them
@@ -1663,6 +1690,8 @@ void conv_kernel(uint32_t sizeOutTileH,
   //#### JO added (2026-11-08, depthwise): per thread nF blocks: acc nF x (tile + bias + shift entry), inp nF input tiles,
   //#### wgt nF x KH x KW entries (dw_convolution_evta checked that one block fits)
   const uint32_t cBlocks = dw ? 1 : numInputChannel / 16;
+  bool dw2 = false;   //#### JO added (2026-12-09): depthwise blocks in pairs (O2)
+  const uint32_t vt0 = nVirtualThread;
   if (dw) {
     const uint32_t minH0 = evtaMinTile(MIN_H_SIZE), minW0 = evtaMinTile(MIN_W_SIZE);
     const uint32_t inTile0 = ((max(resizedOutTileH, minH0) - 1) * stride_size + KH) *
@@ -1673,6 +1702,38 @@ void conv_kernel(uint32_t sizeOutTileH,
     for (; n > 0; n--)
       if ((KN / 16) % (n * nVirtualThread) == 0) break;
     nFilterinLoop = n;
+    //#### JO added (2026-12-09, 32-channel depthwise, docs/evta_gemm_32x32.md §6): window mode on an "_o2" bitstream: blocks in
+    //#### pairs (f, f + nP), the second in the upper inp / acc half, so a half holds nP = nF / 2 blocks: an even n up to twice the
+    //#### one-half capacity (acc tile + bias + shift entry, inp tile; the KH window weights of all n in the thread's wgt part).
+    //#### Only on a "_dw2" bitstream (evtaDw2; EVTA_DW2=0: one block per step as before).
+    //#### JO changed (2026-12-09): also an odd n (the last block alone, as O2's odd kernel) and one virtual thread when that
+    //#### needs fewer GEMM passes (MobileNetV2Tf's largest depthwise layers: 32 channels on 2 threads is one block per thread,
+    //#### 96 = 6 blocks and 144 = 9 blocks have no even n that divides them: they were not paired). Passes = blocks / n x
+    //#### ceil(n / 2) (one block per step: blocks); the fewest, then the larger n. One thread only when the schedule's threads
+    //#### give no pair: on the board (d1 bitstream) 112 x 112 x 32 2 threads -> 1, n 2: 392 -> 359 us, but 96 channels 2 threads
+    //#### n 3: 379 us, 1 thread n 6: 468 us (the LOADs no longer overlap the GEMMs). EVTA_DW2_VT1=0: never one thread.
+    if (evtaDw2() && dw->winW && evtaO2() && !rep4 && !(res && res->madd) && ACC_BUFF_DEPTH >= 2 * ACC_MEM_ENTRY) {
+      static const bool vt1Env = !getenv("EVTA_DW2_VT1") || atoi(getenv("EVTA_DW2_VT1")) != 0;
+      uint32_t bestCost = KN / 16, bestM = 0, bestVt = nVirtualThread;
+      for (uint32_t i = 0; i < 2; i++) {
+        const uint32_t vt = i ? 1u : nVirtualThread;
+        if (i && (nVirtualThread == 1 || !vt1Env || bestM)) continue;
+        uint32_t mMax = min(KN / vt / 16, 2 * (ACC_MEM_ENTRY / vt / (padT + 2)));
+        mMax = min(mMax, 2 * (INP_MEM_ENTRY / vt / inTile0));
+        mMax = min(mMax, WGT_MEM_ENTRY / vt / KH);
+        for (uint32_t m = mMax; m >= 2; m--) {
+          if ((KN / 16) % (m * vt)) continue;
+          const uint32_t cost = (KN / 16) / m * ((m + 1) / 2);
+          if (cost < bestCost) bestCost = cost, bestM = m, bestVt = vt;
+        }
+      }
+      if (bestM) nFilterinLoop = bestM, nVirtualThread = bestVt, dw2 = true;
+    }
+    static const bool dw2Log = getenv("EVTA_DW2_LOG") && atoi(getenv("EVTA_DW2_LOG")) > 0;   //#### JO added (2026-12-09)
+    if (dw2Log && outputHOffset == 0 && outputWOffset == 0)
+      printf("EVTA_DW2 KN %u tile %ux%u padT %u inTile %u winW %d o2 %d rep4 %d madd %d: vt %u -> %u nF %u dw2 %d\n", KN,
+             resizedOutTileH, resizedOutTileW, padT, inTile0, dw->winW != nullptr, (int)evtaO2(), (int)rep4,
+             (int)(res && res->madd), vt0, nVirtualThread, nFilterinLoop, (int)dw2);
   }
   //#### JO added (2026-11-26, docs/mobilenetv2_multi4_sw.md 7): a 1x1 conv whose thread weights (nFilterinLoop x cBlocks
   //#### entries) do not fit the thread's wgt part takes fewer filter blocks per group so that they do (wgtAll below: one
@@ -1700,7 +1761,9 @@ void conv_kernel(uint32_t sizeOutTileH,
   //#### were slower with O2). The residual tiles in inp are then f x KS as without O2.
   //#### JO added (2026-12-08): an even nFilterinLoop with O2 (nF + 1, else nF - 1, when it still divides the kernel blocks): an odd
   //#### one leaves a kernel without a pair, a second GEMM with its own fill per group. A half takes nP <= nF slots, so nF + 1 fits.
-  const bool o2ok = evtaO2() && !dw && !pool && !(res && res->madd) && !rep4 && ACC_BUFF_DEPTH >= 2 * ACC_MEM_ENTRY;
+  //#### JO changed (2026-12-09): or the depthwise pairs (dw2: nFilterinLoop already even; the nF x 2 / even steps below skip it)
+  //const bool o2ok = evtaO2() && !dw && !pool && !(res && res->madd) && !rep4 && ACC_BUFF_DEPTH >= 2 * ACC_MEM_ENTRY;
+  const bool o2ok = dw2 || (evtaO2() && !dw && !pool && !(res && res->madd) && !rep4 && ACC_BUFF_DEPTH >= 2 * ACC_MEM_ENTRY);
   static const bool o2EvenEnv = !getenv("EVTA_O2_EVEN") || atoi(getenv("EVTA_O2_EVEN")) != 0;
   //#### JO changed (2026-12-08): nF + 1 only when a residual add's tiles (nF x the padded tile, in inp from the thread's base or
   //#### above INP_MEM_ENTRY) still fit the thread's inp part (Resnet18 layer1, 28 x 28 tiles, 2 threads: 2 x 784 > 1024 wrote
@@ -1710,7 +1773,7 @@ void conv_kernel(uint32_t sizeOutTileH,
   //#### (tile + yT + a bias entry + pooled area per slot) that divides the kernel blocks, keeps a 1 x 1 conv's weights of a half
   //#### in the thread's wgt part and a residual add's n tiles in its inp part. EVTA_O2_NF2=0: as before.
   static const bool o2Nf2Env = !getenv("EVTA_O2_NF2") || atoi(getenv("EVTA_O2_NF2")) != 0;
-  if (o2ok && o2Nf2Env) {
+  if (o2ok && o2Nf2Env && !dw) {
     const uint32_t cap = (ACC_MEM_ENTRY / nVirtualThread - (rep4 ? 3 : 0)) / (padT + yT + 1 + poolP);
     const uint32_t nMax = min(KN / nVirtualThread / 16, 2 * cap);
     for (uint32_t n = nMax; n > nFilterinLoop; n--) {
@@ -1723,7 +1786,7 @@ void conv_kernel(uint32_t sizeOutTileH,
     }
   }
   const bool o2Up = !(res && res->add) || (nFilterinLoop + 1) * padT <= INP_MEM_ENTRY / nVirtualThread;
-  if (o2ok && o2EvenEnv && nFilterinLoop % 2) {
+  if (o2ok && o2EvenEnv && nFilterinLoop % 2 && !dw) {
     if (o2Up && (KN / 16) % ((nFilterinLoop + 1) * nVirtualThread) == 0) nFilterinLoop++;
     else if (nFilterinLoop > 1 && (KN / 16) % ((nFilterinLoop - 1) * nVirtualThread) == 0) nFilterinLoop--;
   }
@@ -2038,7 +2101,10 @@ void conv_kernel(uint32_t sizeOutTileH,
                             blk * inputHStride * inputWStride + inputHOffset * inputWStride + inputWOffset, x_size,
                             y_size, inputWStride, x_pad_before, y_pad_before, resizedInTileW - x_pad_before - x_size,
                             resizedInTileH - y_pad_before - y_size,
-                            threadIdx * (INP_MEM_ENTRY / nVirtualThread) + fIdx * inTile, 2);
+                            //#### JO changed (2026-12-09, DW2): with O2 block f at slot f % nP, the upper inp half for f >= nP
+                            //threadIdx * (INP_MEM_ENTRY / nVirtualThread) + fIdx * inTile, 2);
+                            threadIdx * (INP_MEM_ENTRY / nVirtualThread) + (fIdx % nP) * inTile |
+                                (fIdx >= nP ? 1u << VTA_INP_HI_BIT : 0u), 2);
           }
         } else
         if(threadIdx==0) {
@@ -2121,6 +2187,7 @@ void conv_kernel(uint32_t sizeOutTileH,
           gemm_ctx.input_base_addr_ = threadIdx * (INP_MEM_ENTRY / nVirtualThread);
           gemm_ctx.in_kernel_factor_ = resizedInTileH * resizedInTileW;
           gemm_ctx.dw_win_ = dw->winW != nullptr;   //#### JO added (2026-11-24)
+          if (o2) gemm_ctx.wgt_pair_ = nP * KH;      //#### JO added (2026-12-09, DW2): block f + nP's window weights
         }
 
         //#### JO changed (2026-12-07, O2): a lambda (the odd last kernel of an O2 call is a second GEMM)
@@ -2158,6 +2225,11 @@ void conv_kernel(uint32_t sizeOutTileH,
           g1.o2_ = 0;
           g1.n_kernel_ = 1;
           g1.output_base_addr_ += slot * KS;
+          if (dw) {   //#### JO added (2026-12-09, DW2 odd n): the block's input tile and KH window weights, no pair
+            g1.input_base_addr_ += slot * g1.in_kernel_factor_;
+            g1.weight_base_addr_ += slot * KH;
+            g1.wgt_pair_ = 0;
+          } else
           g1.weight_base_addr_ += slot * (KH > 1 ? g1.mxnWKF() : g1.wgt_kernel_factor_);
           pushG(g1);
         }
@@ -2277,16 +2349,20 @@ void conv_kernel(uint32_t sizeOutTileH,
         const uint32_t shiftSram = outputSramBaseAddr + afterBias;   //#### JO: afterBias (2026-12-02)
         const uint32_t sOff = filterIdx * nVirtualThread * nFilterinLoop + threadIdx * nFilterinLoop;
         //#### JO: EVTA_BIAS_KEEP (2026-12-05); not with the multiplied add (its Y starts at afterBias too)
-        if ((res && res->madd) || !accKeepHit(idEVTA, threadIdx, 1, dw->shift, sOff, nFilterinLoop, shiftSram))
-          VTALoadBuffer2D(vtaCmdH, dw->shift, sOff, nFilterinLoop, 1, 16 * nFilterinLoop, 0, 0, 0, 0, shiftSram, 3);
+        //#### JO changed (2026-12-09, DW2): with O2 the half's blocks (sOff + half nP, nFh rows; o2m: both halves), kept per half
+        for (uint32_t hh = 0; hh < (o2m ? 2u : 1u); hh++) {
+          const uint32_t hb = half + hh, so = sOff + (o2 ? hb * nP : 0);
+          if ((res && res->madd) || !accKeepHit(idEVTA, threadIdx, hb ? 3 : 1, dw->shift, so, nFh, shiftSram + hh * ACC_MEM_ENTRY))
+            VTALoadBuffer2D(vtaCmdH, dw->shift, so, nFh, 1, 16 * nFh, 0, 0, 0, 0, shiftSram + hh * ACC_MEM_ENTRY, 3);
+        }
         if (evtaRequant()) {
           VTARequant(vtaCmdH, 1, 0, 0, dw->lo, dw->hi);
-          pushDwShr(vtaCmdH, idEVTA, outputSramBaseAddr, shiftSram, T, nFilterinLoop);
+          pushDwShr(vtaCmdH, idEVTA, outputSramBaseAddr, shiftSram, T, nFh);
           VTARequant(vtaCmdH, 0, 0, 0, 0, 0);
         } else {
-          pushDwShr(vtaCmdH, idEVTA, outputSramBaseAddr, shiftSram, T, nFilterinLoop);
-          pushAlu(vtaCmdH, idEVTA, outputSramBaseAddr, outputSramBaseAddr, T * nFilterinLoop, RES_ALU_MAX, 1, dw->lo);
-          pushAlu(vtaCmdH, idEVTA, outputSramBaseAddr, outputSramBaseAddr, T * nFilterinLoop, RES_ALU_MIN, 1, dw->hi);
+          pushDwShr(vtaCmdH, idEVTA, outputSramBaseAddr, shiftSram, T, nFh);
+          pushAlu(vtaCmdH, idEVTA, outputSramBaseAddr, outputSramBaseAddr, T * nFh, RES_ALU_MAX, 1, dw->lo);
+          pushAlu(vtaCmdH, idEVTA, outputSramBaseAddr, outputSramBaseAddr, T * nFh, RES_ALU_MIN, 1, dw->hi);
         }
       } else
       //#### JO added (2026-11-04, requantize): no SHR / MAX / MIN when the out write requantizes

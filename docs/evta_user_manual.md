@@ -263,6 +263,8 @@ make bin SYSTOLIC=1 ALUX=3 FREQ=400 JOBS=4 IMPL_STRATEGY=Performance_ExplorePost
 | `GEMM=2clk` | 없음 | single systolic: `gemm_sa` + uop 펼치기(`sa_uexp`)를 따로 2 × `FREQ` 클럭에(`gemm_2clk`, `_2clk`). `SYSTOLIC=1`과 `FREQ`가 필요. bitstream은 MMCM 배수를 낮춰 맞춘다(`build/g2clk/mmcm_auto.tcl`). [evta_gemm_2clk.md](evta_gemm_2clk.md) §6 |
 | `GEMM=2clka GFREQ=<MHz>` (`ACCLAT=9`) | 없음, 9 | single systolic: GEMM을 `FREQ`와 비동기인 `GFREQ` 클럭에(`gemm_2clka` 다리: LUT RAM 요청 / 응답 고리, gray 카운터; `GFREQ` ≥ 약 1.3 × `FREQ`). HLS compute는 acc를 지연 `ACCLAT`로 읽는다(`vta.cc` `VTA_ACC_LAT`, 최대 9; 한계 9 · T_f ≤ (ACCLAT − 2) · T_s). IP `_2clka<ACCLAT>`, 빌드 `_g<GFREQ>`. 2026-12-05 single 2clk 기준판 403 / 580. [evta_gemm_2clk.md](evta_gemm_2clk.md) §10.1 |
 | `LOAD2P=1` | 0 | RTL load가 wgt를 HP 포트 2개(HP0 + HP3)로 읽는다(`load_dma.v` WP2, `_w2`). `DMA=1/2`가 필요(2026-12-04, [evta_gemm_2clk.md](evta_gemm_2clk.md) §9.4) |
+| `K2=1` / `O2=1` / `PK=1` | 0 | single systolic `GEMM=2clka`: 32 × 16 GEMM(입력 블록 짝, `_k2`), 32 × 32(출력 블록 짝, acc / out 반쪽, `_o2`; `K2=1` 필요), O2를 DSP 패킹으로(`_o2pkh`, load가 weight −128을 −127로). [evta_gemm_32x32.md](evta_gemm_32x32.md) §2–4 |
+| `DW2=1` | 0 | depthwise 16채널 블록 둘을 한 step에(창 장치 둘, `_dw2`; `O2=1 DWU=1` 필요). 2026-12-09, [evta_gemm_32x32.md](evta_gemm_32x32.md) §6 |
 | 환경 `VTA_INCR_DCP=<routed dcp>` | 없음 | 앞 빌드의 배선 결과로 incremental 배치 / 배선(셀 이름 일치가 80 % 아래면 Vivado가 보통 흐름으로 돈다; §9.2) |
 | `FREQ=<MHz>` | copy 기본값 | EVTA PLL 클럭(dir 이름에 `_<FREQ>mhz`) |
 | 환경 `VTA_HP_FREQ` | 333 | 333 MHz보다 높게 빌드할 때 HP 포트 쪽 클럭(`hp_pll`). PS8 HP 포트는 333 MHz가 한계다 |
@@ -988,6 +990,12 @@ diff -r /tmp/dumpA /tmp/dumpB && echo same; sudo rm -rf /tmp/dumpA /tmp/dumpB   
 | `EVTA_BIAS_RESET=0\|1` | bitstream 이름 | bias reset 강제(이름에 `bias`나 `_rq`가 있으면 켜짐). [evta_isa_ext.md](evta_isa_ext.md) |
 | `EVTA_REQUANT=0\|1` | bitstream 이름 | out 쓰기 requantize 강제(이름에 `_rq`). 기능이 없는 bitstream에서 1이면 결과가 틀린다 |
 | `EVTA_DWU=0\|1` | bitstream 이름(`_dw`) | systolic: depthwise 3 x 3를 창 장치로(`0`이면 대각 GEMM). 시뮬레이터는 늘 1 ([evta_dw_unit.md](evta_dw_unit.md)) |
+| `EVTA_K2=0\|1`, `EVTA_O2=0\|1` | bitstream 이름(`_k2`, `_o2`) | systolic: 입력 블록 짝 / 출력 블록 짝을 씀. 시뮬레이터는 둘 다 0이 기본. 기능이 없는 판에서 1이면 결과가 틀린다 ([evta_gemm_32x32.md](evta_gemm_32x32.md) §2–3) |
+| `EVTA_WCLIP=0\|1` | `_o2pk`(`_o2pkh` 제외)면 1 | systolic: wgt LOAD 전에 DRAM의 weight −128을 −127로. 다른 판에서 1이면 2b 판과 같은 출력(dump 비교용) |
+| `EVTA_O2_MERGE=0`, `EVTA_O2_NF2=0` | 1 | systolic O2: reset / ALU를 두 반쪽에 명령 하나로 하는 것, thread의 커널 수 2배를 끔([evta_gemm_32x32.md](evta_gemm_32x32.md) §5) |
+| `EVTA_DW2=0\|1` | bitstream 이름(`_dw2`), 시뮬레이터 1 | systolic: depthwise 블록 둘을 한 step에(O2 판에서만). 기능이 없는 판에서 1이면 결과가 틀린다 ([evta_gemm_32x32.md](evta_gemm_32x32.md) §6) |
+| `EVTA_DW2_VT1=0` | 1 | DW2: 스케줄의 thread로 짝을 못 지을 때 thread 1개로 내리는 것을 끔 |
+| `EVTA_DW2_LOG=1` | 0 | DW2: depthwise conv마다 thread 수, 블록 수 m, 짝 여부를 찍음 |
 | `EVTA_ALUX=0\|1`, `EVTA_ALUX2`, `EVTA_ALUX3` | bitstream 이름 | systolic: ALU 확장 사용(`_alux<k>`). `0`이면 같은 실행 파일이 CPU 대체 경로로 |
 | `EVTA_ALU_INP=0` | 1 | systolic: layer norm / softmax의 int8 입력을 inp + identity GEMM 대신 int32로 acc에 |
 | `EVTA_AVGPOOL=0` | 1 | systolic: `avgpool_evta`를 끄고 CPU avgpool |
@@ -1077,7 +1085,7 @@ WS=7,17 python3 hazard_dump.py /tmp/rd
 |---|---|---|
 | `run_alu_ext_test.sh [rows] [seed]` | g++ 있는 아무 기계 | 정수 layer norm ALU 프로그램 vs bundle CPU 함수(수 초) |
 | `run_lut_conv_test.sh` | PC (llvm-8 헤더) | 시뮬레이터 vtalib을 빌드해 conv 출력 LUT, `layernorm_evta`, `softmax_evta`를 CPU와 비교(약 1분) |
-| `run_dw_test.sh` | PC | 시뮬레이터 vtalib으로 `dw_convolution_evta` 15모양을 창 모드와 대각 판(`EVTA_DWU=0`) 둘 다 CPU와 비교 |
+| `run_dw_test.sh` | PC | 시뮬레이터 vtalib으로 `dw_convolution_evta` 15모양을 창 모드, 대각 판(`EVTA_DWU=0`), 2b 창 모드 DW2 켬 / 끔(`EVTA_O2=1 EVTA_K2=1`, `EVTA_DW2=0`) 모두 CPU와 비교 |
 | `run_epi_test.sh` | PC | conv epilogue를 세 방식(rq 끔, `EVTA_REQUANT=1`, `EVTA_ALUX=0`)으로 CPU와 비교 |
 | `run_k2_test.sh`, `run_o2_test.sh` | PC (llvm-8 헤더, `nestc-build`) | 시뮬레이터 vtalib으로 conv 11개를 `EVTA_K2` 0 / 1(입력 block 짝)과 `EVTA_O2` 0 / 1(출력 block 짝, acc / wgt 반쪽)로 돌려 출력 hash가 모두 같은지(2026-12-07, [evta_gemm_32x32.md](evta_gemm_32x32.md) §2–3). `EVTA_O2=1 EVTA_K2=1 run_epi_test.sh`로 epilogue도 |
 | `sudo -n /bin/sh -c "run_alux_board_tests.sh [build\|run\|all]"` | 보드 (`_alux` bitstream 올린 뒤) | 위 시험들을 보드 EVTA에서. `EVTA_ALUX=0`이면 CPU 대체 경로. `CROSS=1`이면 PC에서 빌드 |

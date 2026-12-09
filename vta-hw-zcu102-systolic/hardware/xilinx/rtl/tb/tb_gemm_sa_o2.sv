@@ -6,6 +6,9 @@
 //   reset: 0 in the half(s); bias reset: acc<h>[d] = acc<h>[src without bit 11] in the half(s).
 // plusargs: +seed= +ni= +gap=<% idle uop cycles> +kpp=<% kp runs> +opp=<% op runs> +maxl=<longest run>
 //   +rsp=<% reset instructions> +bip=<% of them bias resets>
+// #### JO added (2026-12-09, DW2): +dwp=<% depthwise window instructions> (dw steps, kp 0; each starts with two window-filling
+// steps): a window per half shifts on every dw step (inp.lo / inp.hi); an emit step with op: acc0[d] += win.lo x w[wgt] (3 taps
+// per lane), acc1[d] += win.hi x w[wgt2]; without op: acc<dst bit 11>[d] += win.lo x w[wgt].
 // Prints "RESULT s<seed>: PASS|FAIL acc_wrong <n> cycles <c> steps <s> paired <p> op <o>".
 `timescale 1ns / 1ps
 // #### JO changed (2026-12-07, 2b): parameter PK = 1: the packed arrays (gemm_sa PK); the weights are then in -127..127
@@ -70,7 +73,7 @@ module tb_gemm_sa_o2;
     assign wgt_data[128*g +: 128] = w_p[g][L_RD-1];
   end endgenerate
 
-  gemm_sa #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(1), .K2(1), .O2(1), .PK(PK)) dut (
+  gemm_sa #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(1), .K2(1), .O2(1), .PK(PK), .DW2(1)) dut (
     .clk(clk), .rstn(rstn),
     .s_uop_tdata(uop_d), .s_uop_tvalid(uop_v), .s_uop_tready(uop_r),
     .m_done_tdata(done_d), .m_done_tvalid(done_v), .m_done_tready(1'b1),
@@ -115,7 +118,22 @@ module tb_gemm_sa_o2;
 
   integer seed, nins, gap, kpp, opp, maxl, nu, ins, r, nr, L, t, k, dst, src, src2, wg, wg2, kp, rs, first;
   integer sent, ndone, cyc, cyc0, cyc1, bad, npair, op, bi, hf, nop, rsp, bip;
+  integer dwp, isdw, em, ndw, ndw2, nds;
+  reg [127:0] wl0, wl1, wl2, wh0, wh1, wh2;
   reg [511:0] e;
+  // the window rows of lane j: sum_k win_k[j] * w[wa][j][k] (k 0 = the oldest pixel)
+  task automatic dwupd(input integer h, input integer d, input integer wa, input [127:0] a0, input [127:0] a1, input [127:0] a2);
+    integer jj, sd;   // signed sum (an unsigned part-select in the expression would zero-extend the products)
+    begin
+      e = h ? acc1_exp[d] : acc_exp[d];
+      for (jj = 0; jj < N; jj = jj + 1) begin
+        sd = $signed(a0[8*jj +: 8]) * $signed(wgt_bank[jj][wa][7:0]) + $signed(a1[8*jj +: 8]) * $signed(wgt_bank[jj][wa][15:8]) +
+             $signed(a2[8*jj +: 8]) * $signed(wgt_bank[jj][wa][23:16]);
+        e[32*jj +: 32] = e[32*jj +: 32] + sd;
+      end
+      if (h) acc1_exp[d] = e; else acc_exp[d] = e;
+    end
+  endtask
   // one half's update (h 0 / 1) by a step with weights wa / wb
   task automatic upd(input integer h, input integer d, input integer sr, input integer wa, input integer wb);
     begin
@@ -140,6 +158,7 @@ module tb_gemm_sa_o2;
     if (!$value$plusargs("opp=%d", opp)) opp = 70;
     if (!$value$plusargs("rsp=%d", rsp)) rsp = 15;
     if (!$value$plusargs("bip=%d", bip)) bip = 50;
+    if (!$value$plusargs("dwp=%d", dwp)) dwp = 0;
     r = $urandom(seed);
     for (k = 0; k < NI; k = k + 1) begin
       inp0[k] = {$urandom, $urandom, $urandom, $urandom}; inp1[k] = {$urandom, $urandom, $urandom, $urandom};
@@ -160,17 +179,19 @@ module tb_gemm_sa_o2;
       acc1_exp[k] = acc1_mem[k];
     end
     // program and expected acc
-    nu = 0; npair = 0; nop = 0;
+    nu = 0; npair = 0; nop = 0; ndw = 0; ndw2 = 0; nds = 0;
     for (ins = 0; ins < nins; ins = ins + 1) begin
       rs = ($urandom % 100) < rsp;
       bi = rs && ($urandom % 100) < bip;
+      isdw = !rs && ($urandom % 100) < dwp;
       nr = 1 + $urandom % 4;
       first = 1;
       for (r = 0; r < nr; r = r + 1) begin
-        wg = $urandom % NW; wg2 = $urandom % NW; kp = !rs && ($urandom % 100) < kpp; op = ($urandom % 100) < opp;
+        wg = $urandom % NW; wg2 = $urandom % NW; kp = !rs && !isdw && ($urandom % 100) < kpp; op = ($urandom % 100) < opp;
         // an unpaired run's weights may be in either half of wgt
         if (!op && ($urandom % 2)) begin wg = wg + WH; wg2 = wg2 + WH; end
         L = 1 + $urandom % maxl;
+        if (isdw && r == 0) L = L + 2;   // the first two steps of a dw instruction fill the window; its last step emits
         for (t = 0; t < L && nu < MAXU; t = t + 1) begin
           hf = $urandom % 2;
           dst = $urandom % NA; src = $urandom % NI; src2 = src;
@@ -180,6 +201,17 @@ module tb_gemm_sa_o2;
           uops[nu][DW+SW +: WW] = wg; uops[nu][DW+SW+WW+5] = bi;
           uops[nu][DW+SW+WW] = rs; uops[nu][DW+SW+WW+1] = (r == nr - 1) && (t == L - 1); uops[nu][DW+SW+WW+2] = first;
           uops[nu][DW+SW+WW+32 +: WW] = wg2; uops[nu][DW+SW+WW+32+WW] = kp; uops[nu][UOW-1] = op;
+          if (isdw) begin
+            em = !(r == 0 && t < 2) && (($urandom % 3) != 0 || (r == nr - 1 && t == L - 1));
+            uops[nu][DW+SW+WW+30] = 1; uops[nu][DW+SW+WW+31] = em;
+            wl0 = wl1; wl1 = wl2; wl2 = inp0[src]; wh0 = wh1; wh1 = wh2; wh2 = inp1[src];
+            if (em && op) begin dwupd(0, dst, wg, wl0, wl1, wl2); dwupd(1, dst, wg2, wh0, wh1, wh2); ndw2 = ndw2 + 1; end
+            else if (em) begin dwupd(hf, dst, wg, wl0, wl1, wl2); ndw = ndw + 1; end
+            nds = nds + 1;
+            first = 0;
+            nu = nu + 1;
+            continue;
+          end
           first = 0;
           if (op) begin
             upd(0, dst, src, wg, wg2);
@@ -217,8 +249,8 @@ module tb_gemm_sa_o2;
         bad = bad + 1;
         if (bad <= 3) $display("acc1[%0d]\n  got %h\n  exp %h", k, acc1_mem[k], acc1_exp[k]);
       end
-    $display("RESULT s%0d: %0s acc_wrong %0d cycles %0d steps %0d paired %0d op %0d", seed, bad == 0 ? "PASS" : "FAIL", bad,
-             cyc1 - cyc0 + 1, nu, npair, nop);
+    $display("RESULT s%0d: %0s acc_wrong %0d cycles %0d steps %0d paired %0d op %0d dw steps %0d emit %0d emit op %0d", seed,
+             bad == 0 ? "PASS" : "FAIL", bad, cyc1 - cyc0 + 1, nu, npair, nop, nds, ndw, ndw2);
     $finish;
   end
 endmodule

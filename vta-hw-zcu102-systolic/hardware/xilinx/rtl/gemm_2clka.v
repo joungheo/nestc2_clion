@@ -39,7 +39,8 @@ module gemm_2clka #(
   //#### DW-1): acc_a / acc_b / out_a = half 0, acc1_a / acc1_b / out1_a = half 1 (addresses with bit DW-1 cleared). The HLS
   //#### accesses go to the half of their address bit DW-1; the read responses pick the half's data (a 512-bit 2:1 before r).
   parameter O2 = 0,
-  parameter PK = 0                        // #### JO added (2026-12-07, 2b): O2 by DSP packing (gemm_sa PK; weights -127..127)
+  parameter PK = 0,                       // #### JO added (2026-12-07, 2b): O2 by DSP packing (gemm_sa PK; weights -127..127)
+  parameter DW2 = 0                       // #### JO added (2026-12-09): two depthwise channel blocks per step (gemm_sa DW2)
 ) (
   input  wire              clk_f,
   input  wire              clk_s,
@@ -223,7 +224,7 @@ module gemm_2clka #(
   wire [DW-1:0] acc1_rd_addr, acc1_wr_addr, out1_wr_addr;
   wire [32*N-1:0] acc1_wr_data;
   wire [8*N-1:0] out1_wr_data;
-  gemm_sa #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(DWU), .K2(K2), .O2(O2), .PK(PK)) sa (
+  gemm_sa #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(DWU), .K2(K2), .O2(O2), .PK(PK), .DW2(DW2)) sa (
     .clk(clk_f), .rstn(!rst), .s_uop_tdata(DWU ? su_d : su_d & DWM), .s_uop_tvalid(su_v), .s_uop_tready(su_r),
     .m_done_tdata(), .m_done_tvalid(d_v), .m_done_tready(1'b1),
     .m_g2l_tvalid(l_v), .m_g2l_tready(1'b1), .m_g2s_tvalid(s_v), .m_g2s_tready(1'b1),

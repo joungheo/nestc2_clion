@@ -19,6 +19,10 @@
 // (sa_array_pk SPLIT: each DSP takes the weight pair (kernel k, k + 1) of one input channel, lanes 19 bits apart; weights must be
 // -127..127). Array A takes inp.lo, B inp.hi (kp); low lanes -> half 0, high lanes -> half 1. The row is one cycle later (the lane
 // split), the dw row is delayed to match (sa_ctrl PK).
+// #### JO changed (2026-12-09, 32-channel depthwise, docs/evta_gemm_32x32.md §6): DW2 = 1 (with DWU, K2, O2): a second sa_dw takes inp.hi and
+// wgt2 (go one cycle later, as the second array). A dw step with op writes both halves at dst: half 0 the window of inp.lo x wgt,
+// half 1 the window of inp.hi x wgt2 (two channel blocks per step). A dw step without op is as before (sa_dw over inp.lo, wgt,
+// into the half of dst bit DW-1). kp is 0 on dw steps (the second array gets x = 0).
 `timescale 1ns / 1ps
 module gemm_sa #(
   parameter N = 16,
@@ -29,6 +33,7 @@ module gemm_sa #(
   parameter K2 = 0,
   parameter O2 = 0,                   // #### JO added (2026-12-07): 32 x 32 (needs K2)
   parameter PK = 0,                   // #### JO added (2026-12-07, 2b): O2 by DSP packing (needs O2)
+  parameter DW2 = 0,                  // #### JO added (2026-12-09): two depthwise channel blocks per step (needs DWU, O2)
   parameter UOW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0) + O2
 ) (
   input  wire                 clk,
@@ -87,13 +92,14 @@ module gemm_sa #(
   wire dv, tdw, tdw_e, kp;
   wire top;                                    // #### JO added (2026-12-07, O2)
   wire tdw_e2;                                 // #### JO added (2026-12-07, 2b)
+  wire top_e, top_e3;                          // #### JO added (2026-12-09, DW2)
   wire [PR*N-1:0] row_b;                       // #### JO added (2026-12-07, O2): the row of kernel k + 1 (half 1)
 
   sa_ctrl #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(DWU), .K2(K2), .O2(O2), .PK(PK)) ctrl (
     .clk(clk), .rst(rst),
     .s_uop_tdata(s_uop_tdata), .s_uop_tvalid(s_uop_tvalid), .s_uop_tready(s_uop_tready),
     .inp_en(inp_en), .inp_addr(inp_addr), .wgt_en(wgt_en), .wgt_addr(wgt_addr),
-    .arr_flag(flag), .arr_go(go), .arr_dv(dv), .arr_kp(kp), .tag_dw(tdw), .tag_dw_e(tdw_e), .tag_op(top), .tag_dw_e2(tdw_e2),
+    .arr_flag(flag), .arr_go(go), .arr_dv(dv), .arr_kp(kp), .tag_dw(tdw), .tag_dw_e(tdw_e), .tag_op(top), .tag_dw_e2(tdw_e2), .tag_op_e(top_e), .tag_op_e3(top_e3),
     .tag_valid(tv), .tag_dst(td), .tag_reset(tz), .tag_bias(tb), .tag_src(ts), .tag_rq(trq), .tag_last(tl), .tag_tok(tk), .idle(idle));
 
   generate if (!PK) begin : g_a1   //#### JO (2026-12-07, 2b): not with the packed arrays
@@ -102,13 +108,23 @@ module gemm_sa #(
   end endgenerate
 
   wire [PW*N-1:0] row1;
+  wire [PW*N-1:0] drow2;                       // #### JO added (2026-12-09, DW2): the window of inp.hi x wgt2
   generate
     if (DWU) begin : g_dw
       sa_dw #(.N(N), .PW(PW)) dwu (
         .clk(clk), .rst(rst), .x_in(inp_data[8*N-1:0]), .f_in(flag), .dv(dv), .go(go), .wd(wgt_data), .row_out(drow));
       assign row1 = (K2 ? tdw_e : tdw) ? drow : arow;
+      if (DW2 && K2 && O2) begin : g_dw2
+        reg gdw2 = 1'b0;
+        always @(posedge clk) gdw2 <= rst ? 1'b0 : go;
+        sa_dw #(.N(N), .PW(PW)) dwu2 (
+          .clk(clk), .rst(rst), .x_in(inp_data[8*N*(1+K2)-1 -: 8*N]), .f_in(flag), .dv(dv), .go(gdw2), .wd(wgt_data), .row_out(drow2));
+      end else begin : g_nodw2
+        assign drow2 = drow;
+      end
     end else begin : g_nodw
       assign drow = 0;
+      assign drow2 = 0;
       assign row1 = arow;
     end
     //#### JO added (2026-12-07, K2): the second array (go one cycle later: its banks are read one cycle after the first's),
@@ -126,7 +142,11 @@ module gemm_sa #(
       //#### JO changed (2026-12-07, 2b build: tag -> the 2 x 320 select pins and dd -> both adders missed 580 MHz): a copy of the dw row
       //#### per half and the select as registers of their own (from tag_dw two cycles early), replicated
       (* keep = "true" *) reg [PW*N-1:0] dd0, dd1;   // the dw row, one cycle later as the packed rows
-      always @(posedge clk) begin dd0 <= drow; dd1 <= drow; end
+      //#### JO changed (2026-12-09, DW2): half 1 takes the second window's row on a dw step with op (os = tag_op_e2, replicated)
+      //always @(posedge clk) begin dd0 <= drow; dd1 <= drow; end
+      (* max_fanout = 24 *) reg os = 1'b0;
+      always @(posedge clk) os <= DWU && top_e3;
+      always @(posedge clk) begin dd0 <= drow; dd1 <= os ? drow2 : drow; end
       (* max_fanout = 24 *) reg ds0 = 1'b0, ds1 = 1'b0;   // = tdw_e
       always @(posedge clk) begin ds0 <= DWU && tdw_e2; ds1 <= DWU && tdw_e2; end
       reg [PR*N-1:0] rs0, rs1;
@@ -161,7 +181,8 @@ module gemm_sa #(
           .clk(clk), .rst(rst), .x_in(inp_data[8*N-1:0]), .f_in(flag), .go(go3), .wd(wgt_data), .row_out(crow));
         sa_array #(.N(N), .PW(PW)) array4 (
           .clk(clk), .rst(rst), .x_in(kp ? inp_data[8*N*(1+K2)-1 -: 8*N] : {8*N{1'b0}}), .f_in(flag), .go(go4), .wd(wgt_data), .row_out(erow));
-        wire [PW*N-1:0] crow1 = (DWU && tdw_e) ? drow : crow;
+        //wire [PW*N-1:0] crow1 = (DWU && tdw_e) ? drow : crow;
+        wire [PW*N-1:0] crow1 = (DWU && tdw_e) ? (top_e ? drow2 : drow) : crow;   //#### JO (2026-12-09, DW2)
         reg [PR*N-1:0] rs_b;
         integer e;
         always @(posedge clk)

@@ -148,6 +148,15 @@ export VTA_O2 := $(O2)
 #### need the vtalib clip)
 PK ?= 0
 export VTA_PK := $(PK)
+#### JO added (2026-12-09, docs/evta_gemm_32x32.md §6): DW2=1 (with O2=1, DWU=1) -> two depthwise channel blocks per step (gemm_sa DW2: a
+#### second window unit over the upper inp half and wgt2 into the upper acc half), "_dw2" after "_o2[pkh]"; vtalib uses it on "_dw2"
+DW2 ?= 0
+export VTA_DW2 := $(DW2)
+ifeq ($(DW2),1)
+ifneq ($(O2)$(DWU),11)
+$(error DW2=1 needs O2=1 and DWU=1)
+endif
+endif
 ifeq ($(O2),1)
 ifneq ($(K2),1)
 $(error O2=1 needs K2=1)
@@ -171,7 +180,7 @@ IP_NAME := $(CONF)$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(MEM_OREG))
 IMPL_STRATEGY ?=
 BUILD_TAG ?=
 #BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ))$(if $(BUILD_TAG),_$(BUILD_TAG))
-BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(BUILD_TAG),_$(BUILD_TAG))
+BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(BUILD_TAG),_$(BUILD_TAG))
 export VTA_IMPL_STRATEGY := $(IMPL_STRATEGY)
 IP_BUILD_PATH := $(BUILD_DIR)/hls/$(IP_NAME)
 export VTA_MEM_OREG := $(MEM_OREG)

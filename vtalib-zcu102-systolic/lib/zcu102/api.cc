@@ -254,6 +254,11 @@ void VTAUopPushO2(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, 
   static_cast<vta::CommandQueue*>(cmd)->record_kernel()->PushO2(dst_index, src_index, wgt_index, wgt2_index, kp != 0);
 }
 
+//#### JO added (2026-12-09, docs/evta_gemm_32x32.md §6): a depthwise window step of two channel blocks (bitstreams "_o2" + "_dw")
+void VTAUopPushDwO2(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index, uint32_t emit) {
+  static_cast<vta::CommandQueue*>(cmd)->record_kernel()->PushDwO2(dst_index, src_index, wgt_index, wgt2_index, emit != 0);
+}
+
 //#### JO added (2026-11-24, docs/evta_dw_unit.md): a depthwise window step (bitstreams "_dw")
 void VTAUopPushDw(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t emit) {
   static_cast<vta::CommandQueue*>(cmd)->record_kernel()->PushDw(dst_index, src_index, wgt_index, emit != 0);

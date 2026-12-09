@@ -378,7 +378,13 @@ class Device {
     if (op->dw_win && !op->reset_reg) {
       prof_->gemm_counter += op->iter_out * op->iter_in * (op->uop_end - op->uop_bgn);
       if (prof_->SkipExec()) return;
-      int8_t win[3][VTA_BLOCK_IN] = {};
+      //#### JO changed (2026-12-09, 32-channel depthwise, docs/evta_gemm_32x32.md §6): a second window over the upper inp half
+      //#### (win2, gemm_sa's second sa_dw); a dw step with uop bit VTA_UOP_O2 writes acc[dst without VTA_ACC_HALF] from win x
+      //#### wgt and acc[dst | VTA_ACC_HALF] from win2 x wgt2 (the instruction's wgt offsets on both)
+      int8_t win[2][3][VTA_BLOCK_IN] = {};
+      static uint64_t ndw2 = 0;
+      static bool reg = [] { atexit([] { if (ndw2) fprintf(stderr, "EVTA sim: DW2 paired depthwise emits %llu\n", (unsigned long long)ndw2); }); return true; }();
+      (void)reg;
       for (uint32_t y = 0; y < op->iter_out; ++y)
         for (uint32_t x = 0; x < op->iter_in; ++x)
           for (uint32_t uindex = op->uop_bgn; uindex < op->uop_end; ++uindex) {
@@ -388,21 +394,30 @@ class Device {
             uint32_t acc_idx = uop_ptr->dst_idx + y * op->dst_factor_out + x * op->dst_factor_in;
             uint32_t inp_idx = uop_ptr->src_idx + y * op->src_factor_out + x * op->src_factor_in;
             uint32_t wgt_idx = uop_ptr->wgt_idx + y * op->wgt_factor_out + x * op->wgt_factor_in;
+            uint32_t wgt2_idx = (uint32_t)((bits >> VTA_UOP_WGT2_0) & ((1u << VTA_LOG_WGT_BUFF_DEPTH) - 1)) +
+                                y * op->wgt_factor_out + x * op->wgt_factor_in;
+            const bool op2 = (bits >> VTA_UOP_O2) & 1;
             BitPacker<VTA_INP_WIDTH> inp(inp_.BeginPtr(inp_idx));
-            for (uint32_t j = 0; j < VTA_BLOCK_IN; ++j) {
-              win[0][j] = win[1][j];
-              win[1][j] = win[2][j];
-              win[2][j] = (int8_t)inp.GetSigned(j);
-            }
+            BitPacker<VTA_INP_WIDTH> inp2(inp_hi_.BeginPtr(inp_idx));
+            for (uint32_t j = 0; j < VTA_BLOCK_IN; ++j)
+              for (int h = 0; h < 2; h++) {
+                win[h][0][j] = win[h][1][j];
+                win[h][1][j] = win[h][2][j];
+                win[h][2][j] = (int8_t)(h ? inp2.GetSigned(j) : inp.GetSigned(j));
+              }
             if (!((bits >> VTA_UOP_DW_EMIT) & 1)) continue;
-            BitPacker<VTA_ACC_WIDTH> acc(acc_.BeginPtr(acc_idx));
-            BitPacker<VTA_WGT_WIDTH> wgt(wgt_.BeginPtr(wgt_idx));
-            for (uint32_t j = 0; j < VTA_BLOCK_OUT; ++j) {
-              int32_t sum = acc.GetSigned(j);
-              for (uint32_t k = 0; k < 3; ++k) sum += win[k][j] * wgt.GetSigned(j * VTA_BLOCK_IN + k);
-              acc.SetSigned(j, sum);
-              out_[acc_idx][j] = vta_alu_ref::requant(sum, (int8_t)(sum & 255), op->rq_en, (int)op->rq_round,
-                                                       (int)op->rq_shift, (int)op->rq_lo, (int)op->rq_hi);
+            if (op2) ndw2++;
+            for (uint32_t h = 0; h < (op2 ? 2u : 1u); h++) {
+              const uint32_t ai = op2 ? ((acc_idx & ~VTA_ACC_HALF) | (h ? VTA_ACC_HALF : 0)) : acc_idx;
+              BitPacker<VTA_ACC_WIDTH> acc(acc_.BeginPtr(ai));
+              BitPacker<VTA_WGT_WIDTH> wgt(wgt_.BeginPtr(h ? wgt2_idx : wgt_idx));
+              for (uint32_t j = 0; j < VTA_BLOCK_OUT; ++j) {
+                int32_t sum = acc.GetSigned(j);
+                for (uint32_t k = 0; k < 3; ++k) sum += win[h][k][j] * wgt.GetSigned(j * VTA_BLOCK_IN + k);
+                acc.SetSigned(j, sum);
+                out_[ai][j] = vta_alu_ref::requant(sum, (int8_t)(sum & 255), op->rq_en, (int)op->rq_round,
+                                                   (int)op->rq_shift, (int)op->rq_lo, (int)op->rq_hi);
+              }
             }
           }
       return;

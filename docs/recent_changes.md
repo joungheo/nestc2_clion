@@ -21,6 +21,10 @@
 
 ---
 
+### 2026-12-09 저녁 ubuntu2 — depthwise 채널 블록 둘을 한 step에(DW2), 시험판 bitstream
+- **바뀐 것:** systolic RTL `gemm_sa` `DW2`(두 번째 창 장치), `sa_ctrl` `tag_op_e` / `tag_op_e3`, Makefile `DW2=1`(`_dw2`), `vivado.tcl`, tb `DWP`. vtalib-systolic `VTAUopPushDwO2`, `conv_kernel`의 depthwise 블록 짝(홀수 블록, 짝이 없을 때만 thread 1개; `EVTA_DW2`, `EVTA_DW2_VT1`, `EVTA_DW2_LOG`), 시뮬레이터 DW2. `_dw2`가 없는 판에서는 전과 같다. 문서 `evta_gemm_32x32.md` §6.
+- **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir). `bitstream`: 시험판 `bit/evta_single_amul_dw_2clka9_dma2_w2_k2_bn_o2pkh_dw2_373MHz_g537_261209/`, `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clka9_dma2_w2_373mhz_g537_bn_k2_o2pkh_dw2_rq.bin`(373 / 537 MHz; `SYS_BIN`은 2b 그대로).
+
 ### 2026-12-09 ubuntu2 — vtalib O2: 두 반쪽을 명령 하나로, 커널 수 2배
 - **바뀐 것:** vtalib-systolic `VTABundle.cpp`: 2b 판에서 reset / bias reset / 잔차 GEMM / ALU를 두 acc 반쪽에 명령 하나로(`HalfSpec`, `EVTA_O2_MERGE`), O2에서 thread의 커널 수를 반쪽 용량의 2배까지(`EVTA_O2_NF2`). 출력은 그대로(7개 모델 dump 같음). Resnet50Tv 22.84 → 21.82 ms. 문서 `evta_gemm_32x32.md` §5(run 시간 분해 포함), 모델 문서의 2b 값.
 - **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir; PC `build_pcsysO`는 이 commit의 판).

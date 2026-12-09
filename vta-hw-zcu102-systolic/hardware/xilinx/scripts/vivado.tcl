@@ -103,6 +103,9 @@ puts "32 x 32 GEMM (O2) $o2"
 #### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.10): Makefile PK=1 -> O2 by DSP packing (gemm_2clk_bd PK)
 set o2pk [expr {$o2 && [info exists ::env(VTA_PK)] && $::env(VTA_PK) eq "1" ? 1 : 0}]
 puts "32 x 32 GEMM by DSP packing (PK) $o2pk"
+#### JO added (2026-12-09, docs/evta_gemm_32x32.md §6): Makefile DW2=1 -> two depthwise channel blocks per step (gemm_2clk_bd DW2)
+set dw2 [expr {$o2 && [info exists ::env(VTA_DW2)] && $::env(VTA_DW2) eq "1" ? 1 : 0}]
+puts "depthwise two blocks per step (DW2) $dw2"
 #### JO added (2026-12-01): VTA_DMA_MAXOUT=<n> -> bursts in flight of the RTL load / store (default 16)
 set dma_maxout [expr {[info exists ::env(VTA_DMA_MAXOUT)] && $::env(VTA_DMA_MAXOUT) ne "" ? $::env(VTA_DMA_MAXOUT) : 16}]
 puts "RTL DMA bursts in flight $dma_maxout"
@@ -365,6 +368,7 @@ if {$systolic} {
     #### JO added (2026-12-07): acc / out inside gemm_2clk_bd; the store reads out through st_out (latency 2)
     set_property CONFIG.O2 1 $gemm_sa_0
     if {$o2pk} { set_property CONFIG.PK 1 $gemm_sa_0 }
+    if {$dw2} { set_property CONFIG.DW2 1 $gemm_sa_0 }
     connect_bd_intf_net [get_bd_intf_pins store_0/out_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/st_out]
     set_property CONFIG.RD_LAT 2 $store_0
   } else {

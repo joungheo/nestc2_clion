@@ -67,6 +67,8 @@ module sa_ctrl #(
   output wire                 tag_dw_e,       // #### JO added (2026-12-07, K2): tag_dw one cycle earlier (the row mux before the adder)
   output wire                 tag_op,         // #### JO added (2026-12-07, O2): a paired-output step (both acc halves written)
   output wire                 tag_dw_e2,      // #### JO added (2026-12-07, 2b): tag_dw two cycles early (a replicated select register)
+  output wire                 tag_op_e,       // #### JO added (2026-12-09, DW2): tag_op one cycle early (O2 without PK: the half-1 dw row)
+  output wire                 tag_op_e3,      // #### JO added (2026-12-09, DW2): tag_op three cycles early (2b: a replicated select register)
   output wire                 idle           // nothing queued or in the array
 );
   //#### JO changed (2026-11-04): + bias
@@ -237,6 +239,8 @@ module sa_ctrl #(
     for (t = 1; t <= TD; t = t + 1) tagp[t] <= rst ? {(DW+SW+32){1'b0}} : tagp[t-1];
   end
   assign tag_op    = tagp[TD][DW+SW+31];
+  assign tag_op_e  = tagp[TD-1][DW+SW+31];
+  assign tag_op_e3 = tagp[TD-3][DW+SW+31];
   assign tag_dw_e2 = tagp[TD-2][DW+SW+30];
   assign tag_dw    = tagp[TD][DW+SW+30];
   assign tag_dw_e  = tagp[TD-1][DW+SW+30];
