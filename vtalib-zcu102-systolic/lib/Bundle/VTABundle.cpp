@@ -42,6 +42,7 @@
 extern "C" void VTAUopPushDw(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t emit);
 extern "C" void VTAUopPushDwO2(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index,
                                uint32_t emit);   //#### JO added (2026-12-09)
+extern "C" void VTAUopPushResetO2(VTACommandHandle cmd, uint32_t reset_out, uint32_t dst_index, uint32_t src_index);   //#### JO added (2026-12-09)
 extern "C" void VTAUopPushK2(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index);
 extern "C" void VTAUopPushO2(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index, uint32_t kp);   //#### JO added (2026-12-07)
 
@@ -154,9 +155,11 @@ void xlnk_reset() {
 //#### JO added (2026-12-08, docs/evta_gemm_32x32.md §5): the two O2 acc halves in one instruction: a context made while gHalf.n is 2
 //#### pushes each uop twice, the second at + acc (acc entries: dst, and src when it is in acc) / + inp (src in inp) (conv_kernel sets
 //#### it around a tile's resets / ALU passes / residual GEMM when both halves hold the same number of kernels). n 1 = as before.
+//#### JO added (2026-12-09, docs/evta_gemm_32x32.md §7): r = 1: a reset / bias reset context pushes one uop with the O2 bit instead of
+//#### n (gemm_sa writes both halves in one step; acc must be ACC_MEM_ENTRY, the half bit); EVTA_O2_RESET=0: n uops as before
 struct HalfSpec {
-  uint32_t n = 1, acc = 0, inp = 0;
-  bool operator==(const HalfSpec &o) const { return n == o.n && acc == o.acc && inp == o.inp; }
+  uint32_t n = 1, acc = 0, inp = 0, r = 0;
+  bool operator==(const HalfSpec &o) const { return n == o.n && acc == o.acc && inp == o.inp && r == o.r; }
 };
 thread_local HalfSpec gHalf;
 struct ResetAcc {
@@ -174,6 +177,8 @@ struct ResetAcc {
 int reset_acc(void *param,VTACommandHandle cmdh) {
   ResetAcc *p = (ResetAcc *) (param);
   VTAUopLoopBegin(cmdh, p->size_, 1, 0, 0);
+  if (p->hs_.r) VTAUopPushResetO2(cmdh, 1, p->base_, 0);   //#### JO added (2026-12-09): both halves in one step
+  else
   for (uint32_t k = 0; k < p->hs_.n; k++) VTAUopPush(cmdh, 0, 1, p->base_ + k * p->hs_.acc, 0, 0, 0, 0, 0);   //#### JO: hs_ (2026-12-08)
   VTAUopLoopEnd(cmdh);
   return 0;
@@ -1058,6 +1063,8 @@ int bias_reset_acc(void *param, VTACommandHandle cmdh) {
   BiasResetContext *p = (BiasResetContext *)(param);
   VTAUopLoopBegin(cmdh, p->nF_, p->T_, p->srcF_, 0);
   VTAUopLoopBegin(cmdh, p->T_, 1, 0, 0);
+  if (p->hs_.r) VTAUopPushResetO2(cmdh, 2, p->base_, p->bias_);   //#### JO added (2026-12-09): both halves in one step
+  else
   for (uint32_t k = 0; k < p->hs_.n; k++) VTAUopPush(cmdh, 0, 2, p->base_ + k * p->hs_.acc, p->bias_ + k * p->hs_.acc, 0, 0, 0, 0);
   VTAUopLoopEnd(cmdh);
   VTAUopLoopEnd(cmdh);
@@ -1798,6 +1805,9 @@ void conv_kernel(uint32_t sizeOutTileH,
   //#### residual GEMM are one instruction for both (gHalf: each uop twice, + ACC_MEM_ENTRY); EVTA_O2_MERGE=0: one per half
   static const bool o2MergeEnv = !getenv("EVTA_O2_MERGE") || atoi(getenv("EVTA_O2_MERGE")) != 0;
   const bool o2m = o2 && o2MergeEnv && nInHalf(0) == nInHalf(1);
+  //#### JO added (2026-12-09, docs/evta_gemm_32x32.md §7): o2m resets as one O2 step for both halves (EVTA_O2_RESET=0: a uop per half)
+  static const bool o2rEnv = !getenv("EVTA_O2_RESET") || atoi(getenv("EVTA_O2_RESET")) != 0;
+  const HalfSpec resetHalf = {2, ACC_MEM_ENTRY, 0, o2rEnv ? 1u : 0u};
 #ifdef NESTC_EVTA_PROFILE_AUTOTUNE
   f7 = nFilterinLoop;
   f8 = KN / nFilterinLoop / nVirtualThread / 16;
@@ -1920,7 +1930,7 @@ void conv_kernel(uint32_t sizeOutTileH,
                             nInHalf(h), 1);
           }
           if (o2m) {   //#### JO added (2026-12-08): one bias reset for both halves
-            gHalf = {2, ACC_MEM_ENTRY, 0};
+            gHalf = resetHalf;   //#### JO: resetHalf (2026-12-09)
             pushBiasReset(vtaCmdH, idEVTA, outputSramBaseAddr, sram_offset, T, nP, 1);
             gHalf = HalfSpec();
           }
@@ -1935,7 +1945,7 @@ void conv_kernel(uint32_t sizeOutTileH,
       }
       //#### JO changed (2026-12-07, O2): a reset per half
       //#### JO changed (2026-12-08): o2m: one reset for both halves (gHalf)
-      if (o2m) gHalf = {2, ACC_MEM_ENTRY, 0};
+      if (o2m) gHalf = resetHalf;   //#### JO: resetHalf (2026-12-09)
       for (uint32_t h = 0; h < (o2 && !o2m ? 2u : 1u); h++) {
       ResetAcc reset;
       reset.base_ = outputSramBaseAddr + h * ACC_MEM_ENTRY;

@@ -21,6 +21,10 @@
 
 ---
 
+### 2026-12-09 밤 ubuntu2 — O2 reset / bias reset을 두 반쪽에 uop 하나로
+- **바뀐 것:** vtalib-systolic `VTAUopPushResetO2`, `VTABundle.cpp` `reset_acc` / `bias_reset_acc`가 2b 판에서 O2 bit를 단 uop 하나로 두 acc 반쪽을 reset(`EVTA_O2_RESET=0`이면 전처럼 반쪽마다 uop 하나). 하드웨어는 그대로. 시뮬레이터에 bias reset(`VTAGemInsn.bias_reset`)과 O2 reset. 출력은 그대로(2b, d1 판 7개 모델 dump 같음). Resnet50Tv 21.79 → 21.28 ms. 문서 `evta_gemm_32x32.md` §7.
+- **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir; PC `build_pcsysO`는 이 commit의 판).
+
 ### 2026-12-09 저녁 ubuntu2 — depthwise 채널 블록 둘을 한 step에(DW2), 시험판 bitstream
 - **바뀐 것:** systolic RTL `gemm_sa` `DW2`(두 번째 창 장치), `sa_ctrl` `tag_op_e` / `tag_op_e3`, Makefile `DW2=1`(`_dw2`), `vivado.tcl`, tb `DWP`. vtalib-systolic `VTAUopPushDwO2`, `conv_kernel`의 depthwise 블록 짝(홀수 블록, 짝이 없을 때만 thread 1개; `EVTA_DW2`, `EVTA_DW2_VT1`, `EVTA_DW2_LOG`), 시뮬레이터 DW2. `_dw2`가 없는 판에서는 전과 같다. 문서 `evta_gemm_32x32.md` §6.
 - **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir). `bitstream`: 시험판 `bit/evta_single_amul_dw_2clka9_dma2_w2_k2_bn_o2pkh_dw2_373MHz_g537_261209/`, `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clka9_dma2_w2_373mhz_g537_bn_k2_o2pkh_dw2_rq.bin`(373 / 537 MHz; `SYS_BIN`은 2b 그대로).

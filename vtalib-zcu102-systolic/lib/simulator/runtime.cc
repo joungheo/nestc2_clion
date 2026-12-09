@@ -305,6 +305,15 @@ class UopKernel {
     b = (b & ~m) | (1ull << VTA_UOP_O2) | ((uint64_t)wgt2_index << VTA_UOP_WGT2_0 & m);
     memcpy(&seq_.back(), &b, sizeof b);
   }
+  //#### JO added (2026-12-09, docs/evta_gemm_32x32.md §7): a reset (reset_out 1) or bias reset (2) step of both acc halves (bitstreams
+  //#### "_o2"): uop bit VTA_UOP_O2; gemm_sa writes acc[dst] and acc[dst | VTA_ACC_HALF], a bias reset from src in each half
+  void PushResetO2(uint32_t reset_out, uint32_t dst_index, uint32_t src_index) {
+    Push(0, reset_out, dst_index, src_index, 0, 0, 0, 0);
+    uint64_t b;
+    memcpy(&b, &seq_.back(), sizeof b);
+    b |= 1ull << VTA_UOP_O2;
+    memcpy(&seq_.back(), &b, sizeof b);
+  }
   //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.8): a paired step of a 32 x 16 GEMM (bitstreams "_k2"): uop bit VTA_UOP_K2,
   //#### wgt2 in bits VTA_UOP_WGT2_0.. (the instruction's wgt offsets apply to both)
   void PushK2(uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index) {
@@ -1485,7 +1494,10 @@ class CommandQueue {
     }
     VTAGemInsn* insn = insn_queue_.CreateGemInsn();
     insn->opcode = VTA_OPCODE_GEMM;
-    insn->reset_reg = kernel->reset_out_;
+    //#### JO changed (2026-12-09, docs/evta_gemm_32x32.md §7): reset_out 2 = bias reset, as the zcu102 queue
+    //insn->reset_reg = kernel->reset_out_;
+    insn->reset_reg = kernel->reset_out_ == 2 ? 1 : kernel->reset_out_;
+    insn->bias_reset = kernel->reset_out_ == 2;
     insn->dw_win = kernel->dw_;   //#### JO added (2026-11-24)
     //#### JO added (2026-11-14): rq_* (VTARequant) on the GEMM too, as the zcu102 queue
     insn->rq_en = rq_en_;
@@ -1808,6 +1820,11 @@ void VTAUopPushO2(VTACommandHandle cmdH, uint32_t dst_index, uint32_t src_index,
 //#### JO added (2026-12-09, docs/evta_gemm_32x32.md §6): a depthwise window step of two channel blocks (bitstreams "_o2" + "_dw")
 void VTAUopPushDwO2(VTACommandHandle cmdH, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index, uint32_t emit) {
   static_cast<vta::CommandQueue*>(cmdH)->record_kernel()->PushDwO2(dst_index, src_index, wgt_index, wgt2_index, emit != 0);
+}
+
+//#### JO added (2026-12-09, docs/evta_gemm_32x32.md §7): a reset / bias reset step of both acc halves (bitstreams "_o2")
+void VTAUopPushResetO2(VTACommandHandle cmdH, uint32_t reset_out, uint32_t dst_index, uint32_t src_index) {
+  static_cast<vta::CommandQueue*>(cmdH)->record_kernel()->PushResetO2(reset_out, dst_index, src_index);
 }
 
 //#### JO added (2026-11-24, docs/evta_dw_unit.md): a depthwise window step (bitstreams "_dw")

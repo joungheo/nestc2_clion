@@ -259,6 +259,11 @@ void VTAUopPushDwO2(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index
   static_cast<vta::CommandQueue*>(cmd)->record_kernel()->PushDwO2(dst_index, src_index, wgt_index, wgt2_index, emit != 0);
 }
 
+//#### JO added (2026-12-09, docs/evta_gemm_32x32.md §7): a reset / bias reset step of both acc halves (bitstreams "_o2")
+void VTAUopPushResetO2(VTACommandHandle cmd, uint32_t reset_out, uint32_t dst_index, uint32_t src_index) {
+  static_cast<vta::CommandQueue*>(cmd)->record_kernel()->PushResetO2(reset_out, dst_index, src_index);
+}
+
 //#### JO added (2026-11-24, docs/evta_dw_unit.md): a depthwise window step (bitstreams "_dw")
 void VTAUopPushDw(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t emit) {
   static_cast<vta::CommandQueue*>(cmd)->record_kernel()->PushDw(dst_index, src_index, wgt_index, emit != 0);

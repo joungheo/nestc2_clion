@@ -386,7 +386,10 @@ typedef struct {
   //#### JO changed (2026-11-24, docs/evta_dw_unit.md 3): depthwise window mode (sim_driver.cc), as the zcu102 header
   //uint64_t pad_0          : 8;
   uint64_t dw_win         : 1;
-  uint64_t pad_0          : 7;
+  //#### JO added (2026-12-09, docs/evta_gemm_32x32.md §7): bias reset (with reset_reg, acc[dst] = acc[src]) in the simulator too
+  //uint64_t pad_0          : 7;
+  uint64_t bias_reset     : 1;
+  uint64_t pad_0          : 6;
   uint64_t pad_1          : 64;
 } VTAGemInsn;
 

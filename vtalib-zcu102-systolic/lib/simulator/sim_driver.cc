@@ -502,11 +502,31 @@ class Device {
             VTAUop* uop_ptr = static_cast<VTAUop*>(uop_.BeginPtr(uindex));
             uint32_t acc_idx = uop_ptr->dst_idx;
             acc_idx += y * op->dst_factor_out + x * op->dst_factor_in;
-            BitPacker<VTA_ACC_WIDTH> acc(acc_.BeginPtr(acc_idx));
-            for (uint32_t i = 0; i < VTA_BATCH * VTA_BLOCK_OUT; ++i) {
-              acc.SetSigned(i, 0);
-              out_[acc_idx][i] = 0;   //#### JO added (2026-11-14)
+            //#### JO added (2026-12-09, docs/evta_gemm_32x32.md §7): a reset step with uop bit VTA_UOP_O2 zeroes both acc halves
+            uint64_t ub0;
+            memcpy(&ub0, uop_ptr, sizeof ub0);
+            const bool op2 = (ub0 >> VTA_UOP_O2) & 1;
+            if (op2) {
+              static uint64_t nr = 0;
+              static bool reg = [] { atexit([] { fprintf(stderr, "EVTA sim: O2 reset steps %llu\n", (unsigned long long)nr); }); return true; }();
+              (void)reg;
+              nr++;
             }
+            //#### JO added (2026-12-09): bias reset: acc[dst] = acc[src] (src in acc, in the half written; out as a GEMM step)
+            uint32_t src_idx = uop_ptr->src_idx + y * op->src_factor_out + x * op->src_factor_in;
+            for (uint32_t half = 0; half < (op2 ? 2u : 1u); half++) {
+            if (op2) acc_idx = (acc_idx & ~VTA_ACC_HALF) | (half ? VTA_ACC_HALF : 0);
+            if (op2) src_idx = (src_idx & ~VTA_ACC_HALF) | (half ? VTA_ACC_HALF : 0);
+            BitPacker<VTA_ACC_WIDTH> acc(acc_.BeginPtr(acc_idx));
+            BitPacker<VTA_ACC_WIDTH> bsrc(acc_.BeginPtr(src_idx & (VTA_ACC_BUFF_DEPTH - 1)));
+            for (uint32_t i = 0; i < VTA_BATCH * VTA_BLOCK_OUT; ++i) {
+              const int32_t v = op->bias_reset ? (int32_t)bsrc.GetSigned(i) : 0;
+              acc.SetSigned(i, v);
+              //out_[acc_idx][i] = 0;   //#### JO added (2026-11-14)
+              out_[acc_idx][i] = op->bias_reset ? vta_alu_ref::requant(v, (int8_t)(v & 255), op->rq_en, (int)op->rq_round,
+                                                                       (int)op->rq_shift, (int)op->rq_lo, (int)op->rq_hi) : 0;
+            }
+            }   //#### JO: half (2026-12-09)
           }
         }
       }

@@ -181,6 +181,15 @@ class UopKernel {
     b = (b & ~m) | (1ull << VTA_UOP_O2) | ((uint64_t)wgt2_index << VTA_UOP_WGT2_0 & m);
     memcpy(&seq_.back(), &b, sizeof b);
   }
+  //#### JO added (2026-12-09, docs/evta_gemm_32x32.md §7): a reset (reset_out 1) or bias reset (2) step of both acc halves (bitstreams
+  //#### "_o2"): uop bit VTA_UOP_O2; gemm_sa writes acc[dst] and acc[dst | VTA_ACC_HALF], a bias reset from src in each half
+  void PushResetO2(uint32_t reset_out, uint32_t dst_index, uint32_t src_index) {
+    Push(0, reset_out, dst_index, src_index, 0, 0, 0, 0);
+    uint64_t b;
+    memcpy(&b, &seq_.back(), sizeof b);
+    b |= 1ull << VTA_UOP_O2;
+    memcpy(&seq_.back(), &b, sizeof b);
+  }
   //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.8): a paired step of a 32 x 16 GEMM (bitstreams "_k2"): uop bit VTA_UOP_K2,
   //#### wgt2 in bits VTA_UOP_WGT2_0.. (the instruction's wgt offsets apply to both)
   void PushK2(uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index) {

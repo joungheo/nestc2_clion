@@ -26,7 +26,7 @@ EVTA 1개의 16 × 16 GEMM(256 MAC / GEMM 클럭)을 32 × 16(K2), 32 × 32(2b)�
 | **2b** | + tready 고침 | **403.1 / 579.4** | **2,048** | **8.97** | **single 기본**, 태그 `hw-single-o2pkh-261208` |
 | 2b + DW2 | + depthwise 블록 둘 / step(창 장치 둘) | 373.3 / 536.6 | 2,048 | 9.44 | 시험판(보관), §6 |
 
-- 단계: §1 추정 → §2 K2 → §3 O2 설계와 2a → §4 2b → §5 vtalib → §6 DW2. 기호 K2 / 2b는 이 문서와 모델 문서([resnet18_optimization.md](resnet18_optimization.md) §5.2, [mobilenetv2_optimization.md](mobilenetv2_optimization.md) §7, [deit_optimization.md](deit_optimization.md) §8)에서 같은 뜻이다.
+- 단계: §1 추정 → §2 K2 → §3 O2 설계와 2a → §4 2b → §5 vtalib → §6 DW2 → §7 reset 한 step. 기호 K2 / 2b는 이 문서와 모델 문서([resnet18_optimization.md](resnet18_optimization.md) §5.2, [mobilenetv2_optimization.md](mobilenetv2_optimization.md) §7, [deit_optimization.md](deit_optimization.md) §8)에서 같은 뜻이다.
 
 ## 1. 생각과 추정 (2026-12-06 / 07)
 
@@ -510,9 +510,37 @@ EVTA 1개의 16 × 16 GEMM(256 MAC / GEMM 클럭)을 32 × 16(K2), 32 × 32(2b)�
   - 클럭이 7 % 낮아 2b 판(DW2 없음, 403 / 580)과 견주면 MobileNetV2Tf −0.04 ms뿐이고 Resnet 계열은 +4–5 %다. 403 / 580에서 맞추지 않으면 기본으로 쓸 이유가 없다.
   - 남은 dw GEMM step 476k 중 약 160k가 bias reset이다(§7).
 
-## 7. 다음
+## 7. vtalib: reset / bias reset의 두 반쪽을 한 step에 (2026-12-09)
 
-- **bias reset 반쪽 둘을 한 step에:** 2b에서 reset / bias reset은 반쪽마다 uop 하나(§5)라 step이 줄지 않는다. 두 반쪽을 한 step에 쓰면 MobileNetV2Tf depthwise의 약 160k step(약 0.3 ms)과 다른 conv의 reset step이 준다.
+- **왜:** §5의 반쪽 합치기는 reset과 bias reset을 명령 하나로 만들었지만, 명령 안에서 uop을 반쪽마다 하나씩(둘) 냈다. 그래서 GEMM step 수는 그대로였다. DW2 뒤 MobileNetV2Tf depthwise의 GEMM step 476k 중 약 160k가 이 reset이었다(§6.4).
+- **하드웨어는 그대로다.** `gemm_sa`는 O2 bit가 있는 uop이면 reset / bias reset도 두 반쪽(acc[dst], acc[dst + 2,048])에 한 step에 쓴다. bias reset은 반쪽마다 자기 반쪽의 src(bias entry)를 읽는다(§3, `tb_gemm_sa_o2`가 이미 시험하던 경우). vtalib이 그 uop을 쓰지 않았을 뿐이다.
+- **바꾼 것**(vtalib-systolic):
+  - `VTAUopPushResetO2(reset_out, dst, src)`(UopKernel `PushResetO2`): reset(1) / bias reset(2) uop에 O2 bit를 세운다.
+  - `HalfSpec.r`: `conv_kernel`이 두 반쪽의 커널 수가 같을 때(o2m) reset / bias reset 묶음(`reset_acc`, `bias_reset_acc`)을 O2 uop 하나로 낸다. `EVTA_O2_RESET=0`이면 전처럼 반쪽마다 uop 하나.
+  - 시뮬레이터: bias reset(`VTAGemInsn.bias_reset`, acc[dst] = acc[src])과 O2 reset을 넣었다. 전에는 시뮬레이터에 bias reset이 없어 PC에서 시험할 수 없었다(`reset_reg`가 1 bit라 2가 0이 되었다).
+- **시험:** 시뮬레이터 `run_dw_test.sh`(bias reset 끔 / 켬 × O2 reset 끔 / 켬, 15모양 모두 CPU와 같음), `run_o2_test.sh`(bias reset 끔 / 켬, 11 conv hash 같음), MobileNetV2Tf bundle 전체(bias reset + O2 reset 대 둘 다 끔: dump 208개 0 differ, 282). 보드: 2b 판과 DW2 d1 판 모두 7개 모델 dump 1,267개가 K2 판 + `EVTA_WCLIP=1`과 같다.
+- **1장 ms**(`EVTA_O2_RESET` 끔 → 켬, 네 구성 번갈아 2번 평균):
+
+| 모델 | 2b 판 403 / 580<br>끔 | **켬** | 차이 | DW2 d1 판 373 / 537<br>끔 | **켬** | 차이 |
+|---|---|---|---|---|---|---|
+| Resnet18 | 8.973 | **8.933** | −0.4 % | 9.440 | **9.392** | −0.5 % |
+| Resnet50 | 22.432 | **21.905** | −2.3 % | 23.433 | **22.886** | −2.3 % |
+| Resnet50Tv | 21.794 | **21.276** | −2.4 % | 22.745 | **22.191** | −2.4 % |
+| VGG16 CIFAR-10 | 4.048 | **4.048** | 0 | 4.159 | **4.156** | 0 |
+| MobileNetV2 | 7.162 | **7.097** | −0.9 % | 7.103 | **6.962** | −2.0 % |
+| MobileNetV2Tf | 7.179 | **7.114** | −0.9 % | 7.145 | **6.986** | −2.2 % |
+| DeiT-tiny | 70.186 | **70.048** | −0.2 % | 70.353 | **70.148** | −0.3 % |
+
+  - VGG16 2b 끔은 두 번 중 한 번이 4.137로 튀어 1회차 값(4.048)을 적었다.
+  - top-1: 출력이 같다(dump 같음).
+- **GEMM step**(2b 판, `EVTA_REPLAY_LOG=2`의 run을 모두 더함; 같은 장 수): MobileNetV2Tf −3.0 %, Resnet50Tv −5.7 %, Resnet18 −1.1 %. Resnet50Tv는 장당 약 0.33M step(579.4 MHz에서 0.56 ms)이 줄었고, 잰 시간은 −0.52 ms다.
+- **읽은 것:**
+  - Resnet50 / Tv가 가장 많이 준다(−0.52 ms). 1 × 1 conv가 많아 tile마다 reset step이 GEMM step에 견주어 크다(입력 블록이 적은 conv에서 reset이 GEMM의 몇 분의 일).
+  - MobileNetV2는 DW2 판에서 더 준다(−0.15 ms). DW2가 depthwise를 두 반쪽에 나누어 o2m이 되는 층이 많아진다.
+  - 이제 DW2 d1 판의 MobileNetV2Tf(6.986 ms)가 2b 판(7.114 ms)보다 0.13 ms 빠르다. 그래도 Resnet 계열은 d1이 4 % 느리다(클럭).
+
+## 8. 다음
+
 - **DW2를 403 / 580에서:** 다른 빌드 전략이나 RTL 레지스터. 맞으면 2b 대신 기본으로.
-- **9탭 한 step:** DW2와 reset 결과를 보고 정한다(MobileNetV2Tf GEMM 하한 기준 약 −0.3 ms 추정).
+- **9탭 한 step:** DW2와 reset 결과(§6, §7)를 보고 정한다(MobileNetV2Tf GEMM 하한 기준 약 −0.3 ms 추정).
 - multi4에 K2는 넣지 않는다. K2 EVTA 하나가 DSP 589개인데, row Y219 아래 DSP는 1,044개, 위는 1,440개뿐이다. 2 + 2개(아래 1,178)도, 1 + 3개(위 1,767)도 넘친다(2026-12-07).

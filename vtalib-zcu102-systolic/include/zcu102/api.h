@@ -71,6 +71,7 @@ void VTAUopPushO2(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, 
 void VTAMarkWgtClipped(const void *buf);   //#### JO added (2026-12-08): a whole wgt buffer already clipped (-128 -> -127)
 void VTAUopPushDw(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t emit);   //#### JO added (2026-11-24)
 void VTAUopPushDwO2(VTACommandHandle cmd, uint32_t dst_index, uint32_t src_index, uint32_t wgt_index, uint32_t wgt2_index, uint32_t emit);   //#### JO added (2026-12-09, DW2)
+void VTAUopPushResetO2(VTACommandHandle cmd, uint32_t reset_out, uint32_t dst_index, uint32_t src_index);   //#### JO added (2026-12-09)
 
 void VTAUopLoopBegin(uint32_t extent,
                      uint32_t dst_factor,
