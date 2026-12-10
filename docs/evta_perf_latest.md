@@ -109,6 +109,22 @@ multi4 g2b(지금 `SYS_BIN`)에서 copy들이 추론마다 서로 기다리는�
 - 계산은 그대로라 분류 결과가 같고 틀린 장은 0이다. top-1은 위 표와 같다.
 - VGG16은 1장이 짧아(copy 6 ms) 매 장 가장 느린 copy를 기다리는 몫이 컸다.
 - 위의 12-07 g2b 값은 barrier다. 그 뒤 실행 파일을 지금 vtalib으로 다시 빌드한 몫도 barrier 열에 들어 있다(Resnet50Tv 79.9 → 80.6).
+- 그 뒤 multi4 bundle을 g2b에서 찾은 schedule로 다시 만들었다(model-compiler `-vta-sched-multi`, [resnet50_optimization.md](resnet50_optimization.md) §6.3; 각자, 100장, 번갈아 3번): Resnet50Tv 81.9 → **83.4**, Resnet50 80.9 → **82.6**, Resnet18 218.0 → **220.3** fps. conv dump는 같다.
+
+ALU rq 결과를 acc에도 쓰는 판 `_rqa`(2026-12-10, [evta_alu_rqacc.md](evta_alu_rqacc.md); residual conv의 conv requantize 3단계 → 1단계, conv dump는 모두 기본판과 같음):
+
+| 모델 | multi4 g2b<br>4개 fps | multi4 `_rqa`<br>360 / 495, HP 282<br>4개 fps | single 2b<br>1장 ms | single `_rqa`<br>398 / 572<br>1장 ms |
+|---|---|---|---|---|
+| Resnet50Tv | 83.2 | **84.8** | 18.80 | **17.22** |
+| Resnet50 | 82.6 | **84.0** | 19.37 | **17.80** |
+| Resnet18 | 220.4 | **222.3** | 7.72 | **7.54** |
+| VGG16 CIFAR-10 | 651.0 | 639.5 | 2.70 | 2.72 |
+| MobileNetV2 | 365.3 | 364.9 | 6.22 | 6.18 |
+| MobileNetV2Tf | 361.7 | 362.4 | 6.22 | 6.18 |
+| DeiT-tiny | 48.2 | 48.3 | 68.75 | 68.75 |
+
+- 번갈아 3번(multi4, Resnet 계열 100장 / 나머지 25장) / 2번(single) 평균. single 1장 ms는 `THROUGHPUT 1`(2번째 run부터). 클럭당 MAC은 둘 다 2,048(밖 클럭 기준).
+- multi4 `_rqa`는 HP 클럭이 281.7 MHz(g2b 313)라 VGG16이 느리다. 2026-12-10부터 single / multi4 `SYS_BIN` 기본은 이 두 `_rqa` 판이다.
 
 single 32 × 16 GEMM(2026-12-07, [evta_gemm_32x32.md](evta_gemm_32x32.md) §2; `..._sa_amul_dw_2clka9_dma2_w2_363mhz_g522_k2_rq.bin`, EVTA 363.4 / GEMM 522.2 MHz, 실행 파일 `_pcsysk2`; 1장 ms, B와 번갈아 2번):
 

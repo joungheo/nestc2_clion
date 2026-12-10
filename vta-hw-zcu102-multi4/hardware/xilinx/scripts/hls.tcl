@@ -66,6 +66,10 @@ if {[info exists ::env(VTA_ALUX_NOIMM)] && $::env(VTA_ALUX_NOIMM) eq "1"} {
 if {[info exists ::env(VTA_ALU_MUL)] && $::env(VTA_ALU_MUL) eq "1"} {
     append cflags " -DVTA_ALU_MUL"
 }
+#### JO added (2026-12-10): Makefile RQACC=1 -> the ALU imm loop writes the requantized int8 into acc with rq_acc (vta.cc VTA_RQ_ACC, "_rqa")
+if {[info exists ::env(VTA_RQ_ACC)] && $::env(VTA_RQ_ACC) eq "1"} {
+    append cflags " -DVTA_RQ_ACC"
+}
 #### JO added (2026-11-23): Makefile ALUBC=1 -> broadcast vector ops in the imm loop (vta.cc VTA_ALU_BC, "_bc")
 if {[info exists ::env(VTA_ALU_BC)] && $::env(VTA_ALU_BC) eq "1"} {
     append cflags " -DVTA_ALU_BC"

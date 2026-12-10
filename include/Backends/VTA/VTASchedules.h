@@ -215,3 +215,26 @@ convTune.ConvolutionTune_.push_back({1, 14, 14, 576, 0, 3, 3, 576, 1, 1, 2, 14, 
 //#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 7, 7
 convTune.ConvolutionTune_.push_back({1, 14, 14, 576, 0, 3, 3, 576, 2, 0, 1, 7, 7});
 convTune.ConvolutionTune_.push_back({1, 7, 7, 960, 0, 3, 3, 960, 1, 1, 2, 7, 7});
+
+//#### JO added (2026-12-09): the multi-EVTA bundles (model-compiler -vta-sched-multi, gen_multi4_bundles.sh): these entries
+//#### come first (the first match is taken). Found with sched_search.py with 4 copies at once on the multi4 g2b bitstream
+//#### (..._4evta_sa_amul_dw_2clka9_dma2_360mhz_g495_bn_hp313_rq.bin, 16 x 16 GEMM, buffers 16_15_18_17), where the single
+//#### list (found on the 32 x 32 GEMM 2b / the 2-clock B with the single buffers) is not the fastest (docs/resnet50_optimization.md 6.3).
+if (vtaSchedMulti) {
+  static const ConvolutionTuneElement multiTune[] = {
+      // inputN, inputH, inputW, inputC, filterN, filterH, filterW, filterC, stride, pad, nVirtualThread, tileHSize, tileWSize
+      // Resnet50 (torchvision and Caffe2; the 3 x 3 56 x 56 x 64 one is Resnet18's too), 4 copies of MultiEVTAResnet50TvTest each on
+      // its own: 82.2 -> 83.6 fps against the bundles of 11-26 (VTASchedules.h of 11-22 / 24), the single list 83.0
+      // conv0 pack: 1, 16, 28 was 0.6 % faster at run time (EVTA_SCHED), but its input tile (16 + 3) x 28 x 3 blocks does not fit
+      // the 1024 entries getConv0Pack asks for (the zero-filled conv then); 1, 8, 28 (as fast: 2.704 against 2.687 ms) fits
+      {1, 115, 112, 48, 64, 4, 1, 48, 1, 0, 1, 8, 28},      // = single
+      {1, 56, 56, 64, 64, 3, 3, 64, 1, 1, 2, 7, 28},        // single 2, 28, 28
+      {1, 56, 56, 64, 256, 1, 1, 64, 1, 0, 2, 4, 28},       // = single
+      {1, 56, 56, 256, 128, 1, 1, 256, 1, 0, 2, 8, 28},     // single 2, 14, 14
+      {1, 28, 28, 128, 512, 1, 1, 128, 1, 0, 2, 28, 7},     // single 2, 2, 28
+      {1, 56, 56, 256, 512, 1, 1, 256, 2, 0, 2, 4, 28},     // single 2, 2, 28
+      {1, 28, 28, 128, 128, 3, 3, 128, 1, 1, 2, 28, 28},    // = single
+      {1, 28, 28, 512, 256, 1, 1, 512, 1, 0, 2, 14, 7},     // = single
+  };
+  convTune.ConvolutionTune_.insert(convTune.ConvolutionTune_.begin(), std::begin(multiTune), std::end(multiTune));
+}

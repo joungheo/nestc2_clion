@@ -510,7 +510,12 @@ typedef struct {
   //#### JO changed (2026-11-15): bit 4 of the operation (16-31; 0 on older bitstreams' instructions)
   //uint64_t pad_0          : 5;
   uint64_t alu_op_ext2    : 1;
-  uint64_t pad_0          : 4;
+  //#### JO added (2026-12-10, bitstreams "_rqa", Makefile RQACC=1): with rq_en and an immediate, the requantized int8 (the
+  //#### value written to out) is also written to acc, sign-extended, instead of the 32-bit result: a conv's requantize in acc
+  //#### (SHR, MAX, MIN) in one instruction (vtalib VTARequantAcc; docs/evta_alu_rqacc.md)
+  //uint64_t pad_0          : 4;
+  uint64_t rq_acc         : 1;
+  uint64_t pad_0          : 3;
   uint64_t pad_1          : 64;
 } VTAAluInsn;
 

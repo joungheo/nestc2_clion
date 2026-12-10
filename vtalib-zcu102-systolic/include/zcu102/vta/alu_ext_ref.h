@@ -123,6 +123,9 @@ void run(const Insn &insn, const Uop *uops, int32_t (*acc)[kLanes], int8_t (*out
           if (insn.lut_en)
             o = (int8_t)T[(uint8_t)o];
           out[d][b] = o;
+          //#### JO added (2026-12-10, "_rqa"): rq_acc with rq_en on an imm op: the requantized int8 into acc too
+          if (insn.rq_acc && insn.rq_en && insn.use_imm)
+            D[b] = o;
         }
       }
       dst_in += insn.dst_factor_in;

@@ -45,6 +45,13 @@ if {[info exists ::env(VTA_CONTAIN)] && $::env(VTA_CONTAIN) ne "" && $::env(VTA_
   puts "CHK pb_lo: [llength $c] cells: $c"
   foreach pb [get_pblocks -quiet {pb_evta_0 pb_evta_1 pb_evta_2 pb_evta_3 pb_hpslice pb_lo}] { set_property CONTAIN_ROUTING true $pb; puts "CHK contain $pb [get_property GRID_RANGES $pb]" }
 }
+#### JO added (2026-12-10): VTA_INCR_REF=<routed dcp> (relative to build/y219) places and routes incrementally from that design
+#### (cells / nets with the same names keep their sites / routes): a small change (multi4 _rqa: the ALU imm loop of compute_*)
+#### starts from a build that met timing and passed row Y219 (e.g. routed_mg2b.dcp or rs_mg2b.dcp) instead of a new placement
+if {[info exists ::env(VTA_INCR_REF)] && $::env(VTA_INCR_REF) ne ""} {
+  read_checkpoint -incremental $::env(VTA_INCR_REF)
+  puts "CHK incremental from $::env(VTA_INCR_REF)"
+}
 #### JO changed (2026-11-04): VTA_PLACE_DIRECTIVE picks another placer directive (multi4 rq missed 400 MHz by 7 ps with Explore)
 #place_design -directive Explore
 place_design -directive [expr {[info exists ::env(VTA_PLACE_DIRECTIVE)] && $::env(VTA_PLACE_DIRECTIVE) ne "" ? $::env(VTA_PLACE_DIRECTIVE) : "Explore"}]

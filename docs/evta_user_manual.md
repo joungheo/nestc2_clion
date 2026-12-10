@@ -327,6 +327,10 @@ sudo cp /home/xilinx/JO/npuprg/bit/<목적>_<YYMMDD>/vtahw_<dir>.bin /lib/firmwa
   - single `..._16_16_19_18_sa_alux3_dw_387mhz_rq.bin`(11-26): `_alux3` + `_dw`(sa_dw 입력 등록 고친 판), 387.5 MHz. MobileNetV2 / Tf 13.05 → 11.7 ms, 다른 모델은
     클럭 때문에 1–3 % 느려 single 기본은 `_alux3` 그대로. [evta_perf_latest.md](evta_perf_latest.md) §3.
   - 이름 조각(`_amul`, `_amul_bc`, `_rq2`, `_hp322` …)의 뜻: [evta_isa_ext.md](evta_isa_ext.md) §5 "bitstream 이름 읽는 법".
+- **ALU rq 결과를 acc에도 `_rqa` (2026-12-10, [evta_alu_rqacc.md](evta_alu_rqacc.md)):** Makefile `RQACC=1`(ALUMUL=1 필요), vtalib `EVTA_RQ_ACC`. 출력은 이전 기본판과 byte 단위로 같다. **2026-12-10부터 single / multi4 `SYS_BIN` 기본이다.**
+  - single `..._16_16_19_18_sa_amul_dw_rqa_2clka9_dma2_w2_398mhz_g572_bn_k2_o2pkh_rq.bin`(2b + `_rqa`, 398.1 / 572.3 MHz): Resnet50Tv 1장 18.80 → 17.22 ms.
+  - multi4 `..._4evta_sa_amul_dw_rqa_2clka9_dma2_360mhz_g495_bn_hp282_rq.bin`(g2b + `_rqa`, HP 281.7 MHz): Resnet50Tv 4개 동시 83.2 → 84.8 fps(693 GOPS), VGG16 651 → 640 fps.
+  - multi4는 Y219 행 때문에 opt dcp 하나로 배치 지시어만 바꿔 여러 갈래를 돌려 골랐다(`run_flow.sh`의 `VTA_PLACE_DIRECTIVE`, `RW_XMX`; incremental `VTA_INCR_REF=<routed dcp>`; 배선 뒤 phys_opt `route_s.tcl <in> <out> opt`).
 - **RTL DMA (2026-11-30 ~ 12-02, [evta_dma.md](evta_dma.md)):** single `..._sa_alux3_dma_400mhz_rq.bin`(load만), `..._sa_alux3_dma2_400mhz_rq.bin`(load + store; Resnet50 59.29 → 54.75 ms).
   single 기본은 아직 `_alux3`다. multi4는 2026-12-02부터 `..._4evta_sa_amul_dw_dma2_396mhz_hp333_rq.bin`이 기본이다(395.8 MHz, HP 333 MHz; vtalib-systolic의 HP 포트 QoS와 짝, §8).
 - **GEMM 4배 (2026-12-02, [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §10):** single `..._sa_alux3_p2c2_dma2_333mhz_rq.bin`. Resnet18 22.92 → 12.24 ms, DeiT 34.42 → 39.00 ms. 기본은 아니다(`BIN=`). DWU + `_amul` 판 `..._sa_amul_dw_p2c2_dma2_392mhz_rq.bin`(391.7 MHz, §11): Resnet18 11.05, MobileNetV2Tf 11.08 ms, DeiT는 ALU 확장이 없어 74.5 ms.
@@ -412,7 +416,7 @@ vtaMxnetResnet18Bundle                   OK     6s
 | CNN 네 모델을 여러 그림의 profile로 | `vtabundles_xcmpl/gen_calib_bundle.sh <Dir> <그림 목록 \| profile.yaml[.gz]> [model-compiler 옵션]` (`BINS=2048` histogram 칸; `OUT=<dir>` bundle을 그 dir에; DPU 비교 dir `Resnet50TvTest`, `MobileNetV2TfTest`, `MobileNetV2ValTest`는 KL + `-quantization-pow2-mse=2`가 기본) | `Debug2_remote/vta/bundles/<Dir>/` (`prof.log`, `gen.log`). [evta_accuracy.md](evta_accuracy.md) §6, §7 |
 | torchvision ResNet-50 ONNX | `~/.venvs/onnxeval/bin/python vtabundles_xcmpl/export_tv_resnet50.py Debug2_remote/vta/bundles/Resnet50TvTest/resnet50.onnx` (torch, torchvision 필요) | Caffe2 resnet50.onnx와 입력 / 출력이 같은 ONNX (`Resnet50TvTest`) |
 | TF-slim float MobileNetV2 ONNX | `vta/bundles/MobileNetV2TfTest/CMakeLists.txt` 머리의 curl / `tfl2onnx.py` 두 줄 (tflite, onnx 필요) | `Debug2_remote/vta/bundles/MobileNetV2TfTest/mobilenetv2_tf_f32.onnx` (logits, 1001 클래스) |
-| multi4 copy 4개 | `[MODEL=<onnx>] [PROF=<yaml>] [MCX="<옵션>"] vtabundles_xcmpl/gen_multi4_bundles.sh <Dir> ...` (`MultiEVTAResnet18Test`, `MultiEVTAResnet50Test`, `MultiEVTAVgg16Cifar10Test`, `MultiEVTADeiTTest`, `MultiEVTAMobileNetV2Test`, DPU 비교 `MultiEVTAResnet50TvTest`, `MultiEVTAMobileNetV2TfTest`) | `Debug2_remote/vta/multievta_bundles/<Dir>/` (`gen_<i>.log`). single bundle이 먼저 있어야 한다(모델과 profile을 거기서 읽음) |
+| multi4 copy 4개 | `[MODEL=<onnx>] [PROF=<yaml>] [MCX="<옵션>"] [SCHED_MULTI=0] vtabundles_xcmpl/gen_multi4_bundles.sh <Dir> ...` (`MultiEVTAResnet18Test`, `MultiEVTAResnet50Test`, `MultiEVTAVgg16Cifar10Test`, `MultiEVTADeiTTest`, `MultiEVTAMobileNetV2Test`, DPU 비교 `MultiEVTAResnet50TvTest`, `MultiEVTAMobileNetV2TfTest`) | `Debug2_remote/vta/multievta_bundles/<Dir>/` (`gen_<i>.log`). single bundle이 먼저 있어야 한다(모델과 profile을 거기서 읽음) |
 | model-compiler 다시 빌드 | `Debug2_remote`에서 `make -j16 model-compiler`(PC) / `make -j2 model-compiler`(보드) | VTASave.cpp 등을 바꾼 뒤 |
 
 넣을 것:
@@ -530,6 +534,7 @@ python3 vtabundles_xcmpl/fold_onnx.py deit_tiny.onnx deit_fold.onnx 1,3,224,224
 | `-enable-channelwise-depthwise` (꺼짐, quantizer) | depthwise conv만 채널별 scale로 양자화 | §7.20 |
 | **multi-EVTA** | | |
 | `-index-multi-evta=<mask>` | bundle을 EVTA 하나에 고정(1, 2, 4, 8 → EVTA 0..3) | README |
+| `-vta-sched-multi` (꺼짐) | `VTASchedules.h` 끝의 multi-EVTA 목록(multi4 g2b에서 4개 동시로 찾은 schedule)을 single 목록보다 먼저 쓴다. `gen_multi4_bundles.sh`가 넘긴다(`SCHED_MULTI=0`이면 안 넘김). 2026-12-09 | resnet50 §6.3 |
 
 "§"만 적은 것은 [evta_runtime_compare.md](evta_runtime_compare.md)의 절이다.
 
@@ -1016,6 +1021,7 @@ diff -r /tmp/dumpA /tmp/dumpB && echo same; sudo rm -rf /tmp/dumpA /tmp/dumpB   
 | `MULTI_MASK=<bits>` | 모두 | multi4 Resnet50 / VGG16: 이 copy만 돌린다(copy i = EVTA i) |
 | `MULTI_RUNS`, `MULTI_LOCKSTEP` | 25, 0 | multi-EVTA main의 copy당 추론 수, lockstep(`run_prof.sh -n`, `-l`이 설정) |
 | `MULTI_FREE`, `MULTI_STAGGER_US` | 1, 0 | multi-EVTA main: 1(2026-12-09부터 기본)이면 copy들이 추론마다 기다리지 않고 각자 돈다(DPU의 multi thread 측정과 같음). 0이면 추론마다 barrier(가장 느린 copy가 속도를 정함; 12-09 전의 multi4 숫자). copy i의 출발을 i × us 늦춘다. 2번째 run부터의 처리량을 `THROUGHPUT` 줄로 찍는다(`_sys`로 잴 것; 2026-11-24) |
+| `EVTA_RQ_ACC` | 판 이름(`_rqa`이면 1), 시뮬레이터 1 | vtalib-systolic: 1이면 acc 안의 conv requantize를 ALU SHR 하나 + rq clip + `rq_acc`로(SHR / MAX / MIN 대신, 같은 값). `_rqa` 판에서만 하드웨어가 따른다(2026-12-10, [evta_alu_rqacc.md](evta_alu_rqacc.md)) |
 | `PROF_EXE` | (없음) | `run_prof.sh`: Dir의 run 줄 가운데 그 실행 파일만 돌린다(multi4 Dir의 multivta / singlevta 중 하나) |
 | `PROF_INPUT=<file>` | (없음) | `run_prof.sh`: run 줄의 그림 대신 이 입력을 모든 실행 파일에 준다(예: int8 입력 `<name>.i8`). golden 비교는 하지 않는다(2026-11-25) |
 | `RUN_LIST=<file>` | (없음) | `run_prof.sh`: run 줄(과 bitstream 줄)을 `script/run_all.sh` 대신 이 파일에서 읽는다. 파일에 bitstream 줄이 없으면 `BIN=`을 함께 준다(`ablation_mnv2.sh`, 2026-11-27) |
@@ -1367,6 +1373,7 @@ grep THROUGHPUT hw/MobileNetV2TfTest/sys.log
 - 하드웨어를 새로 만드는 make 옵션:
   - `DWU=1`: 창 장치(`_dw`)
   - `ALUMUL=1`: MUL immediate(`_amul`)
+  - `RQACC=1`: ALU rq 결과를 acc에도(`_rqa`, ALUMUL=1 필요; 2026-12-10)
   - `ALUX=1`: ALU 확장
   - `FREQ=<MHz>`
   - 명령은 §2, 과정은 [evta_dw_hw_report.md](evta_dw_hw_report.md)에 있다.

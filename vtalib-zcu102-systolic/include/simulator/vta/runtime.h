@@ -300,6 +300,9 @@ TVM_DLL int VTAPushALUOp(VTACommandHandle cmdH,
 TVM_DLL int VTADepPush(VTACommandHandle cmd, int from_qid, int to_qid);
 //#### JO added (2026-11-11, ALU extension): as include/zcu102/vta/runtime.h (the simulator applies them to ALU instructions)
 TVM_DLL void VTARequant(VTACommandHandle cmd, int en, int round, int shift, int lo, int hi);
+//#### JO added (2026-12-10, docs/evta_alu_rqacc.md): the ALU instructions with an immediate pushed after this call (and with
+//#### VTARequant on) also write the requantized int8 into acc, sign-extended (rq_acc; only an "_rqa" bitstream does it).
+TVM_DLL void VTARequantAcc(VTACommandHandle cmd, int en);
 TVM_DLL void VTAAluLut(VTACommandHandle cmd, int en);
 
 /*!

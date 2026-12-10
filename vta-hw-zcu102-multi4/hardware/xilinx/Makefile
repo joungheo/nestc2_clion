@@ -92,7 +92,8 @@ ifeq ($(DWU)$(SYSTOLIC),10)
 $(error DWU=1 needs SYSTOLIC=1 (the unit is in gemm_sa))
 endif
 #IP_NAME := $(CONF)_$(NUM_EVTA)evta$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(SYSTOLIC)),_sa)$(if $(filter 1,$(ALUX)),_alux$(if $(filter 1,$(ALUX_STEP1)),1))$(if $(filter 1,$(ALUX_NOIMM)),_ni)$(if $(filter 1,$(ALUMUL)),_amul)$(if $(filter 1,$(ALUBC)),_bc)
-IP_NAME := $(CONF)_$(NUM_EVTA)evta$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(SYSTOLIC)),_sa)$(if $(filter 1,$(ALUX)),_alux$(if $(filter 1,$(ALUX_STEP1)),1))$(if $(filter 1,$(ALUX_NOIMM)),_ni)$(if $(filter 1,$(ALUMUL)),_amul)$(if $(filter 1,$(ALUBC)),_bc)$(if $(filter 1,$(DWU)),_dw)
+#IP_NAME := $(CONF)_$(NUM_EVTA)evta$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(SYSTOLIC)),_sa)$(if $(filter 1,$(ALUX)),_alux$(if $(filter 1,$(ALUX_STEP1)),1))$(if $(filter 1,$(ALUX_NOIMM)),_ni)$(if $(filter 1,$(ALUMUL)),_amul)$(if $(filter 1,$(ALUBC)),_bc)$(if $(filter 1,$(DWU)),_dw)
+IP_NAME := $(CONF)_$(NUM_EVTA)evta$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(SYSTOLIC)),_sa)$(if $(filter 1,$(ALUX)),_alux$(if $(filter 1,$(ALUX_STEP1)),1))$(if $(filter 1,$(ALUX_NOIMM)),_ni)$(if $(filter 1,$(ALUMUL)),_amul)$(if $(filter 1,$(ALUBC)),_bc)$(if $(filter 1,$(DWU)),_dw)$(if $(filter 1,$(RQACC)),_rqa)
 #### JO added (2026-12-01, docs/evta_dma.md): DMA=1 -> the RTL load module of vta-hw-zcu102-systolic (rtl/load_dma.v) in every
 #### EVTA, DMA=2 -> also the RTL store (rtl/store_dma.v); "_dma" / "_dma2" in the Vivado build name (the HLS IPs are the same)
 DMA ?= 0
@@ -152,6 +153,13 @@ export VTA_SYSTOLIC := $(SYSTOLIC)
 export VTA_ALUX := $(ALUX)
 export VTA_ALUX_NOIMM := $(ALUX_NOIMM)
 export VTA_ALU_MUL := $(ALUMUL)
+#### JO added (2026-12-10): RQACC=1 -> vta.cc VTA_RQ_ACC: the ALU imm loop writes the requantized int8 into acc with rq_acc
+#### (a conv's requantize in acc in one instruction; vtalib-systolic VTAHasRqAcc, "_rqa" in the IP name); needs ALUMUL=1
+RQACC ?= 0
+ifeq ($(RQACC)$(ALUMUL),10)
+$(error RQACC=1 needs ALUMUL=1)
+endif
+export VTA_RQ_ACC := $(RQACC)
 export VTA_ALU_BC := $(ALUBC)
 export VTA_DWU := $(DWU)
 export VTA_ALUX_STEP1 := $(ALUX_STEP1)

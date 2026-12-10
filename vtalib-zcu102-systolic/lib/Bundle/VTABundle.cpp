@@ -1009,6 +1009,7 @@ static bool accKeepHit(uint32_t idEVTA, uint32_t thread, int kind, const void *b
 //#### where it is declared); defined in this copy's lib/zcu102/api.cc
 extern "C" void VTARequant(VTACommandHandle cmd, int en, int round, int shift, int lo, int hi);
 extern "C" void VTAAluLut(VTACommandHandle cmd, int en);   //#### JO added (2026-11-11, ALU extension)
+extern "C" void VTARequantAcc(VTACommandHandle cmd, int en);   //#### JO added (2026-12-10, "_rqa")
 //#### JO added (2026-11-04, requantize): the requantize of conv / fc outputs on the write to out (VTARequant, GEMM / ALU rq_*)
 //#### instead of the ALU SHR / MAX / MIN (+ the rounding ADD); only on a bitstream that has it (gemm_sa sa_rmw.v, vta.cc
 //#### alu(), 2026-11-04): "_rq" in the name of the bitstream the run scripts loaded (/tmp/evta_bitstream); EVTA_REQUANT=0|1
@@ -1024,6 +1025,28 @@ static bool evtaRequant() {
       FILE *f = fopen("/tmp/evta_bitstream", "r");
       on = f && fgets(name, sizeof(name), f) && strstr(name, "_rq") && strncmp(name, "FAILED", 6);
       if (f) fclose(f);
+    }
+  }
+  return on;
+}
+//#### JO added (2026-12-10, docs/evta_alu_rqacc.md): the ALU writes the requantized int8 into acc with rq_acc (HLS RQACC=1,
+//#### "_rqa" in the bitstream name; always in the simulator); EVTA_RQ_ACC=0|1 overrides. conv_kernel then does a conv's
+//#### requantize in acc (the epilogues that need the conv's int8 in acc: Resnet's residual adds) as one ALU SHR with the rq
+//#### clip [lo0, hi0] instead of SHR, MAX, MIN (the same values)
+static bool evtaRqAcc() {
+  static int on = -1;
+  if (on < 0) {
+    const char *e = getenv("EVTA_RQ_ACC");
+    if (e && *e) on = atoi(e) > 0;
+    else {
+#if (NESTC_USE_VTASIM)
+      on = 1;
+#else
+      char name[256] = {0};
+      FILE *f = fopen("/tmp/evta_bitstream", "r");
+      on = f && fgets(name, sizeof(name), f) && strstr(name, "_rqa") && strncmp(name, "FAILED", 6);
+      if (f) fclose(f);
+#endif
     }
   }
   return on;
@@ -2374,6 +2397,15 @@ void conv_kernel(uint32_t sizeOutTileH,
           pushAlu(vtaCmdH, idEVTA, outputSramBaseAddr, outputSramBaseAddr, T * nFh, RES_ALU_MAX, 1, dw->lo);
           pushAlu(vtaCmdH, idEVTA, outputSramBaseAddr, outputSramBaseAddr, T * nFh, RES_ALU_MIN, 1, dw->hi);
         }
+      } else
+      //#### JO added (2026-12-10, "_rqa"): the requantize in acc as one ALU SHR whose rq clip [lo0, hi0] also goes to acc
+      //#### (rq_acc): clip(acc >> shift, lo0, hi0), the value of the SHR / MAX / MIN below
+      if (!rqConv && !rqPool && rqOn && evtaRqAcc()) {
+        VTARequant(vtaCmdH, 1, 0, 0, lo0, hi0);
+        VTARequantAcc(vtaCmdH, 1);
+        pushAlu(vtaCmdH, idEVTA, outputSramBaseAddr, outputSramBaseAddr, KS * nFh, RES_ALU_SHR, 1, (int)shift);
+        VTARequantAcc(vtaCmdH, 0);
+        VTARequant(vtaCmdH, 0, 0, 0, 0, 0);
       } else
       //#### JO added (2026-11-04, requantize): no SHR / MAX / MIN when the out write requantizes
       if (!rqConv && !rqPool) {

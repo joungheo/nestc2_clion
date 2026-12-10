@@ -238,6 +238,9 @@ class CommandQueue {
   //#### JO added (2026-11-04, requantize): rq_* of the GEMM / ALU instructions pushed from now on (VTARequant)
   struct Requant { bool en = false; int round = 0, shift = 0, lo = -128, hi = 127; };
   Requant rq_;
+  //#### JO added (2026-12-10, "_rqa"): rq_acc of the ALU instructions pushed from now on (VTARequantAcc)
+  bool rq_acc_ = false;
+  void SetRequantAcc(int en) { rq_acc_ = en != 0; }
   void SetRequant(int en, int round, int shift, int lo, int hi) {
     rq_.en = en != 0; rq_.round = round; rq_.shift = shift; rq_.lo = lo; rq_.hi = hi;
   }
@@ -763,6 +766,7 @@ class CommandQueue {
                 (unsigned)x->src_factor_in, VTA_ALU_FULL_OP(*x), (int)x->use_imm, (int)x->imm);   //#### JO changed (2026-11-11): full op
         if (x->rq_en) fprintf(fp, " rq %d %d %d %d", (int)x->rq_round, (int)x->rq_shift, (int)x->rq_lo, (int)x->rq_hi);
         if (x->lut_en) fprintf(fp, " lut");   //#### JO added (2026-11-11)
+        if (x->rq_acc) fprintf(fp, " rqacc");   //#### JO added (2026-12-10)
       }
       fputc('\n', fp);
     }
@@ -1163,6 +1167,7 @@ class CommandQueue {
     insn->use_imm = kernel->use_imm_;
     insn->imm = kernel->imm_val_;
     ApplyRequant(insn);   //#### JO added (2026-11-04)
+    insn->rq_acc = rq_.en && rq_acc_;   //#### JO added (2026-12-10)
     const std::vector<UopKernel::LoopEntry> &loop = kernel->loop();
     if (loop.size() == 0) {
       insn->iter_out = 1;

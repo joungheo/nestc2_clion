@@ -1,24 +1,24 @@
-# Resnet50 최적화: DPU S와 같은 MAC 수로 DPU S를 넘은 처리량
+# Resnet50 최적화: DPU S와 같은 MAC 수로 DPU S보다 5 % 넘게
 
 <style>table { border-collapse: collapse; } th, td { border: 1px solid #888; padding: 3px 6px; }</style>
 
 ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet50 1장을 줄인 과정이다.
 - **처음:** 160.3 ms(systolic 400 MHz, 1코어, Caffe2 Resnet50)였다.
 - **소프트웨어(11-05 ~ 11-26):** 62.3 ms가 됐다.
-- **하드웨어로 GEMM을 키운 뒤(12-01 ~ 12-09):** **21.9 ms**(Caffe2), DPU와 같은 float 모델인 torchvision Resnet50(`Resnet50TvTest`)은 **21.28 ms**(47.0 fps)다.
-- **EVTA 4개:** **81.6 fps(667 GOPS)**다. 같은 ZCU102의 AMD DPU S(B4096 1개, 79.92 fps)보다 2 % 많다(같은 MAC 수).
+- **하드웨어로 GEMM을 키운 뒤(12-01 ~ 12-10):** **20.4 ms**(Caffe2), DPU와 같은 float 모델인 torchvision Resnet50(`Resnet50TvTest`)은 **19.70 ms**(50.8 fps)다.
+- **EVTA 4개:** **84.8 fps(693 GOPS)**다. 같은 ZCU102의 AMD DPU S(B4096 1개, 79.92 fps, 655.3 GOPS)보다 연산 속도가 5.8 % 많다(같은 MAC 수).
 
 단계마다 왜 바꿨는지, 어떻게 바꿨는지, 얼마나 줄었는지, 어떻게 검증했는지를 적었다.
 
-## 목표와 지금 결과: DPU S를 2 % 넘었고, 5 %는 아직이다
+## 목표와 지금 결과: 세 목표를 모두 이뤘다
 
 **우리 목표는 세 가지다.** 이 문서에서는 "600 GOPS를 넘는 DPU S 모델"에 맞춰 다시 적었다.
 1. **호환 모델 1개 이상.** AMD Model Zoo의 ZCU102 표에서 DPU S가 600 GOPS를 넘는 모델 가운데, 같은 float 모델을 우리 스택에서 돌리는 것이 1개 이상이어야 한다.
    - 표에는 ZCU102 값이 있는 모델이 122개 있고, 그중 52개가 600 GOPS를 넘는다([evta_dpu_compare.md](evta_dpu_compare.md) §2, `docs/ref/performance/DPU_AMD/dpu_3.0_performance_tops_0.6.xlsx`).
    - 우리가 같은 float 모델을 돌리는 것은 ResNet50(`pt_resnet50_imagenet_224_224_8.2G`, DPU S 655 GOPS) **1개**다.
    - 표의 MobileNetV2는 163 GOPS라 600 GOPS 아래이고, Resnet18 / VGG16 CIFAR-10 / DeiT-tiny는 표에 없다.
-2. **속도: Resnet50 653 GOPS보다 5 % 이상.** 653 GOPS(79.9 fps)는 copy들이 추론마다 서로 기다리던 때의 값이다. 지금 EVTA 4개 **667 GOPS**(81.6 fps, +2.1 %)다. 목표는 **686 GOPS**(83.9 fps)이고 아직 못 했다. fps도 함께 적는다.
-3. **같은 ZCU102의 DPU S보다 연산 속도 5 % 이상.** 지금 81.6 대 79.92 fps(102 %)다. 목표는 84.0 fps(687 GOPS)이고 **아직 못 했다**(§8).
+2. **속도: DPU S 연산 속도의 105 % = 689 GOPS 이상.** DPU S는 79.92 fps × 8.2 GOP = 655.3 GOPS이고, 그 105 %는 688.1 GOPS라 목표를 **689 GOPS**로 잡았다(2026-12-10; 그 전에는 우리 653 GOPS의 105 % = 686 GOPS로 적었다). 우리 GOPS는 bundle 연산량 8.178 GOP로 세므로 84.25 fps, copy 하나 47.48 ms다. 지금 EVTA 4개 **693 GOPS**(84.8 fps)로 **이뤘다**(DPU S의 105.8 %). fps도 함께 적는다.
+3. **같은 ZCU102의 DPU S보다 fps 5 % 이상.** 84.8 대 79.92 fps(106.1 %)로 **이뤘다**.
 
 | 시점 | EVTA ×1<br>1장 ms | EVTA ×1<br>fps | EVTA ×4<br>fps | **EVTA ×4<br>GOPS** | DPU S 대비<br>fps % | top-1 float → int8<br>% (%p) |
 |---|---|---|---|---|---|---|
@@ -28,18 +28,20 @@ ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet50 1장을 줄인 과정
 | RTL load / store DMA<br>(multi4 + HP 포트 QoS) | 54.22 | 18.4 | 70.1 | 573 | 88 | 같음 |
 | GEMM 두 클럭, 비동기 다리<br>(B, multi4 g2a) | 41.34 | 24.2 | 74.1 | 606 | 93 | 같음 |
 | 32 × 32 GEMM<br>single 2b,<br>multi4 g2b(ring 좁힘) | 21.28 | 47.0 | 79.9 | 653 | 100 | ×4 같음<br>×1 val 10,000장<br>75.54 → 75.50 |
-| **지금**<br>multi4 copy들이 각자 돎<br>(지금 vtalib으로 다시 빌드) | **21.28** | **47.0** | **81.6** | **667** | **102** | 같음 |
+| multi4 copy들이 각자 돎<br>(지금 vtalib으로 다시 빌드) | 21.28 | 47.0 | 81.6 | 667 | 102 | 같음 |
+| multi4 bundle을<br>g2b에서 찾은 schedule로 | 21.28 | 47.0 | 83.4 | 682 | 104 | 같음 |
+| **지금**<br>ALU rq 결과를 acc에도(`_rqa`):<br>conv requantize 3단계 → 1단계 | **19.70** | **50.8** | **84.8** | **693** | **106** | 같음 |
 
 - **열:** EVTA ×1 = EVTA 1개, OMP 1, 1장씩. EVTA ×4 = EVTA 4개에 bundle copy 4개를 동시에 돌린 처리량이다. GOPS = 8.178 GOP × fps. DPU S의 GOPS는 표의 8.2 GOP × 79.92 fps다. 모델은 `Resnet50TvTest`(torchvision `IMAGENET1K_V1`, DPU `pt_resnet50`의 float 모델)이다.
 - **top-1:** ImageNet val 50,000장. 속도 단계는 모두 EVTA conv 출력이 byte 단위로 같아 76.15 → 75.29 %가 그대로다. single 2b만 weight −128을 −127로 잘라 출력이 바뀐다. 그래서 val 앞 10,000장에서 K2 판(자르지 않음)과 견줬다(75.54 → 75.50 %, 50,000장은 안 잼).
 - **같은 MAC 수다.** DPU S는 데이터 클럭(281 MHz)마다 2,048 MAC다. 우리 EVTA ×4 g2b는 밖 클럭마다 4 × 512 = 2,048 MAC, EVTA ×1 2b도 2,048 MAC다(GEMM 클럭을 밖의 2배로 셈, §5).
 
 **강조할 점**
-- **처리량은 같은 MAC 수로 DPU S보다 2 % 많다.** 시작(433 GOPS, 66 %)에서 1.54배가 됐다. 정확도는 속도 단계에서 한 번도 바뀌지 않았다.
-- **EVTA 1개 1장은 68.4 → 21.3 ms(3.2배)다.** Caffe2 Resnet50으로는 처음 160.3 → 21.9 ms(7.3배)다.
+- **처리량은 같은 MAC 수로 DPU S보다 5.8 % 많다(GOPS, fps로는 6.1 %).** 시작(433 GOPS, 66 %)에서 1.60배가 됐다. 정확도는 속도 단계에서 한 번도 바뀌지 않았다.
+- **EVTA 1개 1장은 68.4 → 19.7 ms(3.5배)다.** Caffe2 Resnet50으로는 처음 160.3 → 20.4 ms(7.9배)다.
 
 **불리한 점(그대로 적음)**
-- **1장 지연은 DPU S가 1.7배 빠르다**(12.5 대 21.28 ms). DPU S는 1 thread로 1장씩 돈다. 우리는 같은 MAC 수의 EVTA 1개(2b)로 47.0 fps, DPU S의 59 %다. EVTA ×4는 4장을 동시에 돌려 넘은 것이다.
+- **1장 지연은 DPU S가 1.6배 빠르다**(12.5 대 19.70 ms). DPU S는 1 thread로 1장씩 돈다. 우리는 같은 MAC 수의 EVTA 1개(2b `_rqa`)로 50.8 fps, DPU S의 64 %다. EVTA ×4는 4장을 동시에 돌려 넘은 것이다.
 - **양자화 손실이 크다**(−0.86 대 −0.1 %p). DPU 양자화기의 반올림, per-channel이 아닌 거듭제곱 scale 등 차이는 [evta_dpu_compare.md](evta_dpu_compare.md) §5에 있다.
 - **DPU T(B4096 3개, 189.7 fps)에는 42 %다.**
 
@@ -372,6 +374,23 @@ EVTA가 97 %다. CPU에 남은 것은 avgpool과 invalidate 정도였다.
 - §5.6에서 reset step이 줄어 GEMM 하한이 약 0.56 ms 줄었다.
 - **상한 몇 가지:** ALU를 32 lane으로 하면 −1.55 ms, inp + wgt + STORE를 모두 숨기면 약 −4.5 ms다.
 
+### 5.8 ALU rq 결과를 acc에도: conv requantize 3단계 → 1단계 (12-10, [evta_alu_rqacc.md](evta_alu_rqacc.md))
+
+**왜:** residual add가 붙은 1×1 conv는 add 전에 conv 합(int32)을 acc 안에서 int8로 바꾼다. ALU SHR, MAX −128, MIN 127 세 단계이고, 각 단계가 tile 전체를 한 번씩 읽고 쓴다. ALU의 rq(반올림, shift, clip)는 결과를 out에만 써서 이 자리에 쓸 수 없었다. Resnet50Tv 2b에서 ALU 3.1 ms의 대부분이 이것이다(§5.7).
+
+**어떻게:** ALU 명령의 빈 bit 하나를 `rq_acc`로 했다. 켜면 rq한 int8을 sign-extend해 acc에도 쓴다. vtalib-systolic은 판 이름에 `_rqa`가 있으면 SHR 한 단계 + rq clip [lo0, hi0] + `rq_acc`로 낸다. 값이 같으므로 출력 byte가 같다. HLS C 시뮬레이션(무작위 프로그램 60개)과 vtalib 시뮬레이터(396개 경우)로 확인했다.
+
+**하드웨어 쪽 대안과 견준 것:** 자르기(MAX / MIN)를 소프트웨어에서 그냥 빼면(`EVTA_TIME_NO_CONV_CLIP=1`) 같은 속도에 ImageNet val 50,000장 75.29 → 75.30 %로 정확도도 같았다. 하지만 Glow의 int8 모델과 byte가 달라져 하드웨어 쪽을 택했다.
+
+**single(2b + `_rqa`, 398.1 / 572.3 MHz):** 2b와 같은 옵션에 `RQACC=1`. 배선이 두 번 끝나지 않아(혼잡) 세 번째 전략(`Performance_ExtraTimingOpt`)으로 맞췄고, MMCM을 1.2 % 낮췄다.
+
+| 모델 | 2b<br>ms | `_rqa`<br>ms | 차이<br>% |
+|---|---|---|---|
+| Resnet50Tv | 21.32 | **19.70** | −7.6 |
+| Resnet50(Caffe2) | 21.93 | 20.36 | −7.2 |
+
+- 1장 ms = `run_prof.sh -n 25`의 전체 시간 / 횟수(표 §0과 같은 방식), 번갈아 2번. 7개 모델 EVTA conv dump 1,267개가 2b와 같다.
+
 ## 6. EVTA 4개 처리량의 변화
 
 EVTA 4개에 bundle copy 4개를 동시에 돌린다(OMP 1, copy마다 CPU 1코어). multi4에는 32 × 16 / 32 × 32 GEMM을 넣지 못했다. K2 / 2b EVTA 하나가 DSP 589개인데, 이 보드는 고장 난 row Y219 아래에 DSP 1,044개, 위에 1,440개뿐이다.
@@ -386,13 +405,15 @@ EVTA 4개에 bundle copy 4개를 동시에 돌린다(OMP 1, copy마다 CPU 1코�
 | GEMM 2배 클럭<br>(12-03 / 04) | `_2clk_dma2` | 4 × 512 | 262.5 / 525 | 77.7 | 635 | 97 |
 | GEMM 비동기 다리 g2a<br>(12-07) | `_2clka9_dma2`<br>hp333 | 4 × 512 | 309.8 / 445.2 | 70.0 →<br>74.1 | 606 | 93 |
 | ring 좁혀 다시 빌드 g2b<br>(12-07, multi4 기본) | `_2clka9_dma2`<br>`_bn_hp313` | 4 × 512 | 360.0 / 495.0 | 79.9 | 653 | 100 |
-| **지금 vtalib으로 다시 빌드,**<br>**copy들이 각자 돎 (12-09, §6.2)** | g2b | **4 × 512** | **360.0 / 495.0** | **80.6 →**<br>**81.6** | **667** | **102** |
+| 지금 vtalib으로 다시 빌드,<br>copy들이 각자 돎 (12-09, §6.2) | g2b | 4 × 512 | 360.0 / 495.0 | 80.6 →<br>81.6 | 667 | 102 |
+| g2b에서 찾은 schedule<br>(12-09, §6.3) | g2b | 4 × 512 | 360.0 / 495.0 | 83.4 | 682 | 104 |
+| **ALU rq 결과를 acc에도**<br>**(12-10, §6.4)** | `..._rqa_..._hp282` | **4 × 512** | **360.0 / 495.0** | **84.8** | **693** | **106** |
 | (참고) EVTA 3개 p2c2<br>(12-04) | `_3evta_amul_p2c2_dma2` | 3 × 1,024 | 379.2 / 379.2 | 80.7 | 660 | 101 |
 
 - **열:** fps = copy 수 × 1000 / copy 하나의 1장 ms, GOPS = 8.178 GOP × fps, DPU S 대비 = fps / 79.92. 클럭당 MAC은 밖 클럭 기준(GEMM 클럭을 밖의 2배로 셈).
 - **처음 줄:** Caffe2 Resnet50의 4 copy 85.68–86.26 ms(stream 켬, 느린 쪽)다. 그때 multi4 copy의 모델이 뒤섞여 있어 괄호로 적었다(아래).
 - **top-1:** EVTA 4개 모두 conv dump가 single과 같아 ImageNet val 76.15 → 75.29 %(−0.86 %p)다. p2c2는 x를 −127로 잘라 출력이 조금 달라 재지 않았다.
-- **측정:** 12-02부터 `m4perf.sh`(PC cross build `_pcsysuop`, int8 입력), 판을 번갈아 2번 평균, 보드에 다른 사용자가 없을 때. 12-07까지는 추론마다 4개가 함께 출발했다(barrier). 12-09 줄은 §6.2. 그 앞은 [evta_dpu_compare.md](evta_dpu_compare.md) §6.4–6.5, [mobilenetv2_optimize_sw_hw_allmodels.md](mobilenetv2_optimize_sw_hw_allmodels.md) §8.
+- **측정:** 12-02부터 `m4perf.sh`(PC cross build `_pcsysuop`, int8 입력), 판을 번갈아 2번 평균, 보드에 다른 사용자가 없을 때. 12-07까지는 추론마다 4개가 함께 출발했다(barrier). 12-09 줄은 §6.2, §6.3. 그 앞은 [evta_dpu_compare.md](evta_dpu_compare.md) §6.4–6.5, [mobilenetv2_optimize_sw_hw_allmodels.md](mobilenetv2_optimize_sw_hw_allmodels.md) §8.
 - **p2c2 EVTA 3개는 MAC이 1.5배(3,072)라 같은 MAC 비교가 아니다.** multi4에는 p2c2가 DSP 때문에 들어가지 않는다.
 
 ### 6.1 EVTA 4개를 같이 돌리면 copy마다 느려진다 (11-06, §7.19 ⑧)
@@ -440,39 +461,106 @@ EVTA 4개에 bundle copy 4개를 동시에 돌린다(OMP 1, copy마다 CPU 1코�
 - copy당 25장으로 재면 각자 80.0–81.6 fps(평균 80.7)로 더 흔들린다. 끝에 copy들이 다른 시각에 끝나는 몫이 커서다. 그래서 100장 값을 쓴다.
 - **남은 것:** 혼자 46.6 ms와 각자 49.0 ms의 차이 2.4 ms가 4개 경쟁분이다. 목표 3(copy 47.6 ms)까지는 1.4 ms다.
 
-## 7. DPU S와 견주기 (목표 3)
+### 6.3 multi4 bundle을 g2b에서 찾은 schedule로 (12-09)
+
+**왜:** multi4 bundle은 11-26에 만든 것이라 그 뒤 `VTASchedules.h`에 넣은 schedule(B와 2b에서 찾음)이 빠져 있었다. 23개 conv 모양 가운데 8개가 달랐다. 하지만 single 목록은 32 × 32 GEMM과 큰 buffer에서 찾은 값이라, 16 × 16 GEMM에 buffer가 작은 g2b에서 가장 빠르다는 보장이 없다.
+
+**어떻게:**
+1. 실행할 때 schedule을 바꾸는 `EVTA_SCHED`로 먼저 견줬다(copy당 100장, 번갈아 3번).
+2. g2b에서 4개를 같이 돌리며 23개 모양을 다시 찾았다(`sched_search.py`, [evta_sched_search.md](evta_sched_search.md) §6).
+3. 찾은 값을 `VTASchedules.h` 끝의 multi 목록에 넣었다. model-compiler `-vta-sched-multi`일 때만 single 목록보다 먼저 쓴다. `gen_multi4_bundles.sh`가 이 옵션을 넘긴다.
+
+| schedule (`EVTA_SCHED`) | Resnet50Tv<br>fps |
+|---|---|
+| 11-26 bundle | 82.1 / 82.2 / 82.2 |
+| single 목록 | 82.9 / 82.9 / 83.1 |
+| g2b에서 찾음 | 83.8 / 83.6 / 83.4 |
+
+**바뀐 모양(multi 목록):**
+
+| 모양<br>H, W, C → KN, K, s | 11-26 bundle | multi 목록 | 탐색<br>ms |
+|---|---|---|---|
+| 56, 56, 64 → 256, 1, 1 | 2, 8, 56 | 2, 4, 28 | 4.92 → 4.56 |
+| 56, 56, 256 → 512, 1, 2 | 2, 2, 28 | 2, 4, 28 | 1.68 → 1.52 |
+| 56, 56, 256 → 128, 1, 1 | 2, 8, 56 | 2, 8, 28 | 1.10 → 0.99 |
+| 28, 28, 512 → 256, 1, 1 | 2, 14, 28 | 2, 14, 7 | 1.06 → 0.95 |
+| 28, 28, 128 → 128, 3, 1 | 2, 14, 28 | 2, 28, 28 | 2.97 → 2.89 |
+| 28, 28, 128 → 512, 1, 1 | 2, 7, 28 | 2, 28, 7 | 3.26 → 3.21 |
+| 56, 56, 64 → 64, 3, 1 | 2, 8, 56 | 2, 7, 28 | 3.10 → 3.05 |
+| conv0 pack 115, 112, 48 → 64, 4, 1 | 2, 16, 16 | 1, 8, 28 | 2.78 → 2.70 |
+
+- 열의 schedule은 (가상 thread 수, tile 높이, tile 폭)이다. 탐색 ms는 copy 넷의 conv 문장 시간 중앙값이다.
+- conv0는 1,16,28이 조금 더 빨랐다(2.69 ms). 하지만 입력 tile이 multi inp SRAM의 반(1024 entry)을 넘어 컴파일러가 conv0 pack을 쓰지 않고 느린 zero-fill conv로 간다(`getConv0Pack`). 그래서 같은 빠르기의 1,8,28을 넣었다.
+
+**결과(다시 만든 bundle `_pcsysS` 대 11-26 bundle `_pcsysO`, copy당 100장, copy들이 각자 돎, 번갈아 3번):**
+
+| 모델 | 11-26 bundle<br>fps | 새 bundle<br>fps | 차이<br>% | GOPS |
+|---|---|---|---|---|
+| **Resnet50Tv** | 81.8 / 82.3 / 81.6 | **83.6 / 83.3 / 83.3** | **+1.8** | **682** |
+| Resnet50(Caffe2) | 80.9 / 80.9 / 81.0 | 82.5 / 82.6 / 82.6 | +2.0 | 675 |
+
+- **검증:** 세 모델 모두 bundle에서 바뀐 것은 conv 호출의 schedule 숫자뿐이고 weights는 byte 단위로 같다. copy 0의 EVTA conv dump(`EVTA_DUMP_CONV`)가 11-26 bundle과 같다(Resnet50Tv 106개, Resnet50 106개, differ 0). 분류 결과와 틀린 장 0도 같다.
+- Resnet18도 3×3 56×56×64 모양이 같아 함께 바뀌었다(dump 40개 같음, 218.0 → 220.3 fps, +1.1 %).
+- **찾은 결함:** `gen_multi4_bundles.sh`의 Caffe2 Resnet50 줄이 한 장 profile에 `-vta-round-shift` 없이 남아 있었다. 11-26 bundle은 손으로 single과 같게 만든 것이었다. single과 같게(200장 profile, `-vta-round-shift`) 고쳤다.
+- **남은 것:** 목표 ②(83.9 fps), ③(84.0 fps)까지 copy당 약 0.3 ms(0.6 %)다.
+
+### 6.4 multi4에 ALU rq 결과를 acc에도 (12-10, [evta_alu_rqacc.md](evta_alu_rqacc.md))
+
+§5.8과 같은 하드웨어 변경을 multi4 g2b에 넣었다(`RQACC=1`, 나머지 옵션은 g2b와 같음).
+
+**빌드:**
+- 처음 빌드(g2bq)는 Y219 행을 지나는 net이 51개(g2b 30개)였다. RapidWright 우회 뒤 41 sink가 남아 판을 쓸 수 없었다.
+- 같은 합성 결과에서 배치 지시어만 바꿔 여러 갈래를 돌렸다. `ExtraTimingOpt`(g2bqt)가 배선 뒤 EVTA −0.152 ns(`store_3` 제어 레지스터 응답이 행을 넘는 경로 2곳)였다.
+- 배선 뒤 phys_opt로 세 클럭을 맞췄다. 그때 행으로 들어간 HP net 5개는 RapidWright로 다시 옮겼다.
+- 그 우회 때문에 HP 클럭만 333 → 281.7 MHz로 낮췄다(g2b는 313 MHz).
+- Y219 검사와 `stuckchk.py`가 모두 0이다.
+
+**결과**(copy들이 각자 돎, Resnet 계열 copy당 100장, 나머지 25장, g2b와 번갈아 3번):
+
+| 모델 | g2b<br>fps | `_rqa`<br>fps | 차이<br>% |
+|---|---|---|---|
+| **Resnet50Tv** | 83.2 | **84.8** | **+1.9** |
+| Resnet50(Caffe2) | 82.6 | 84.0 | +1.7 |
+| Resnet18 | 220.4 | 222.3 | +0.9 |
+| VGG16 CIFAR-10 | 651.0 | 639.5 | −1.8 |
+
+- copy 0의 EVTA conv dump(7개 모델 635개)가 g2b와 같고, 4개 copy 모두 틀린 장이 0이다.
+- 자르기를 뺀 상한(+3.2 %)보다 작다. HP 클럭을 10 % 낮춘 몫으로 본다(전송이 많은 VGG16은 느려졌다). HP 클럭이 높은 배치가 나오면 더 빨라질 수 있다.
+
+## 7. DPU S와 견주기 (목표 2, 3)
 
 | 구성 | 클럭당<br>MAC | 클럭<br>밖 / GEMM<br>MHz | peak<br>GOPS | 1장<br>ms | fps | GOPS | 가동률<br>% | top-1 float → int8<br>% (%p) | DPU S 대비<br>fps % |
 |---|---|---|---|---|---|---|---|---|---|
 | DPU S<br>(B4096 1개, 1 thread) | 2,048 | 281 / 562 | 1,151 | 12.5 | 79.9 | 655 | 57 | 76.1 → 76.0<br>(−0.1) | 100 |
-| EVTA 1개<br>2b (single 기본) | 2,048 | 403.1 / 579.4 | 1,186.6 | 21.28 | 47.0 | 384 | 32 | 75.54 → 75.50<br>(K2 → 2b, val 10,000장) | 59 |
-| **EVTA 4개**<br>**g2b (multi4 기본),**<br>**각자 돎** | 4 × 512 | 360.0 / 495.0 | 1,013.8 | 49.04 | **81.6** | **667** | **66** | 76.15 → 75.29<br>(−0.86) | **102** |
-| **목표** | | | | 47.6 | **84.0** | 687 | | | **105** |
+| EVTA 1개<br>2b `_rqa` | 2,048 | 398.1 / 572.3 | 1,172.0 | 19.70 | 50.8 | 415 | 35 | 75.54 → 75.50<br>(K2 → 2b, val 10,000장) | 64 |
+| **EVTA 4개**<br>**g2b `_rqa`** | 4 × 512 | 360.0 / 495.0 | 1,013.8 | 47.17 | **84.8** | **693** | **68** | 76.15 → 75.29<br>(−0.86) | **106** |
+| **목표** | | | | 47.48 | **84.25** | **689** | | | **105** |
 
 - **열:** DPU 수치는 AMD Model Zoo 3.0 표(`pt_resnet50_imagenet_224_224_8.2G`, ZCU102 `3* DPUCZDX8G B4096 @ 281MHz`의 Single Thread)다. DPU의 1장 ms는 1000 / 79.92다. DPU의 GOPS는 8.2 GOP, 우리는 bundle의 8.178 GOP로 셈했다. EVTA 4개의 1장 ms는 copy 하나의 시간(4 × 1000 / fps)이다. EVTA 4개 peak = 4 × 256 MAC × 2 × 495.0 MHz.
 - **top-1:** ImageNet val. EVTA 1개 2b 줄은 weight −128을 자른 판이라 val 앞 10,000장에서 자르지 않은 K2 판과 견준 값이다. 그 10,000장의 float는 재지 않았다.
-- **목표 줄:** 79.92 × 1.05 = 83.9 → 84.0 fps, copy 하나 4,000 / 84.0 = 47.6 ms다. 지금보다 copy당 1.4 ms(2.9 %) 줄여야 한다.
+- **목표 줄:** DPU S 655.3 GOPS × 1.05 = 688.1 → 689 GOPS. 우리 8.178 GOP로 84.25 fps, copy 하나 4,000 / 84.25 = 47.48 ms다. 지금 47.17 ms로 0.31 ms 앞선다.
 
 **읽을 것**
-- **같은 MAC 수의 처리량은 우리가 2 % 많다(102 %).** 가동률도 우리가 높다(66 대 57 %). 밖 클럭은 우리가 높고(360 대 281 MHz), GEMM 클럭은 DPU가 높다(495 대 562 MHz).
-- **같은 MAC 수의 1장 지연은 DPU S가 1.7배 빠르다.** EVTA 1개 2b는 GEMM 밖의 시간(ALU, 전송, 명령)이 반이라 가동률이 32 %다(§5.7).
-- **목표 3까지 copy당 1.4 ms가 남았다.** 후보는 §8에 있다.
+- **같은 MAC 수의 처리량은 우리가 5.8 % 많다(GOPS 105.8 %, fps 106.1 %).** 가동률도 우리가 높다(68 대 57 %). 밖 클럭은 우리가 높고(360 대 281 MHz), GEMM 클럭은 DPU가 높다(495 대 562 MHz).
+- **같은 MAC 수의 1장 지연은 DPU S가 1.6배 빠르다.** EVTA 1개 2b는 GEMM 밖의 시간(전송, 명령)이 커서 가동률이 35 %다(§5.7).
+- **목표 2, 3을 이뤘다.** 더 줄일 후보는 §8에 있다.
 
-## 8. 남은 것: 목표 3(DPU S + 5 %)을 위한 후보
+## 8. 남은 것: 더 줄일 후보
 
 | 후보 | 내용 | 예상 | 비고 |
 |---|---|---|---|
 | ~~multi4 실행 파일을 지금 vtalib으로, copy들이 각자 돌기~~ | 12-09에 했다(§6.2): 79.9 → 81.6 fps | +2.1 % | 끝남 |
-| **multi4 bundle을 지금 schedule로 다시 만들기** | multi4 bundle에는 B에서 찾은 schedule(`VTASchedules.h`)이 빠져 있다(conv0 2,16,16 등 옛 값) | single B에서 −2.3 %<br>(42.28 → 41.34 ms, bias 재사용 포함) | 소프트웨어만.<br>다음 할 일 |
-| g2b(multi4)에서 schedule 다시 찾기 | multi buffer(16_15_18_17)는 single과 SRAM 크기가 달라 최적 tile이 다를 수 있다 | 미측정 | `sched_search.py`,<br>`EVTA_SCHED` |
+| ~~multi4 bundle을 g2b에서 찾은 schedule로~~ | 12-09에 했다(§6.3): 81.9 → 83.4 fps | +1.8 % | 끝남 |
+| ~~schedule 두 번째 탐색~~ | 12-10: 새 bundle에서 다시 찾았다. conv 문장 합 46.61 → 46.49 ms(0.26 %)로 잡음 안이라 넣지 않았다 | 수렴 | 끝남 |
+| ~~residual conv의 ALU 단계~~ | 12-10: ALU `rq_acc`로 conv requantize 3단계 → 1단계(§5.8, §6.4): 83.2 → 84.8 fps | +1.9 % | 끝남 |
+| multi4 `_rqa`의 HP 클럭 | 지금 판은 HP 281.7 MHz(g2b 313). 다른 배치에서 HP를 덜 낮추면 상한 +3.2 %까지 | 최대 약 +1.3 % | 배치만 다시 |
 | 4개 동시 경쟁 줄이기 | g2b에서 혼자 46.6, 4개 각자 49.0 ms(§6.2). HP1 + HP2 쌍이 가장 느리다. HP 포트 / QoS / outstanding, DRAM byte(1장 74 MB) 줄이기 | 경쟁분 2.4 ms 가운데 일부 | 재 봤음 |
 | 다음 그림의 CPU 일을 이번 그림의 EVTA와 겹치기 | copy마다 1장에 CPU 일(호출마다 bundle, ReplayBegin, 시작)이 약 1.1 ms 있다 | 최대 약 −2 % | runtime |
 | **multi4에 O2만(16 × 32, DSP 패킹)** | 16 × 16 배열의 DSP 하나에 weight 둘을 넣어 출력 블록 짝을 한 step에. DSP는 지금과 같은 수라 multi4에 들어갈 수 있다. 0단계 추정으로 Resnet50Tv EVTA run 합 −39 %(16 × 32) | 처리량 +10–20 %<br>(추정, 밖 시간 때문에 GEMM 몫보다 작음) | 하드웨어 빌드.<br>MAC이 DPU S의 2배가 된다.<br>weight −127 |
-| EVTA 1개 2b의 GEMM 밖 줄이기 | ALU 32 lane(−1.55 ms), 전송 숨기기(최대 −4.5 ms), 명령 / run 줄이기 | 1장 21.3 → 16–18 ms | 1장 지연을 DPU S에 가깝게 |
+| EVTA 1개 2b의 GEMM 밖 줄이기 | 전송 숨기기(최대 −4.5 ms), 명령 / run 줄이기 | 1장 19.7 → 15–17 ms | 1장 지연을 DPU S에 가깝게 |
 | 한 장을 EVTA 4개로 | 층마다 출력 채널을 나눔 | 1장 지연 | runtime |
 
 - 예상 열은 후보마다 단위가 달라 칸에 단위를 적었다.
-- **같은 MAC 수로 목표 3을 넘는 길:** 남은 copy당 1.4 ms(2.9 %)를 소프트웨어로 줄인다. 다음은 multi4 bundle의 schedule이다.
 - **MAC을 늘리는 길:** multi4 O2(16 × 32)는 DSP를 늘리지 않고 MAC을 2배로 한다. 같은 MAC 비교는 아니게 된다.
 
 ## 9. 작업 중 발견하고 고친 결함
@@ -517,26 +605,28 @@ sudo /bin/sh -c "hw_multievtax4/script/run_prof.sh -s _sysprof -n 25 -l -r Multi
 | reset uop 하나 (§5.6) | `EVTA_O2_RESET=0` | 실행 |
 | HP 포트 QoS (§6.1) | `EVTA_AFI_QOS=7,7,7,7`(모두 같게) | 실행 |
 | copy들이 각자 돎 (§6.2) | `MULTI_FREE=0`(추론마다 barrier) | 실행 |
+| multi schedule (§6.3) | `SCHED_MULTI=0 gen_multi4_bundles.sh`(model-compiler `-vta-sched-multi` 없이) | 번들 |
+| ALU rq 결과를 acc에도 (§5.8, §6.4) | `EVTA_RQ_ACC=0`(`_rqa` 판에서 SHR / MAX / MIN으로), 또는 `_rqa`가 아닌 판 | 실행 / 비트스트림 |
 | 하드웨어 판 (§5, §6) | `BIN=<비트스트림>` | 비트스트림 |
 
 - 판 이름과 보드 경로: [evta_hw_versions.md](evta_hw_versions.md). EVTA 4개 측정 스크립트 `m4perf.sh`는 PC의 `build/g2clk/`에 있다(git에 없음).
 
 ## 11. 결과
 
-**Resnet50의 세 결과(2026-12-09).**
+**Resnet50의 세 결과(2026-12-10).**
 - **호환 모델:** DPU S가 600 GOPS를 넘는 Model Zoo 모델 52개 가운데 ResNet50을 같은 float 모델(torchvision `IMAGENET1K_V1`)로 EVTA에서 돌린다. 1개다.
-- **속도:** EVTA 4개로 **667 GOPS**(81.6 fps)다. 목표 686 GOPS(653 GOPS의 105 %, 83.9 fps)의 97 %다. 시작(433 GOPS)의 1.54배다.
-- **DPU S + 5 %:** 같은 MAC 수(2,048)로 81.6 대 79.92 fps, **102 %**다. 목표 105 %(84.0 fps)까지 copy당 1.4 ms가 남았다.
+- **속도:** EVTA 4개로 **693 GOPS**(84.8 fps)다. 목표 689 GOPS(DPU S 655.3 GOPS의 105 %)를 넘었다(DPU S의 105.8 %). 시작(433 GOPS)의 1.60배다.
+- **DPU S + 5 %:** 같은 MAC 수(2,048)로 84.8 대 79.92 fps, **106.1 %**다.
 
 | 결과 | 목표 | 구성 | 클럭당<br>MAC | 클럭<br>밖 / GEMM<br>MHz | 1장<br>ms | fps | GOPS | top-1 float → int8<br>% (%p) | 달성 |
 |---|---|---|---|---|---|---|---|---|---|
 | (시작) | – | EVTA 1개, Caffe2 Resnet50,<br>residual 하나 · fc · avgpool은 CPU | 256 | 400 / 400 | 160.27 | 6.2 | 51 | 57.50 → 44.66<br>(−12.84) | – |
 | (DPU S) | – | B4096 1개, 1 thread | 2,048 | 281 / 562 | 12.5 | 79.9 | 655 | 76.1 → 76.0<br>(−0.1) | – |
-| ① 호환 모델 | 1개 이상 | EVTA 1개(2b, 32 × 32),<br>torchvision ResNet50 | 2,048 | 403.1 / 579.4 | **21.28** | 47.0 | 384 | 75.54 → 75.50<br>(K2 → 2b, val 10,000장) | **달성**<br>(1개) |
-| ② 속도 | 686 GOPS<br>(83.9 fps) | EVTA 4개(multi4 g2b),<br>copy들이 각자 돎 | 4 × 512 | 360.0 / 495.0 | 49.04 | 81.6 | **667** | 76.15 → 75.29<br>(−0.86) | **미달**<br>(97 %) |
-| ③ DPU S + 5 % | 84.0 fps<br>(105 %) | EVTA 4개(multi4 g2b),<br>copy들이 각자 돎 | 4 × 512 | 360.0 / 495.0 | 49.04 | **81.6** | 667 | 76.15 → 75.29<br>(−0.86) | **미달**<br>(102 %) |
+| ① 호환 모델 | 1개 이상 | EVTA 1개(2b `_rqa`, 32 × 32),<br>torchvision ResNet50 | 2,048 | 398.1 / 572.3 | **19.70** | 50.8 | 415 | 75.54 → 75.50<br>(K2 → 2b, val 10,000장) | **달성**<br>(1개) |
+| ② 속도 | 689 GOPS<br>(DPU S × 1.05) | EVTA 4개(multi4 g2b `_rqa`) | 4 × 512 | 360.0 / 495.0 | 47.17 | 84.8 | **693** | 76.15 → 75.29<br>(−0.86) | **달성**<br>(105.8 %) |
+| ③ DPU S + 5 % | 84.0 fps<br>(105 %) | EVTA 4개(multi4 g2b `_rqa`) | 4 × 512 | 360.0 / 495.0 | 47.17 | **84.8** | 693 | 76.15 → 75.29<br>(−0.86) | **달성**<br>(106.1 %) |
 
 - **열:** 클럭당 MAC = 밖(데이터) 클럭 한 번의 곱셈-덧셈 수. GEMM이 자기 클럭에서 도는 판은 GEMM 클럭을 밖의 2배로 보고 GEMM 배열 MAC × 2로 적었다(실제 비 1.44 / 1.38). EVTA 4개 줄의 1장 ms는 copy 하나의 시간(4 × 1000 / fps)이다. GOPS = 8.178 GOP × fps(DPU는 8.2 GOP).
 - **top-1:** 시작 줄은 Caffe2 Resnet50, ImageNetV2 10,000장, 정확도 고침 전의 값이다(고친 뒤 52.92 %). 나머지는 ImageNet val(DPU와 같은 셋)이다. 속도를 위한 단계는 모두 EVTA 출력 byte가 이전과 같았다. 2b의 weight −127만 출력을 바꾼다.
-- **가동률:** EVTA 4개 667 / 1,013.8 GOPS = 66 %, EVTA 1개 384 / 1,186.6 GOPS = 32 %, DPU S 57 %.
-- **측정:** 2026-12-07 ~ 09, 보드에 다른 사용자가 없을 때 판을 번갈아 2번 평균(EVTA 1개 `run_prof.sh -n 25` × 4, int8 입력). EVTA 4개는 12-09 저녁 `run_prof.sh -s _pcsysO -n 100`, copy들이 각자 돎과 barrier를 번갈아 3번 평균(§6.2). bitstream: EVTA 1개 `..._sa_amul_dw_2clka9_dma2_w2_403mhz_g580_bn_k2_o2pkh_rq.bin`, EVTA 4개 `..._4evta_sa_amul_dw_2clka9_dma2_360mhz_g495_bn_hp313_rq.bin`(둘 다 지금 `SYS_BIN`).
+- **가동률:** EVTA 4개 693 / 1,013.8 GOPS = 68 %, EVTA 1개 415 / 1,172.0 GOPS = 35 %, DPU S 57 %.
+- **측정:** 2026-12-07 ~ 09, 보드에 다른 사용자가 없을 때 판을 번갈아 2번 평균(EVTA 1개 `run_prof.sh -n 25` × 4, int8 입력). EVTA 4개는 12-10 `run_prof.sh -s _pcsysO -n 100`(copy들이 각자 돎), g2b와 번갈아 3번 평균(§6.4). bitstream: EVTA 1개 `..._sa_amul_dw_rqa_2clka9_dma2_w2_398mhz_g572_bn_k2_o2pkh_rq.bin`, EVTA 4개 `..._4evta_sa_amul_dw_rqa_2clka9_dma2_360mhz_g495_bn_hp282_rq.bin`(둘 다 2026-12-10부터 `SYS_BIN`).

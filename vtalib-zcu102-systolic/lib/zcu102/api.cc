@@ -337,6 +337,9 @@ void VTARequant(VTACommandHandle cmd, int en, int round, int shift, int lo, int 
   static_cast<vta::CommandQueue*>(cmd)->SetRequant(en, round, shift, lo, hi);
 }
 
+//#### JO added (2026-12-10, "_rqa")
+void VTARequantAcc(VTACommandHandle cmd, int en) { static_cast<vta::CommandQueue*>(cmd)->SetRequantAcc(en); }
+
 //#### JO added (2026-11-11, ALU extension)
 void VTAAluLut(VTACommandHandle cmd, int en) { static_cast<vta::CommandQueue*>(cmd)->SetAluLut(en); }
 

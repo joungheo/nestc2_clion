@@ -19,7 +19,10 @@ BIN=${BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_380mhz.bin}
 #SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clka9_dma2_w2_363mhz_g522_k2_rq.bin}
 #SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clka9_dma2_w2_403mhz_g580_bn_k2_rq.bin}
 #### JO changed (2026-12-08, docs/evta_gemm_2clk.md §10.10): the 32 x 32 GEMM 2b (K2 + O2 + DSP packing, the load clips weights -128)
-SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clka9_dma2_w2_403mhz_g580_bn_k2_o2pkh_rq.bin}
+#SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clka9_dma2_w2_403mhz_g580_bn_k2_o2pkh_rq.bin}
+#### JO changed (2026-12-10, docs/evta_alu_rqacc.md): 2b + the ALU writing its requantized int8 into acc too (rq_acc, _rqa; 398.1 / 572.3
+#### MHz): same bytes, Resnet50Tv 18.80 -> 17.22 ms (VGG16 2.70 -> 2.72 ms)
+SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_dma2_w2_398mhz_g572_bn_k2_o2pkh_rq.bin}
 export OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}
 #### JO added (2026-11-10): -t <threads> = OMP_NUM_THREADS; other options (-s ...) belong to run_prof.sh; a Dir that is not a
 #### run line stops before any run (it ran nothing and said nothing) and names the run lines that match it ignoring case

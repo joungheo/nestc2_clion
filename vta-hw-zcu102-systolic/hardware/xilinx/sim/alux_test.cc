@@ -118,6 +118,10 @@ void addRandom(Prog &p) {
   a.lut_en = 0;
   if (op == 4) a.use_imm = 1;
 #endif
+#ifdef VTA_RQ_ACC
+  //#### JO added (2026-12-10, "_rqa"): rq_acc on half of the imm ops with rq_en (the requantized int8 into acc too)
+  if (a.rq_en && a.use_imm && rnd(p, 2)) a.rq_acc = 1;
+#endif
   int dmax = (a.iter_out - 1) * a.dst_factor_out + (a.iter_in - 1) * a.dst_factor_in;
   int smax = (a.iter_out - 1) * a.src_factor_out + (a.iter_in - 1) * a.src_factor_in;
   int nu = 1 + rnd(p, 3);

@@ -10,6 +10,8 @@ set -u
 B=$(cd "$(dirname "$0")/../Debug2_remote" && pwd)
 export TVM_HOME=$B/../tvm PYTHONPATH=$B/../tvm/python TVM_LIBRARY_PATH=$B/tvm
 MCB=$B/glow/bin/model-compiler
+#### JO added (2026-12-09): the multi-EVTA conv schedules of VTASchedules.h first (-vta-sched-multi); SCHED_MULTI=0: the single ones
+SM=-vta-sched-multi; [ "${SCHED_MULTI:-1}" = 0 ] && SM=
 rc=0
 for D in "$@"; do
   case $D in
@@ -23,9 +25,15 @@ for D in "$@"; do
     MultiEVTAResnet18Test) base=mxnet_exported_resnet18; S=$B/vta/bundles/Resnet18Test
       set -- -model=$B/models/mxnet_exported_resnet18.onnx -model-input=data,float,[1,224,224,3] \
         -load-profile=$B/../vta/bundles/Resnet18Test/calib/mxnet_exported_resnet18_calib_n200.yaml -vta-round-shift ;;
+    #### JO changed (2026-12-09): as the single bundle (gen_calib_bundle.sh Resnet50Test: the 200-image profile, -vta-round-shift;
+    #### the bundles of 11-26 were made so by hand), was the one-image profile without -vta-round-shift
+    #MultiEVTAResnet50Test) base=resnet50; S=$B/vta/bundles/Resnet50Test
+    #  set -- -model=$S/resnet50.onnx -keep-original-precision-for-nodes=SoftMax \
+    #    -model-input=gpu_0/data_0,float,[1,3,224,224] -load-profile=$S/resnet50_calib_2.yaml ;;
     MultiEVTAResnet50Test) base=resnet50; S=$B/vta/bundles/Resnet50Test
       set -- -model=$S/resnet50.onnx -keep-original-precision-for-nodes=SoftMax \
-        -model-input=gpu_0/data_0,float,[1,3,224,224] -load-profile=$S/resnet50_calib_2.yaml ;;
+        -model-input=gpu_0/data_0,float,[1,3,224,224] \
+        -load-profile=$B/../vta/bundles/Resnet50Test/calib/resnet50_calib_n200.yaml -vta-round-shift ;;
     #MultiEVTAVgg16Cifar10Test) base=vgg16_cifar10; S=$B/vta/bundles/Vgg16Cifar10Test
     #  set -- -model=$S/vgg16_cifar10.onnx -model-input=input,float,[1,3,32,32] -load-profile=$S/vgg16_calib_1.yaml ;;
     MultiEVTAVgg16Cifar10Test) base=vgg16_cifar10; S=$B/vta/bundles/Vgg16Cifar10Test
@@ -78,7 +86,7 @@ for D in "$@"; do
         #### JO changed (2026-11-24): free scales as gen_deit_bundle.sh (QSCHEMA=symmetric; -vta-pow2-ratio keeps the EVTA ratios power-of-two)
         #$MCB -g $args -backend=VTA -emit-bundle=$O -bundle-api=dynamic -quantization-schema=symmetric_with_power2_scale \
         $MCB -g $args -backend=VTA -emit-bundle=$O -bundle-api=dynamic -quantization-schema=symmetric \
-          $extra > gen_$i.log 2>&1
+          $SM $extra > gen_$i.log 2>&1
         r=$?
         h=$(grep -o "Current graph hash: 0x[0-9A-Fa-f]*" gen_$i.log | awk '{print $4}')
         [ -z "$h" ] && break
@@ -86,7 +94,7 @@ for D in "$@"; do
       done
     else
     $MCB -g "$@" -backend=VTA -emit-bundle=$O -bundle-api=dynamic -quantization-schema=symmetric_with_power2_scale \
-      $extra > gen_$i.log 2>&1
+      $SM $extra > gen_$i.log 2>&1
     r=$?
     fi
     echo "$D copy $i rc=$r"; [ $r = 0 ] || rc=1

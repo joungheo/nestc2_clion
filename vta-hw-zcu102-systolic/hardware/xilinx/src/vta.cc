@@ -931,6 +931,11 @@ void alu(
 #endif
           o_tensor[i][b] = requant(dst_tensor[i][b], o_tensor[i][b], insn.rq_en, insn.rq_round, insn.rq_shift,
                                    (ap_int<8>) insn.rq_lo, (ap_int<8>) insn.rq_hi);
+#ifdef VTA_RQ_ACC
+          //#### JO added (2026-12-10, "_rqa"): rq_acc: the requantized int8 into acc too (an imm op; bcv is not)
+          if (insn.rq_acc && insn.rq_en && !bcv)
+            dst_tensor[i][b] = (acc_T) o_tensor[i][b];
+#endif
           dst_tensor[i][b] = alu_reg(dst_tensor[i][b]);
           o_tensor[i][b] = alu_reg(o_tensor[i][b]);
         }
@@ -992,6 +997,12 @@ void alu(
               //#### JO added (2026-11-04): requantize of the out write
               o_tensor[i][b] = requant(dst_tensor[i][b], o_tensor[i][b], insn.rq_en, insn.rq_round, insn.rq_shift,
                                        (ap_int<8>) insn.rq_lo, (ap_int<8>) insn.rq_hi);
+#ifdef VTA_RQ_ACC
+              //#### JO added (2026-12-10, Makefile RQACC=1, "_rqa"): rq_acc: the requantized int8 (sign-extended) into acc too,
+              //#### so a conv's requantize in acc (SHR / MAX / MIN, 3 passes) is one instruction (SHR with rq clip)
+              if (insn.rq_acc && insn.rq_en)
+                dst_tensor[i][b] = (acc_T) o_tensor[i][b];
+#endif
               //#### JO (2026-11-03): registers before the acc / out writes (multi4 400 MHz: acc read -> op -> acc_mem data)
               dst_tensor[i][b] = alu_reg(dst_tensor[i][b]);
               o_tensor[i][b] = alu_reg(o_tensor[i][b]);

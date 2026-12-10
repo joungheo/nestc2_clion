@@ -1204,6 +1204,9 @@ class CommandQueue {
   void SetRequant(int en, int round, int shift, int lo, int hi) {
     rq_en_ = en != 0; rq_round_ = round; rq_shift_ = shift; rq_lo_ = lo; rq_hi_ = hi;
   }
+  //#### JO added (2026-12-10, "_rqa"): rq_acc of the ALU instructions (VTARequantAcc)
+  bool rq_acc_ = false;
+  void SetRequantAcc(int en) { rq_acc_ = en != 0; }
  public:
   CommandQueue(int index=0) {
     this->InitSpace(index);
@@ -1594,6 +1597,7 @@ class CommandQueue {
     insn->rq_shift = rq_en_ ? rq_shift_ : 0;
     insn->rq_lo = rq_en_ ? rq_lo_ : 0;
     insn->rq_hi = rq_en_ ? rq_hi_ : 0;
+    insn->rq_acc = rq_en_ && rq_acc_;   //#### JO added (2026-12-10)
     insn->use_imm = kernel->use_imm_;
     insn->imm = kernel->imm_val_;
     const std::vector<UopKernel::LoopEntry> &loop = kernel->loop();
@@ -1881,6 +1885,7 @@ void VTARequant(VTACommandHandle cmd, int en, int round, int shift, int lo, int 
   static_cast<vta::CommandQueue*>(cmd)->SetRequant(en, round, shift, lo, hi);
 }
 void VTAAluLut(VTACommandHandle cmd, int en) { static_cast<vta::CommandQueue*>(cmd)->SetAluLut(en); }
+void VTARequantAcc(VTACommandHandle cmd, int en) { static_cast<vta::CommandQueue*>(cmd)->SetRequantAcc(en); }   //#### JO (2026-12-10)
 
 int VTADepPush(VTACommandHandle cmd, int from_qid, int to_qid) {
   static_cast<vta::CommandQueue*>(cmd)->

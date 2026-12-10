@@ -30,6 +30,8 @@ D=""
 [ "${MX:-0}" = 1 ] && D="$D -DVTA_SA_MX"
 #### JO added (2026-12-03): G2=1 -> VTA_GEMM_2CLK (Makefile GEMM=2clk: one GEMM instruction to gemm_2clk, uops also in uop_ext)
 [ "${G2:-0}" = 1 ] && D="$D -DVTA_GEMM_2CLK"
+#### JO added (2026-12-10): RQACC=1 -> VTA_RQ_ACC (Makefile RQACC=1, "_rqa": rq_acc of the imm ops), with AMUL=1
+[ "${RQACC:-0}" = 1 ] && D="$D -DVTA_RQ_ACC"
 VSRC=src/vta.cc; NOPS=18
 [ "${STEP1:-0}" = 1 ] && VSRC=src/vta_alux1.cc && NOPS=12 && D="$D -DVTA_ALUX_II2"
 HI=-I/tools/Xilinx/v2020.1/Vivado/2020.1/include

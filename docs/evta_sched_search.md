@@ -116,3 +116,10 @@ python3 sched_search.py pick MbTf_m4.json /home/xilinx/JO/sched/MbTf_m4
 - 결론: 1개일 때도 느려지지 않으므로 `VTASchedules.h`에 넣었다. 하지만 경쟁분 2 ms 가운데 0.2 ms만 줄었다. schedule로는 경쟁분이 크게 줄지 않는다.
 - bundle은 아직 다시 만들지 않았다. 다음에 MobileNetV2 bundle을 다시 만들 때 함께 반영된다. 그 전에는 위의 `EVTA_SCHED`로 같은 효과를 낸다.
 - 남은 경쟁분은 depthwise 효율(GEMM의 1/16만 씀; [evta_todo.md](evta_todo.md) §5)과 층 묶기로 줄여야 한다.
+
+## 6. multi4 g2b에서 Resnet50Tv (2026-12-09)
+
+- single 목록(32 × 32 GEMM 2b / B에서 찾음)은 multi4 g2b(16 × 16 GEMM, 작은 buffer)에서 가장 빠르지 않았다. 그래서 multi bundle만 쓰는 목록을 `VTASchedules.h` 끝에 두고 model-compiler `-vta-sched-multi`(`gen_multi4_bundles.sh`가 넘김)로 앞에 넣는다.
+- 탐색: `SCHED_SET=hw_multievtax4 SCHED_EXE=multivtaTvResnet50Bundle SCHED_SUFFIX=_pcsystimed`, 23개 모양, 46번(copy당 10장, copy들이 각자 돎). conv 문장 합 47.98 → 46.95 ms.
+- conv0 pack의 1,16,28은 실행 때는 0.6 % 빨랐지만 입력 tile이 1024 entry를 넘어 컴파일러가 pack을 쓰지 않는다(`getConv0Pack`). 같은 빠르기의 1,8,28을 넣었다.
+- 처리량과 dump는 [resnet50_optimization.md](resnet50_optimization.md) §6.3.

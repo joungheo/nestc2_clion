@@ -20,6 +20,7 @@ PIECES = [
     (r'amul', lambda m: 'ALU MUL immediate만 (`ALUMUL=1`; vtalib `VTAHasAluMul`, avgpool)'),
     (r'bc', lambda m: 'broadcast vector ALU 연산 II 1 (`ALUBC=1`)'),
     (r'dw', lambda m: 'depthwise 창 유닛 `sa_dw` (`DWU=1`; vtalib `VTAHasDwUnit`, `EVTA_DWU`)'),
+    (r'rqa', lambda m: 'ALU가 rq 결과(int8)를 acc에도 씀 (`RQACC=1`, ALU `rq_acc`; vtalib `evtaRqAcc`, `EVTA_RQ_ACC`: conv requantize SHR / MAX / MIN을 명령 하나로; docs/evta_alu_rqacc.md)'),
     (r'p2c2', lambda m: 'GEMM 4배 `gemm_sa_mx` (`GEMM=p2c2`; vtalib `_p2c2`, `EVTA_P2C2`)'),
     (r'2clka(\d+)', lambda m: 'GEMM을 자기 클럭에서, EVTA 클럭과 비동기 (`GEMM=2clka`, `gemm_2clka` 다리, acc 읽기 지연 %s; docs/evta_gemm_2clk.md §10.1)' % m.group(1)),
     (r'2clk', lambda m: 'GEMM을 EVTA 클럭 2배에서 (`GEMM=2clk`, `gemm_2clk`; docs/evta_gemm_2clk.md)'),

@@ -25,4 +25,10 @@ echo "== requantize on, no MADD (EVTA_ALUX2=0)"
 EVTA_ALUX2=0 EVTA_REQUANT=1 EVTA_BIAS_RESET=0 ./epi_conv_test || rc=1
 echo "== without the extended ALU (EVTA_ALUX=0)"
 EVTA_ALUX=0 EVTA_REQUANT=1 EVTA_BIAS_RESET=0 ./epi_conv_test || rc=1
+#### JO added (2026-12-10): the requantize-on runs above use rq_acc (the conv's requantize in acc as one ALU SHR with the rq
+#### clip, "_rqa"; on in the simulator); these two the SHR / MAX / MIN of before
+echo "== requantize on, no rq_acc (EVTA_RQ_ACC=0)"
+EVTA_RQ_ACC=0 EVTA_REQUANT=1 EVTA_BIAS_RESET=0 ./epi_conv_test || rc=1
+echo "== without the extended ALU, no rq_acc (EVTA_ALUX=0 EVTA_RQ_ACC=0)"
+EVTA_ALUX=0 EVTA_RQ_ACC=0 EVTA_REQUANT=1 EVTA_BIAS_RESET=0 ./epi_conv_test || rc=1
 exit $rc
