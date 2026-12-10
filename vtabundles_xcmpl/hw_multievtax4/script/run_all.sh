@@ -20,7 +20,10 @@ BIN=${BIN:-vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_380mhz.bin}
 #SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_amul_dw_2clka9_dma2_360mhz_g495_bn_hp313_rq.bin}
 #### JO changed (2026-12-10, docs/evta_alu_rqacc.md): g2b + the ALU writing its requantized int8 into acc too (rq_acc, _rqa; HP 281.7 MHz):
 #### same bytes, 4 copies Resnet50Tv 83.2 -> 84.8 fps (693 GOPS), VGG16 651 -> 640 fps
-SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_amul_dw_rqa_2clka9_dma2_360mhz_g495_bn_hp282_rq.bin}
+#SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_amul_dw_rqa_2clka9_dma2_360mhz_g495_bn_hp282_rq.bin}
+#### JO changed (2026-12-10): the same circuit placed with AltSpreadLogic_high met timing with HP at 333 MHz: 4 copies Resnet50Tv
+#### 84.8 -> 86.4 fps (706 GOPS), VGG16 637 -> 665 fps
+SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_amul_dw_rqa_2clka9_dma2_360mhz_g495_bn_hp333_rq.bin}
 export OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}
 #### JO added (2026-11-10): -t <threads> = OMP_NUM_THREADS; other options (-s ...) belong to run_prof.sh; a Dir that is not a
 #### run line stops before any run (it ran nothing and said nothing) and names the run lines that match it ignoring case

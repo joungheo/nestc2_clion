@@ -113,18 +113,18 @@ multi4 g2b(지금 `SYS_BIN`)에서 copy들이 추론마다 서로 기다리는�
 
 ALU rq 결과를 acc에도 쓰는 판 `_rqa`(2026-12-10, [evta_alu_rqacc.md](evta_alu_rqacc.md); residual conv의 conv requantize 3단계 → 1단계, conv dump는 모두 기본판과 같음):
 
-| 모델 | multi4 g2b<br>4개 fps | multi4 `_rqa`<br>360 / 495, HP 282<br>4개 fps | single 2b<br>1장 ms | single `_rqa`<br>398 / 572<br>1장 ms |
+| 모델 | multi4 g2b<br>4개 fps | multi4 `_rqa`<br>360 / 495, HP 333<br>4개 fps | single 2b<br>1장 ms | single `_rqa`<br>398 / 572<br>1장 ms |
 |---|---|---|---|---|
-| Resnet50Tv | 83.2 | **84.8** | 18.80 | **17.22** |
-| Resnet50 | 82.6 | **84.0** | 19.37 | **17.80** |
-| Resnet18 | 220.4 | **222.3** | 7.72 | **7.54** |
-| VGG16 CIFAR-10 | 651.0 | 639.5 | 2.70 | 2.72 |
-| MobileNetV2 | 365.3 | 364.9 | 6.22 | 6.18 |
-| MobileNetV2Tf | 361.7 | 362.4 | 6.22 | 6.18 |
-| DeiT-tiny | 48.2 | 48.3 | 68.75 | 68.75 |
+| Resnet50Tv | 83.4 | **86.4** | 18.80 | **17.22** |
+| Resnet50 | 82.6 | **85.7** | 19.37 | **17.80** |
+| Resnet18 | 220.3 | **224.0** | 7.72 | **7.54** |
+| VGG16 CIFAR-10 | 652.5 | **665.4** | 2.70 | 2.72 |
+| MobileNetV2 | 370.6 | **376.5** | 6.22 | 6.18 |
+| MobileNetV2Tf | 371.5 | **376.7** | 6.22 | 6.18 |
+| DeiT-tiny | 48.7 | 47.9 | 68.75 | 68.75 |
 
 - 번갈아 3번(multi4, Resnet 계열 100장 / 나머지 25장) / 2번(single) 평균. single 1장 ms는 `THROUGHPUT 1`(2번째 run부터). 클럭당 MAC은 둘 다 2,048(밖 클럭 기준).
-- multi4 `_rqa`는 HP 클럭이 281.7 MHz(g2b 313)라 VGG16이 느리다. 2026-12-10부터 single / multi4 `SYS_BIN` 기본은 이 두 `_rqa` 판이다.
+- multi4는 세 판(g2b, `_rqa` HP 282, `_rqa` HP 333)을 번갈아 3번 잰 값이다. HP 282 판(첫 배치)은 VGG16 637.4, MobileNetV2Tf 366.2, Resnet50Tv 84.8 fps였다. 2026-12-10부터 single / multi4 `SYS_BIN` 기본은 표의 두 `_rqa` 판이다(multi4는 HP 333).
 
 single 32 × 16 GEMM(2026-12-07, [evta_gemm_32x32.md](evta_gemm_32x32.md) §2; `..._sa_amul_dw_2clka9_dma2_w2_363mhz_g522_k2_rq.bin`, EVTA 363.4 / GEMM 522.2 MHz, 실행 파일 `_pcsysk2`; 1장 ms, B와 번갈아 2번):
 

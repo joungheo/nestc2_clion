@@ -329,7 +329,8 @@ sudo cp /home/xilinx/JO/npuprg/bit/<목적>_<YYMMDD>/vtahw_<dir>.bin /lib/firmwa
   - 이름 조각(`_amul`, `_amul_bc`, `_rq2`, `_hp322` …)의 뜻: [evta_isa_ext.md](evta_isa_ext.md) §5 "bitstream 이름 읽는 법".
 - **ALU rq 결과를 acc에도 `_rqa` (2026-12-10, [evta_alu_rqacc.md](evta_alu_rqacc.md)):** Makefile `RQACC=1`(ALUMUL=1 필요), vtalib `EVTA_RQ_ACC`. 출력은 이전 기본판과 byte 단위로 같다. **2026-12-10부터 single / multi4 `SYS_BIN` 기본이다.**
   - single `..._16_16_19_18_sa_amul_dw_rqa_2clka9_dma2_w2_398mhz_g572_bn_k2_o2pkh_rq.bin`(2b + `_rqa`, 398.1 / 572.3 MHz): Resnet50Tv 1장 18.80 → 17.22 ms.
-  - multi4 `..._4evta_sa_amul_dw_rqa_2clka9_dma2_360mhz_g495_bn_hp282_rq.bin`(g2b + `_rqa`, HP 281.7 MHz): Resnet50Tv 4개 동시 83.2 → 84.8 fps(693 GOPS), VGG16 651 → 640 fps.
+  - multi4 `..._4evta_sa_amul_dw_rqa_2clka9_dma2_360mhz_g495_bn_hp333_rq.bin`(g2b + `_rqa`, HP 333 MHz, 배치 `AltSpreadLogic_high`; 기본): Resnet50Tv 4개 동시 83.4 → 86.4 fps(706 GOPS), VGG16 652 → 665 fps.
+  - multi4 `..._hp282_rq.bin`(같은 회로, 첫 배치 `ExtraTimingOpt`, HP 281.7 MHz): 84.8 fps. 12-10 오전에만 기본이었다.
   - multi4는 Y219 행 때문에 opt dcp 하나로 배치 지시어만 바꿔 여러 갈래를 돌려 골랐다(`run_flow.sh`의 `VTA_PLACE_DIRECTIVE`, `RW_XMX`; incremental `VTA_INCR_REF=<routed dcp>`; 배선 뒤 phys_opt `route_s.tcl <in> <out> opt`).
 - **RTL DMA (2026-11-30 ~ 12-02, [evta_dma.md](evta_dma.md)):** single `..._sa_alux3_dma_400mhz_rq.bin`(load만), `..._sa_alux3_dma2_400mhz_rq.bin`(load + store; Resnet50 59.29 → 54.75 ms).
   single 기본은 아직 `_alux3`다. multi4는 2026-12-02부터 `..._4evta_sa_amul_dw_dma2_396mhz_hp333_rq.bin`이 기본이다(395.8 MHz, HP 333 MHz; vtalib-systolic의 HP 포트 QoS와 짝, §8).

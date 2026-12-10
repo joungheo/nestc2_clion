@@ -52,11 +52,16 @@ Resnet50의 residual conv에서 conv 출력을 int8로 바꾸는 ALU 세 단계(
 
 | 판 | 명령 | 결과 |
 |---|---|---|
-| multi4 | `VTA_CONTAIN=1 VTA_PLACE_DIRECTIVE=ExtraNetDelay_high m4_build.sh g2bq SYSTOLIC=1 ALUMUL=1 DWU=1 DMA=2 GEMM=2clka ACCLAT=9 G2ABN=1 FREQ=360 GFREQ=500 IMPL_STRATEGY=Performance_ExtraTimingOpt RQACC=1`<br>→ 같은 opt dcp로 `VTA_PLACE_DIRECTIVE=ExtraTimingOpt run_flow.sh mg2bqt` → `route_s.tcl rs_mg2bqt.dcp rso_mg2bqt opt` → RapidWright → `route_s.tcl` → `mmcm_hp_set.tcl … 40.5` | 359.96 / 494.95 MHz,<br>HP 281.7 MHz |
+| multi4 | (기본, HP 333) 같은 opt dcp로 `VTA_CONTAIN=1 VTA_PLACE_DIRECTIVE=AltSpreadLogic_high run_flow.sh mg2bqh` | 359.96 / 494.95 MHz,<br>HP 333.0 MHz |
+| multi4 | (HP 282) `VTA_CONTAIN=1 VTA_PLACE_DIRECTIVE=ExtraNetDelay_high m4_build.sh g2bq SYSTOLIC=1 ALUMUL=1 DWU=1 DMA=2 GEMM=2clka ACCLAT=9 G2ABN=1 FREQ=360 GFREQ=500 IMPL_STRATEGY=Performance_ExtraTimingOpt RQACC=1`<br>→ 같은 opt dcp로 `VTA_PLACE_DIRECTIVE=ExtraTimingOpt run_flow.sh mg2bqt` → `route_s.tcl rs_mg2bqt.dcp rso_mg2bqt opt` → RapidWright → `route_s.tcl` → `mmcm_hp_set.tcl … 40.5` | 359.96 / 494.95 MHz,<br>HP 281.7 MHz |
 | single | `make bin SYSTOLIC=1 ALUMUL=1 DWU=1 DMA=2 LOAD2P=1 GEMM=2clka FREQ=403 GFREQ=580 ACCLAT=9 G2ABN=1 K2=1 O2=1 PK=1 RQACC=1 BUILD_TAG=rqa3 IMPL_STRATEGY=Performance_ExtraTimingOpt`<br>→ `po.tcl`(배선 뒤 phys_opt) → `g2a_retime.tcl po_rqa3.dcp rt_rqa3 0 bit` | 398.10 / 572.26 MHz<br>(MMCM 81.125 → 80.125) |
 
 - 둘 다 지금 기본 판(g2b, 2b)과 같은 옵션에 `RQACC=1`만 더했다.
 - **single:** 2b와 같은 전략(`Congestion_SpreadLogic_medium`, rqa1)과 `Congestion_SpreadLogic_high`(rqa2)는 배선이 끝나지 않았다. 겹친 노드 1–3개가 끝내 남고, 라우터가 큰 부분을 몇 번씩 다시 배선했다. `Performance_ExtraTimingOpt`(rqa3)는 배선 뒤 EVTA −0.024 / GEMM −0.046 ns였다. phys_opt 뒤 MMCM을 세 칸 낮춰 맞췄다(2b보다 1.2 % 낮은 클럭).
+- **single 403 / 580을 다시 노린 것(모두 실패, 398 / 572 판으로 마침):**
+  - Vivado incremental(`scripts/incr_impl.tcl`, 참조 2b `rt_t8.dcp`): 셀 일치 79.84 %. 2020.1은 80 % 아래면 incremental을 하지 않고 이 기준(`config_implementation autoIncr.cellMatch`, 80–100)은 낮출 수 없다. HLS가 compute를 다시 스케줄해 내부 이름이 바뀐 탓이다.
+  - 배치 복사(`scripts/place_copy.tcl`, 맞추기는 `place_copy_match.py`): 2b와 이름 / 종류가 같은 셀 145,318개(76.5 %)를 2b 자리에 놓고 나머지를 `place_design`. 같은 slice에서 GEMM `rmw1` 주소 LUT가 매번 못 들어가 주변을 넓혀 비우며 되풀이하다 Vivado가 DRC에서 segfault.
+  - 배치 지시어 5개(`scripts/impl_var.tcl`: AltSpreadLogic_high / medium, ExtraNetDelay_high, Explore, EarlyBlockPlacement): 배선의 겹친 노드가 1–3개에서 수만 개로 되돌아가기를 되풀이해 끝나지 않았다(rqa1 / rqa2와 같음).
 - 보드 보관: `bit/evta_single_amul_dw_rqa_2clka9_dma2_w2_k2_bn_o2pkh_398MHz_g572_261210/`, `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_dma2_w2_398mhz_g572_bn_k2_o2pkh_rq.bin`.
 
 ## 5. 결과
@@ -88,7 +93,10 @@ Resnet50의 residual conv에서 conv 출력을 int8로 바꾸는 ALU 세 단계(
 | g2bq | `ExtraNetDelay_high`<br>(g2b와 같음) | 행을 지나는 net 51개(g2b 30), RapidWright 뒤 41 sink 남음, 최종 985 net 덜 배선, 16 net이 고장 셀: **못 씀** |
 | g2bqt | `ExtraTimingOpt` | 행 44 net, RapidWright 뒤 2 sink. 행 검사 0. EVTA −0.152(`store_3` 제어 응답이 행을 넘는 경로 2곳), HP −0.291 ns → 아래처럼 고침: **씀** |
 | g2bqs | `AltSpreadLogic_medium` | 행 검사 0, EVTA −0.194 ns(17곳) |
-| 그 밖 | Explore 등, incremental(g2b 배치에서 시작, `VTA_INCR_REF`) | 진행 중 |
+| **g2bqh** | `AltSpreadLogic_high` | RapidWright 뒤 0 sink, 행 검사 0, EVTA +0.004 / GEMM +0.030 / **HP(333 MHz) +0.012 ns**: 클럭을 낮추지 않고 맞음. **multi4 기본** |
+| g2bqe | `Explore` | 행 검사 0, HP −0.224 ns |
+| g2bql | `ExtraNetDelay_low` | 행 PIP 3(고장 셀 1), HP −3.3 ns |
+| g2bqi, g2bqr | incremental(`VTA_INCR_REF` = g2b `routed_mg2b.dcp` / `rs_mg2b.dcp`) | 셀 59 % / net 38 %만 같아 Vivado가 일반 흐름으로 돌림(2020.1은 80 % / 75 % 아래면 incremental을 하지 않고, 이 기준은 낮출 수 없다) |
 
 - **g2bqt 고치기:**
   1. 배선 뒤 phys_opt(`route_s.tcl … opt`)를 돌렸다. EVTA +0.010, GEMM +0.021, HP +0.002 ns가 됐지만, HP net 5개가 행으로 들어갔다(4개는 고장 셀).
@@ -97,7 +105,7 @@ Resnet50의 residual conv에서 conv 출력을 int8로 바꾸는 ALU 세 단계(
   4. `stuckchk.py`(기준 g2b 판)는 0이었다.
 - **배치를 여러 갈래로 돌린 이유:** 바뀐 것은 compute의 ALU mux뿐인데도 HLS 스케줄과 배치가 달라지면서 행을 지나는 net, 늦은 경로가 크게 바뀌었다. 그래서 opt dcp(합성 결과) 하나로 배치 지시어만 바꿔 동시에 돌렸다(한 갈래 약 2.5시간, Vivado 하나 14–20 GB, RapidWright heap `RW_XMX=32g`).
 - **incremental:** `place_d.tcl`의 `VTA_INCR_REF=<routed dcp>`는 g2b의 배치 / 배선(`routed_mg2b.dcp`, `rs_mg2b.dcp`)을 참조로 읽고 시작한다(`read_checkpoint -incremental`; Vivado 2020.1은 `RuntimeOptimized`로 돈다).
-- 보드 보관: `bit/evta_multi4_amul_dw_rqa_2clka9_dma2_360MHz_g495_bn_hp282_261210/`, `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_amul_dw_rqa_2clka9_dma2_360mhz_g495_bn_hp282_rq.bin`.
+- 보드 보관: HP 333 판 `bit/evta_multi4_amul_dw_rqa_2clka9_dma2_360MHz_g495_bn_hp333_261210/`(기본), HP 282 판 `bit/evta_multi4_amul_dw_rqa_2clka9_dma2_360MHz_g495_bn_hp282_261210/`, `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_amul_dw_rqa_2clka9_dma2_360mhz_g495_bn_hp282_rq.bin`.
 
 ### 5.2 multi4 (EVTA 4개)
 
@@ -105,17 +113,17 @@ Resnet50의 residual conv에서 conv 출력을 int8로 바꾸는 ALU 세 단계(
 
 **4개 동시 fps**(copy들이 각자 돎, Resnet 계열 copy당 100장 / 나머지 25장, g2b와 번갈아 3번 평균, `_pcsysO`):
 
-| 모델 | g2b<br>360 / 495, HP 313<br>fps | `_rqa`<br>360 / 495, HP 282<br>fps | 차이<br>% | `_rqa`<br>GOPS |
-|---|---|---|---|---|
-| **Resnet50Tv** | 83.2 | **84.8** | **+1.9** | **693** |
-| Resnet50 | 82.6 | 84.0 | +1.7 | 687 |
-| Resnet18 | 220.4 | 222.3 | +0.9 | 823 |
-| VGG16 CIFAR-10 | 651.0 | 639.5 | −1.8 | 403 |
-| MobileNetV2 | 365.3 | 364.9 | 0 | 240 |
-| MobileNetV2Tf | 361.7 | 362.4 | 0 | 238 |
-| DeiT-tiny | 48.2 | 48.3 | 0 | 105 |
+| 모델 | g2b<br>HP 313<br>fps | `_rqa`<br>HP 282<br>fps | **`_rqa`**<br>**HP 333**<br>**fps** | g2b 대비<br>% | HP 333<br>GOPS |
+|---|---|---|---|---|---|
+| **Resnet50Tv** | 83.4 | 84.8 | **86.4** | **+3.5** | **706** |
+| Resnet50 | 82.6 | 84.0 | 85.7 | +3.7 | 701 |
+| Resnet18 | 220.3 | 222.3 | 224.0 | +1.7 | 829 |
+| VGG16 CIFAR-10 | 652.5 | 637.4 | 665.4 | +2.0 | 419 |
+| MobileNetV2 | 370.6 | 366.8 | 376.5 | +1.6 | 248 |
+| MobileNetV2Tf | 371.5 | 366.2 | 376.7 | +1.4 | 248 |
+| DeiT-tiny | 48.7 | 48.3 | 47.9 | −1.5 | 105 |
 
 - 클럭당 MAC은 4 × 512(밖 클럭 기준, GEMM 클럭을 2배로 셈)이다. top-1은 dump가 같아 g2b와 같다(Resnet50Tv ImageNet val 76.15 → 75.29 %).
 - GOPS = 한 장의 GOP × fps(`run_prof.sh`가 찍는 값: Resnet50 / Resnet50Tv 8.178, Resnet18 3.700, VGG16 0.630, MobileNetV2 0.658, DeiT 2.182 GOP; [evta_perf_latest.md](evta_perf_latest.md)).
-- **목표 2:** Resnet50Tv 693 GOPS가 689 GOPS(DPU S 655.3 GOPS의 105 %)를 넘는다. fps로 DPU S의 106.1 %다.
-- 상한(자르기를 뺀 경우, g2b 클럭 +3.2 %)보다 작은 것은 HP 클럭(313 → 281.7 MHz) 때문으로 본다. 전송이 많은 VGG16은 1.8 % 느려졌다.
+- **목표 2:** Resnet50Tv 706 GOPS가 689 GOPS(DPU S 655.3 GOPS의 105 %)를 넘는다(107.8 %). fps로 DPU S의 108.1 %다. HP 282 판으로도 693 GOPS로 넘었다.
+- HP 282 판이 상한(자르기를 뺀 경우, g2b 클럭 +3.2 %)보다 작았던 것은 HP 클럭(313 → 281.7 MHz) 때문이었다(VGG16 −2.3 %). HP 333 판은 상한에 닿는다. DeiT는 세 판 모두 3번 값이 47.6–49.1로 흔들려 차이가 잡음 안이다.
