@@ -52,7 +52,8 @@ Resnet50의 residual conv에서 conv 출력을 int8로 바꾸는 ALU 세 단계(
 
 | 판 | 명령 | 결과 |
 |---|---|---|
-| multi4 | (기본, HP 333) 같은 opt dcp로 `VTA_CONTAIN=1 VTA_PLACE_DIRECTIVE=AltSpreadLogic_high run_flow.sh mg2bqh` | 359.96 / 494.95 MHz,<br>HP 333.0 MHz |
+| multi4 | (**기본**, 350 / 525) 아래 HP 333 판의 배치 / 배선 그대로 `retarget.tcl rs_mg2bqh.dcp rt_a525 1 10.5 3.0 2` → `route_s.tcl` | 349.97 / 524.95 MHz,<br>HP 333.0 MHz |
+| multi4 | (HP 333) 같은 opt dcp로 `VTA_CONTAIN=1 VTA_PLACE_DIRECTIVE=AltSpreadLogic_high run_flow.sh mg2bqh` | 359.96 / 494.95 MHz,<br>HP 333.0 MHz |
 | multi4 | (HP 282) `VTA_CONTAIN=1 VTA_PLACE_DIRECTIVE=ExtraNetDelay_high m4_build.sh g2bq SYSTOLIC=1 ALUMUL=1 DWU=1 DMA=2 GEMM=2clka ACCLAT=9 G2ABN=1 FREQ=360 GFREQ=500 IMPL_STRATEGY=Performance_ExtraTimingOpt RQACC=1`<br>→ 같은 opt dcp로 `VTA_PLACE_DIRECTIVE=ExtraTimingOpt run_flow.sh mg2bqt` → `route_s.tcl rs_mg2bqt.dcp rso_mg2bqt opt` → RapidWright → `route_s.tcl` → `mmcm_hp_set.tcl … 40.5` | 359.96 / 494.95 MHz,<br>HP 281.7 MHz |
 | single | `make bin SYSTOLIC=1 ALUMUL=1 DWU=1 DMA=2 LOAD2P=1 GEMM=2clka FREQ=403 GFREQ=580 ACCLAT=9 G2ABN=1 K2=1 O2=1 PK=1 RQACC=1 BUILD_TAG=rqa3 IMPL_STRATEGY=Performance_ExtraTimingOpt`<br>→ `po.tcl`(배선 뒤 phys_opt) → `g2a_retime.tcl po_rqa3.dcp rt_rqa3 0 bit` | 398.10 / 572.26 MHz<br>(MMCM 81.125 → 80.125) |
 
@@ -126,4 +127,17 @@ Resnet50의 residual conv에서 conv 출력을 int8로 바꾸는 ALU 세 단계(
 - 클럭당 MAC은 4 × 512(밖 클럭 기준, GEMM 클럭을 2배로 셈)이다. top-1은 dump가 같아 g2b와 같다(Resnet50Tv ImageNet val 76.15 → 75.29 %).
 - GOPS = 한 장의 GOP × fps(`run_prof.sh`가 찍는 값: Resnet50 / Resnet50Tv 8.178, Resnet18 3.700, VGG16 0.630, MobileNetV2 0.658, DeiT 2.182 GOP; [evta_perf_latest.md](evta_perf_latest.md)).
 - **목표 2:** Resnet50Tv 706 GOPS가 689 GOPS(DPU S 655.3 GOPS의 105 %)를 넘는다(107.8 %). fps로 DPU S의 108.1 %다. HP 282 판으로도 693 GOPS로 넘었다.
+- **클럭 350 / 525:** HP 333 판의 배치 / 배선을 그대로 두고 MMCM만 바꾼 판이 4개 동시 Resnet50Tv 86.2 → **89.2 fps(729 GOPS)**, Resnet50 85.4 → 88.3, Resnet18 223.9 → 234.7, VGG16 663.0 → 668.8, MobileNetV2Tf 373.2 → 380.1, DeiT 48.6 → 48.9 fps(번갈아 3번, dump = g2b)다. 이것이 multi4 기본이다. 344 / 537.5와 338.5 / 550은 GEMM −0.027 / −0.070 ns로 못 맞췄다.
+- **550 MHz 시도(모두 실패):** `FREQ=340 GFREQ=550`으로 다시 빌드(`m4_build.sh g5`; HLS 목표 클럭은 `FREQ`와 상관없어 HLS IP는 그대로)하고, 같은 opt dcp로 여섯 갈래를 동시에 돌렸다(EVTA 340.0 / GEMM 552.4 MHz).
+
+| 갈래 | 방식 | GEMM WNS | Y219 |
+|---|---|---|---|
+| g5i | incremental, 참조 `routed_mg2bqh.dcp`(일치 기준 통과, 실제로 incremental) | −0.119 ns | 통과 |
+| g5r | incremental, 참조 `rs_mg2bqh.dcp` | – | 참조 dcp의 WNS가 −9999(RapidWright가 쓴 dcp)라 일반 흐름 → g5n과 같아 멈춤 |
+| g5e | Explore | −0.070 ns | 실패(고장 셀 8) |
+| g5t | ExtraTimingOpt | −0.190 ns | 실패(고장 셀 16) |
+| g5 | AltSpreadLogic_high | 최종 −2.289 ns | – |
+| g5n | ExtraNetDelay_high | 배선 직후 −0.045, RapidWright 뒤 −1.857 ns | 실패(고장 셀 37, 행 PIP 61) |
+
+- g5i를 맞추려면 GEMM을 약 518 MHz로 낮춰야 해 350 / 525보다 못하다. multi4 GEMM 클럭은 525 MHz에서 멈춘다.
 - HP 282 판이 상한(자르기를 뺀 경우, g2b 클럭 +3.2 %)보다 작았던 것은 HP 클럭(313 → 281.7 MHz) 때문이었다(VGG16 −2.3 %). HP 333 판은 상한에 닿는다. DeiT는 세 판 모두 3번 값이 47.6–49.1로 흔들려 차이가 잡음 안이다.
