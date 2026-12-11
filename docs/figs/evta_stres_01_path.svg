@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="640" viewBox="0 0 1400 640" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif">
+<title>그림 S1. residual add 자리: gsi(compute 안) vs _sr(STORE 안)</title>
+<defs><marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker><marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f5f98"/></marker><marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c06a10"/></marker><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3c8a35"/></marker><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker><marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6d4596"/></marker><marker id="ay" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a7b00"/></marker><marker id="agr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888888"/></marker></defs>
+<rect x="0" y="0" width="1400" height="640" fill="#ffffff"/>
+<text x="700.0" y="34" font-size="19" fill="#333333" text-anchor="middle" font-weight="bold">그림 S1. residual add 자리: gsi(compute 안) vs _sr(STORE 안)</text>
+<text x="30" y="78" font-size="16" fill="#333333" text-anchor="start" font-weight="bold">① gsi: residual을 inp로 LOAD하고 단위 행렬 GEMM으로 acc에 더한다</text>
+<rect x="30" y="100" width="160" height="64" rx="6" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="110.0" y="127.77499999999999" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">DRAM</text>
+<text x="110.0" y="145.325" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">입력 x · weight</text>
+<rect x="266" y="100" width="160" height="64" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="346.0" y="127.77499999999999" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">inp / wgt</text>
+<text x="346.0" y="145.325" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">SRAM</text>
+<rect x="502" y="100" width="160" height="64" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="582.0" y="127.77499999999999" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">acc</text>
+<text x="582.0" y="145.325" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">int32</text>
+<rect x="738" y="100" width="160" height="64" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="818.0" y="127.77499999999999" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">ALU / GEMM rq</text>
+<text x="818.0" y="145.325" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">requantize · relu</text>
+<rect x="974" y="100" width="160" height="64" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="1054.0" y="127.77499999999999" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">out</text>
+<text x="1054.0" y="145.325" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">int8</text>
+<rect x="1210" y="100" width="160" height="64" rx="6" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="1290.0" y="127.77499999999999" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">DRAM</text>
+<text x="1290.0" y="145.325" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">출력</text>
+<polyline points="190,132.0 266,132.0" fill="none" stroke="#333333" stroke-width="2" marker-end="url(#ak)"/>
+<text x="228.0" y="124.0" font-size="11" fill="#333333" text-anchor="middle" font-weight="normal">LOAD</text>
+<polyline points="426,132.0 502,132.0" fill="none" stroke="#333333" stroke-width="2" marker-end="url(#ak)"/>
+<text x="464.0" y="124.0" font-size="11" fill="#333333" text-anchor="middle" font-weight="normal">GEMM</text>
+<polyline points="662,132.0 738,132.0" fill="none" stroke="#333333" stroke-width="2" marker-end="url(#ak)"/>
+<polyline points="898,132.0 974,132.0" fill="none" stroke="#333333" stroke-width="2" marker-end="url(#ak)"/>
+<polyline points="1134,132.0 1210,132.0" fill="none" stroke="#333333" stroke-width="2" marker-end="url(#ak)"/>
+<text x="1172.0" y="124.0" font-size="11" fill="#333333" text-anchor="middle" font-weight="normal">STORE</text>
+<rect x="30" y="210" width="160" height="64" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="110.0" y="237.775" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">DRAM</text>
+<text x="110.0" y="255.32500000000002" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">residual r</text>
+<rect x="266" y="210" width="160" height="64" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="346.0" y="237.775" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">inp 위쪽 entry</text>
+<text x="346.0" y="255.32500000000002" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">+ 단위 행렬 weight</text>
+<polyline points="190,242 266,242" fill="none" stroke="#c06a10" stroke-width="2" marker-end="url(#ao)"/>
+<text x="228.0" y="234" font-size="11" fill="#c06a10" text-anchor="middle" font-weight="normal">LOAD</text>
+<polyline points="426,242 582.0,242 582.0,164" fill="none" stroke="#c06a10" stroke-width="2" marker-end="url(#ao)"/>
+<text x="590.0" y="234" font-size="11" fill="#c06a10" text-anchor="start" font-weight="normal">단위 행렬 GEMM: acc += r</text>
+<rect x="718" y="214" width="560" height="56" rx="6" fill="#fbe9e7" stroke="#c0392b" stroke-width="1.6"/>
+<text x="998.0" y="237.775" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">tile마다 residual LOAD가 그 tile의 GEMM 뒤에 시작(inp 자리를 같이 씀)</text>
+<text x="998.0" y="255.32500000000002" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">→ compute가 기다리고, residual 자리 때문에 schedule도 좁아진다</text>
+<line x1="30" y1="300" x2="1370" y2="300" stroke="#888888" stroke-width="1" stroke-dasharray="5,4"/>
+<text x="30" y="338" font-size="16" fill="#333333" text-anchor="start" font-weight="bold">② _sr (STRES=1): conv는 그냥 conv, STORE가 DRAM에 쓰기 직전에 residual을 읽어 더한다</text>
+<rect x="30" y="360" width="160" height="64" rx="6" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="110.0" y="387.77500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">DRAM</text>
+<text x="110.0" y="405.32500000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">입력 x · weight</text>
+<rect x="266" y="360" width="160" height="64" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="346.0" y="387.77500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">inp / wgt</text>
+<text x="346.0" y="405.32500000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">SRAM</text>
+<rect x="502" y="360" width="160" height="64" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="582.0" y="387.77500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">acc</text>
+<text x="582.0" y="405.32500000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">int32</text>
+<rect x="738" y="360" width="160" height="64" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="818.0" y="387.77500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">GEMM rq</text>
+<text x="818.0" y="405.32500000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">requantize</text>
+<rect x="974" y="360" width="160" height="64" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="1054.0" y="387.77500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">out</text>
+<text x="1054.0" y="405.32500000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">int8 v</text>
+<rect x="1210" y="360" width="160" height="64" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="1290.0" y="387.77500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">STORE</text>
+<text x="1290.0" y="405.32500000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">+ residual 더하기</text>
+<polyline points="190,392.0 266,392.0" fill="none" stroke="#333333" stroke-width="2" marker-end="url(#ak)"/>
+<text x="228.0" y="384.0" font-size="11" fill="#333333" text-anchor="middle" font-weight="normal">LOAD</text>
+<polyline points="426,392.0 502,392.0" fill="none" stroke="#333333" stroke-width="2" marker-end="url(#ak)"/>
+<text x="464.0" y="384.0" font-size="11" fill="#333333" text-anchor="middle" font-weight="normal">GEMM</text>
+<polyline points="662,392.0 738,392.0" fill="none" stroke="#333333" stroke-width="2" marker-end="url(#ak)"/>
+<polyline points="898,392.0 974,392.0" fill="none" stroke="#333333" stroke-width="2" marker-end="url(#ak)"/>
+<polyline points="1134,392.0 1210,392.0" fill="none" stroke="#333333" stroke-width="2" marker-end="url(#ak)"/>
+<rect x="1210" y="520" width="160" height="64" rx="6" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="1290.0" y="547.775" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">DRAM</text>
+<text x="1290.0" y="565.3249999999999" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">출력 z</text>
+<polyline points="1290.0,424 1290.0,520" fill="none" stroke="#3c8a35" stroke-width="2" marker-end="url(#ag)"/>
+<text x="1298.0" y="476" font-size="11" fill="#3c8a35" text-anchor="start" font-weight="normal">HP1 W</text>
+<rect x="738" y="520" width="160" height="64" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="818.0" y="547.775" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">DRAM</text>
+<text x="818.0" y="565.3249999999999" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">residual r</text>
+<polyline points="898,552 1188,552 1188,410 1210,410" fill="none" stroke="#c06a10" stroke-width="2" marker-end="url(#ao)"/>
+<text x="994" y="544" font-size="11" fill="#c06a10" text-anchor="start" font-weight="normal">HP1 R (같은 offset을 burst로)</text>
+<text x="1172.0" y="384" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">v</text>
+<text x="1180" y="470" font-size="12" fill="#c06a10" text-anchor="end" font-weight="normal">r</text>
+<rect x="30" y="470" width="620" height="120" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="40" y="508.225" font-size="13" fill="#333333" text-anchor="start" font-weight="bold">compute는 residual을 모른다</text>
+<text x="40" y="525.775" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">· residual LOAD · 단위 행렬 GEMM · ALU pass가 없다</text>
+<text x="40" y="543.325" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">· 다음 tile의 GEMM을 바로 이어 간다</text>
+<text x="40" y="560.875" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">· STORE 명령의 빈 비트에 residual 주소와 인자</text>
+</svg>

@@ -613,9 +613,22 @@ EVTA가 97 %다. CPU에 남은 것은 avgpool과 invalidate 정도였다.
 - 그래서 §5.11의 숨지 못한 STORE 1.81 ms와 입력 1.76 ms는 run 경계가 아니라 run 안(conv3 / conv1 / downsample)에서 드러난다. 후보 A의 예상(−0.8 ~ 1.2 ms)은 틀렸고, 1단계의 −0.11 ms가 A의 몫이다.
 - 코드는 약 150줄의 token 처리라 넣지 않았다.
 
+**§5.11 후보 A 4단계 계획의 상태:**
+
+| 단계 | 내용 | 예상<br>ms | 상태 |
+|---|---|---|---|
+| 1 | run을 이어 넣기(FINISH 뺌), CPU가 결과를 볼 때만 FINISH 하나짜리 run | −0.2 ~ 0.3 | 했다(`EVTA_CHAIN`, 기본 켬).<br>Resnet50Tv −0.11 |
+| 2 | B의 weight LOAD가 A의 마지막 GEMM 뒤에 바로 시작 | −0.4 ~ 0.7 | 해 보고 되돌림.<br>Resnet50Tv −0.03 |
+| 3 | B의 첫 tile 입력이 A의 앞쪽 행에만 기대면 A의 마지막 STORE를 기다리지 않음 | 2 뒤에 판단 | 안 함. 2에서 run 경계에 남은 시간이 작다고 나왔다. 3도 같은 경계 시간을 줄이는 것이라 상한이 작다(재지는 않음) |
+| 4 | 장 사이: 다음 장 입력을 conv0 입력 buffer에 미리 묶기, conv0을 run 하나로, softmax와 다음 장 시작 겹치기 | −0.2 ~ 0.4 | 안 함. run 경계가 아니라 장 사이 CPU 일이라 1–3과 따로 할 수 있다 |
+
+- 1–3은 run 경계의 빈틈을 줄이는 것이다. 1에서 경계당 약 2 µs를 줄였고, 2로 남은 것이 거의 없음을 확인했다. 그래서 다음은 후보 B(§5.13)로 갔다.
+
 ### 5.13 residual을 STORE에서 더하기 (`STRES`, `_sr`, 12-11)
 
 §5.11 후보 B다. 처음 안(residual을 DMA로 acc에 바로 LOAD)은 재 보고 바꿨다.
+
+- 동작 설명과 그림(데이터 경로, store DMA 안, tile 시간, 두 path의 순서): [evta_store_residual_guide.md](evta_store_residual_guide.md)
 
 **먼저 잰 것(gsi, 1장 ms = `THROUGHPUT 1`, 시간만 재는 스위치, 결과는 틀림):**
 

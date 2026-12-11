@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="640" viewBox="0 0 1400 640" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif">
+<title>그림 S2. store_dma.v RES: burst 두 개를 같은 순서로 보내고 FIFO로 맞춘다</title>
+<defs><marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker><marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f5f98"/></marker><marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c06a10"/></marker><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3c8a35"/></marker><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker><marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6d4596"/></marker><marker id="ay" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a7b00"/></marker><marker id="agr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888888"/></marker></defs>
+<rect x="0" y="0" width="1400" height="640" fill="#ffffff"/>
+<text x="700.0" y="34" font-size="19" fill="#333333" text-anchor="middle" font-weight="bold">그림 S2. store_dma.v RES: burst 두 개를 같은 순서로 보내고 FIFO로 맞춘다</text>
+<rect x="30" y="70" width="300" height="150" rx="6" fill="#f1eaf8" stroke="#6d4596" stroke-width="1.6"/>
+<text x="180.0" y="114.45" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">issuer (STORE 명령 하나)</text>
+<text x="180.0" y="132.0" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">행마다 burst 길이 L =</text>
+<text x="180.0" y="149.55" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">min(남은 행, out 4 KB 경계,</text>
+<text x="180.0" y="167.10000000000002" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">      residual 4 KB 경계)</text>
+<text x="180.0" y="184.65" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">AW와 AR을 같은 사이클에 같이</text>
+<rect x="480" y="70" width="260" height="60" rx="6" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="610.0" y="95.77499999999999" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">HP1 AW (쓰기 주소)</text>
+<text x="610.0" y="113.32499999999999" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">out 주소, 길이 L</text>
+<rect x="480" y="160" width="260" height="60" rx="6" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="610.0" y="185.775" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">HP1 AR (읽기 주소)</text>
+<text x="610.0" y="203.32500000000002" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">residual 주소, 길이 L</text>
+<polyline points="330,100 480,100" fill="none" stroke="#6d4596" stroke-width="2" marker-end="url(#ap)"/>
+<polyline points="330,190 480,190" fill="none" stroke="#6d4596" stroke-width="2" marker-end="url(#ap)"/>
+<rect x="800" y="70" width="570" height="150" rx="6" fill="#ffffff" stroke="#333333" stroke-width="1.6"/>
+<text x="810" y="114.45" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">· 진행 중인 burst 최대 16개(MAX_OUT): AR이 데이터보다 먼저 나가</text>
+<text x="810" y="132.0" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">  DDR 읽기 지연(수십~100여 사이클)을 미리 흡수</text>
+<text x="810" y="149.55" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">· 같은 ID의 R은 AR 순서대로, W는 AW 순서대로</text>
+<text x="810" y="167.10000000000002" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">  → rf의 k번째 beat = fq의 k번째 beat (주소 비교 없음)</text>
+<text x="810" y="184.65" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">· beat = 128 bit = out 한 줄 = int8 16개</text>
+<rect x="30" y="300" width="170" height="64" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="115.0" y="327.77500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">out SRAM</text>
+<text x="115.0" y="345.32500000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">(conv 결과 v)</text>
+<rect x="250" y="300" width="150" height="64" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="325.0" y="327.77500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">fq</text>
+<text x="325.0" y="345.32500000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">8칸</text>
+<rect x="30" y="430" width="170" height="64" rx="6" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="115.0" y="457.77500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">HP1 R</text>
+<text x="115.0" y="475.32500000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">(residual r)</text>
+<rect x="250" y="430" width="150" height="64" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="325.0" y="457.77500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">rf</text>
+<text x="325.0" y="475.32500000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">16칸</text>
+<polyline points="200,332 250,332" fill="none" stroke="#2f5f98" stroke-width="2" marker-end="url(#ab)"/>
+<polyline points="200,462 250,462" fill="none" stroke="#c06a10" stroke-width="2" marker-end="url(#ao)"/>
+<rect x="460" y="340" width="150" height="84" rx="6" fill="#fbf6dc" stroke="#9a7b00" stroke-width="1.6"/>
+<text x="535.0" y="369.0" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">pop</text>
+<text x="535.0" y="386.55" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">둘 다 head에</text>
+<text x="535.0" y="404.1" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">있을 때만</text>
+<polyline points="400,332 430,332 430,370 460,370" fill="none" stroke="#2f5f98" stroke-width="2" marker-end="url(#ab)"/>
+<polyline points="400,462 430,462 430,396 460,396" fill="none" stroke="#c06a10" stroke-width="2" marker-end="url(#ao)"/>
+<rect x="670" y="290" width="400" height="214" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="870.0" y="348.90000000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">6단 pipeline, 16 byte 동시</text>
+<text x="870.0" y="366.45000000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">s = (v ≪ shlV) + (r ≪ shlT)</text>
+<text x="870.0" y="384.00000000000006" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">y = clip((s + rnd) ≫ shift, lo, hi)</text>
+<text x="870.0" y="401.55000000000007" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">  rnd 1: +2^(shift−1)</text>
+<text x="870.0" y="419.1" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">  rnd 2: 음수면 1 더 뺌 (rq와 같다)</text>
+<text x="870.0" y="436.65000000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">z = clip(m2 ? (y + 2^(q2−1)) ≫ q2</text>
+<text x="870.0" y="454.20000000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">          : y ≪ q2, a2, b2)</text>
+<polyline points="610,382 670,382" fill="none" stroke="#333333" stroke-width="2" marker-end="url(#ak)"/>
+<rect x="1120" y="340" width="100" height="84" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="1170.0" y="377.77500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">cq</text>
+<text x="1170.0" y="395.32500000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">16칸</text>
+<polyline points="1070,382 1120,382" fill="none" stroke="#3c8a35" stroke-width="2" marker-end="url(#ag)"/>
+<rect x="1260" y="340" width="110" height="84" rx="6" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="1315.0" y="377.77500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">HP1 W</text>
+<text x="1315.0" y="395.32500000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">→ DDR</text>
+<polyline points="1220,382 1260,382" fill="none" stroke="#3c8a35" stroke-width="2" marker-end="url(#ag)"/>
+<rect x="30" y="540" width="1340" height="80" rx="6" fill="#fbe9e7" stroke="#c0392b" stroke-width="1.6"/>
+<text x="700.0" y="575.775" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">멈춤(backpressure): rf가 12칸 이상이면 rready = 0 (DDR 읽기 멈춤) · cq가 차면 pop 멈춤 · residual이 늦으면 W만 늦어지고 값은 어긋나지 않는다</text>
+<text x="700.0" y="593.3249999999999" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">읽기가 같은 주소의 쓰기보다 먼저 끝나므로 residual이 출력 자신(in place)이어도 맞다</text>
+</svg>

@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="560" viewBox="0 0 1400 560" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif">
+<title>그림 S3. tile 두 개의 시간 (개념도: 길이는 실제 비율이 아님)</title>
+<defs><marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker><marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f5f98"/></marker><marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c06a10"/></marker><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3c8a35"/></marker><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker><marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6d4596"/></marker><marker id="ay" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a7b00"/></marker><marker id="agr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888888"/></marker></defs>
+<rect x="0" y="0" width="1400" height="560" fill="#ffffff"/>
+<text x="700.0" y="34" font-size="19" fill="#333333" text-anchor="middle" font-weight="bold">그림 S3. tile 두 개의 시간 (개념도: 길이는 실제 비율이 아님)</text>
+<text x="30" y="76" font-size="15" fill="#333333" text-anchor="start" font-weight="bold">① gsi</text>
+<text x="30" y="116" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">LOAD</text>
+<line x1="190" y1="136" x2="1324" y2="136" stroke="#888888" stroke-width="0.6" stroke-dasharray="5,4"/>
+<text x="30" y="168" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">compute</text>
+<line x1="190" y1="188" x2="1324" y2="188" stroke="#888888" stroke-width="0.6" stroke-dasharray="5,4"/>
+<text x="30" y="220" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">STORE</text>
+<line x1="190" y1="240" x2="1324" y2="240" stroke="#888888" stroke-width="0.6" stroke-dasharray="5,4"/>
+<rect x="190" y="90" width="126" height="40" rx="3" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="253.0" y="114.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">x·w 1</text>
+<rect x="316" y="90" width="126" height="40" rx="3" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="379.0" y="114.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">x·w 2</text>
+<rect x="568" y="90" width="84" height="40" rx="3" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="610.0" y="114.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">r 1</text>
+<rect x="967.0" y="90" width="84.0" height="40" rx="3" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="1009.0" y="114.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">r 2</text>
+<rect x="316" y="142" width="252" height="40" rx="3" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="442.0" y="166.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">GEMM 1</text>
+<rect x="568" y="142" width="84" height="40" rx="3" fill="#fbe9e7" stroke="#c0392b" stroke-width="1.6" stroke-dasharray="6,4"/>
+<text x="610.0" y="166.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">기다림</text>
+<rect x="652" y="142" width="63.0" height="40" rx="3" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="683.5" y="166.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">I-GEMM</text>
+<rect x="715.0" y="142" width="252.0" height="40" rx="3" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="841.0" y="166.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">GEMM 2</text>
+<rect x="967.0" y="142" width="84.0" height="40" rx="3" fill="#fbe9e7" stroke="#c0392b" stroke-width="1.6" stroke-dasharray="6,4"/>
+<text x="1009.0" y="166.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">기다림</text>
+<rect x="1051.0" y="142" width="63.0" height="40" rx="3" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="1082.5" y="166.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">I-GEMM</text>
+<rect x="715.0" y="194" width="126.0" height="40" rx="3" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="778.0" y="218.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">STORE 1</text>
+<rect x="1114" y="194" width="126" height="40" rx="3" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="1177.0" y="218.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">STORE 2</text>
+<text x="1252.6000000000001" y="220" font-size="13" fill="#c0392b" text-anchor="start" font-weight="bold">끝</text>
+<text x="30" y="316" font-size="15" fill="#333333" text-anchor="start" font-weight="bold">② _sr</text>
+<text x="30" y="356" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">LOAD</text>
+<line x1="190" y1="376" x2="1324" y2="376" stroke="#888888" stroke-width="0.6" stroke-dasharray="5,4"/>
+<text x="30" y="408" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">compute</text>
+<line x1="190" y1="428" x2="1324" y2="428" stroke="#888888" stroke-width="0.6" stroke-dasharray="5,4"/>
+<text x="30" y="460" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">STORE</text>
+<line x1="190" y1="480" x2="1324" y2="480" stroke="#888888" stroke-width="0.6" stroke-dasharray="5,4"/>
+<rect x="190" y="330" width="126" height="40" rx="3" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="253.0" y="354.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">x·w 1</text>
+<rect x="316" y="330" width="126" height="40" rx="3" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="379.0" y="354.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">x·w 2</text>
+<rect x="316" y="382" width="252" height="40" rx="3" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="442.0" y="406.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">GEMM 1</text>
+<rect x="568" y="382" width="252" height="40" rx="3" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="694.0" y="406.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">GEMM 2</text>
+<rect x="568" y="434" width="147.0" height="40" rx="3" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="641.5" y="458.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">STORE 1 + r 1</text>
+<rect x="820" y="434" width="147.0" height="40" rx="3" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="893.5" y="458.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">STORE 2 + r 2</text>
+<text x="979.6" y="460" font-size="13" fill="#3c8a35" text-anchor="start" font-weight="bold">끝</text>
+<text x="30" y="530" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">r = residual 읽기, I-GEMM = 단위 행렬 GEMM. _sr에서는 residual 읽기가 STORE 안에 숨고 compute는 GEMM만 이어 한다. STORE가 residual을 읽는 만큼 조금 느려진다.</text>
+</svg>

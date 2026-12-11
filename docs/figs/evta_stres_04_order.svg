@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="600" viewBox="0 0 1400 600" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif">
+<title>그림 S4. 두 path 중 나중에 계산되는 conv가 add를 맡는다</title>
+<defs><marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker><marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f5f98"/></marker><marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c06a10"/></marker><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3c8a35"/></marker><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker><marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6d4596"/></marker><marker id="ay" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a7b00"/></marker><marker id="agr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888888"/></marker></defs>
+<rect x="0" y="0" width="1400" height="600" fill="#ffffff"/>
+<text x="700.0" y="34" font-size="19" fill="#333333" text-anchor="middle" font-weight="bold">그림 S4. 두 path 중 나중에 계산되는 conv가 add를 맡는다</text>
+<rect x="30" y="60" width="430" height="400" rx="6" fill="#ffffff" stroke="#333333" stroke-width="1"/>
+<text x="245" y="90" font-size="15" fill="#333333" text-anchor="middle" font-weight="bold">(a) downsample을 먼저</text>
+<rect x="70" y="110" width="350" height="48" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="245.0" y="138.55" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">1. x: block 입력 (DRAM)</text>
+<rect x="70" y="172" width="350" height="48" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="245.0" y="200.55" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">2. downsample conv → DRAM</text>
+<rect x="70" y="234" width="350" height="48" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="245.0" y="262.55" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">3. conv1</text>
+<rect x="70" y="296" width="350" height="48" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="245.0" y="324.55" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">4. conv2</text>
+<rect x="70" y="358" width="350" height="48" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="245.0" y="386.55" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">5. conv3 + add + relu</text>
+<text x="245" y="438.0" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">conv3가 add를 맡음</text>
+<text x="245" y="455.55" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">r = downsample 출력</text>
+<rect x="485" y="60" width="430" height="400" rx="6" fill="#ffffff" stroke="#333333" stroke-width="1"/>
+<text x="700" y="90" font-size="15" fill="#333333" text-anchor="middle" font-weight="bold">(b) downsample을 나중에</text>
+<rect x="525" y="110" width="350" height="48" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="700.0" y="138.55" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">1. x: block 입력 (DRAM)</text>
+<rect x="525" y="172" width="350" height="48" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="700.0" y="200.55" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">2. conv1</text>
+<rect x="525" y="234" width="350" height="48" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="700.0" y="262.55" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">3. conv2</text>
+<rect x="525" y="296" width="350" height="48" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="700.0" y="324.55" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">4. conv3 → DRAM</text>
+<rect x="525" y="358" width="350" height="48" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="700.0" y="386.55" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">5. downsample conv + add + relu</text>
+<text x="700" y="438.0" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">downsample conv가 add를 맡음</text>
+<text x="700" y="455.55" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">r = conv3 출력</text>
+<rect x="940" y="60" width="430" height="400" rx="6" fill="#ffffff" stroke="#333333" stroke-width="1"/>
+<text x="1155" y="90" font-size="15" fill="#333333" text-anchor="middle" font-weight="bold">(c) identity shortcut</text>
+<rect x="980" y="110" width="350" height="48" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="1155.0" y="138.55" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">1. x: block 입력 (DRAM)</text>
+<rect x="980" y="172" width="350" height="48" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="1155.0" y="200.55" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">2. conv1</text>
+<rect x="980" y="234" width="350" height="48" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="1155.0" y="262.55" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">3. conv2</text>
+<rect x="980" y="296" width="350" height="48" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="1155.0" y="324.55" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">4. conv3 + add + relu</text>
+<text x="1155" y="376.0" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">한 가지뿐</text>
+<text x="1155" y="393.55" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">r = block 입력 x</text>
+<rect x="30" y="480" width="1340" height="100" rx="6" fill="#fbf6dc" stroke="#9a7b00" stroke-width="1.6"/>
+<text x="40" y="517.0" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">s = (v ≪ shlV) + (r ≪ shlT)는 v와 r에 대칭이다. 순서를 바꾸면 shlV ↔ shlT만 바뀌고 출력 byte는 같다. 비용도 같다(먼저 끝난 텐서를 DRAM에서 한 번 읽음).</text>
+<text x="40" y="534.55" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">어느 쪽이 나중인지는 Glow IR 순서다(VTASave findResidualFusions: add 바로 앞의 conv). 범위만 대칭이 아니다:</text>
+<text x="40" y="552.1" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">컴파일러는 conv 쪽 shift ≤ 8, residual 쪽 ≤ 6, STORE 필드는 둘 다 0–7. 벗어나면 그 conv는 전처럼 단위 행렬 GEMM으로 간다.</text>
+</svg>
