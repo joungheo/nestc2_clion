@@ -24,6 +24,7 @@
 #include <thread>
 #include <mutex>  //#### JO added (2026-10-29): profile tables of several EVTAs one after another
 #include "pynq_driver.h"
+#include <vta/hw_spec.h>   //#### JO added (2026-12-11, EVTA_CHAIN): the FINISH instruction
 #include <sys/time.h>
 #include <cstdio>   //#### JO added (2026-11-01): CheckLoadedBitstream
 #include <cstdlib>
@@ -410,8 +411,9 @@ class VTADevice {
   //#### JO changed (2026-11-05): Run split into the start and the wait for the done (VTADeviceRunStart / VTADeviceRunWait:
   //#### the CPU can work between them, cmd_queue.h RunReplay's segment hook)
   void RunStart(vta_phy_addr_t insn_phy_addr, uint32_t insn_count) {
+    if (chain_active_) ChainFence(1u << 31);   //#### JO added (2026-12-11, EVTA_CHAIN): a full run after a chain
 
-#ifdef VTA_DEBUG_MODE		  
+#ifdef VTA_DEBUG_MODE
 	printf("VTA RUN (IDX=%d)\n", vta_index_);
 	printf("insn_phyaddr=%p\n",insn_phy_addr);
 	printf("insn_count=%d\n",insn_count);
@@ -583,6 +585,70 @@ class VTADevice {
     return vta_index_;
   }
 
+  //#### JO added (2026-12-11, EVTA_CHAIN, docs/resnet50_optimization.md §5.12): runs chained without waiting for the done.
+  //#### A chained run (cmd_queue.h ChainFormat) has no FINISH: it ends with the compute NOP that pops its last STORE's and
+  //#### LOAD's tokens, and its first LOAD waits for a token of its own first compute instruction, so the next run's LOADs and
+  //#### compute come after this run's work in the compute order. ChainStart hands the next run to fetch as soon as fetch has
+  //#### read the previous one (control register: start 0 and idle 1; the count / address registers are written only then);
+  //#### load / compute / store keep running (auto-restart). ChainFence runs one FINISH after the chain and waits for its done
+  //#### (no other FINISH is in flight, so done 1 is this one). 0, or 1 on a timeout.
+  int ChainStart(vta_phy_addr_t insn_phy_addr, uint32_t insn_count) {
+    if (!chain_active_) {
+      RunStart(insn_phy_addr, insn_count);
+      chain_active_ = true;
+      return 0;
+    }
+    if (WaitFetchIdle()) return 1;
+    VTAWriteMappedReg(vta_fetch_handle_, VTA_FETCH_INSN_COUNT_OFFSET, insn_count);
+    VTAWriteMappedReg(vta_fetch_handle_, VTA_FETCH_INSN_ADDR_OFFSET, insn_phy_addr);
+    VTAWriteMappedReg(vta_fetch_handle_, 0x0, VTA_START);
+    run_count_++;
+    insn_count_ = insn_count;
+    insn_phy_ = insn_phy_addr;
+    return 0;
+  }
+  int ChainFence(uint32_t wait_cycles) {
+    if (!chain_active_) return 0;
+    chain_active_ = false;
+    if (!finish_insn_) {
+      finish_insn_ = VTAMemAlloc(sizeof(VTAGenericInsn), 1);
+      memset(finish_insn_, 0, sizeof(VTAGenericInsn));
+      static_cast<VTAGenericInsn *>(finish_insn_)->opcode = VTA_OPCODE_FINISH;
+      finish_phy_ = VTAMemGetPhyAddr(finish_insn_);
+      VTAFlushCache(finish_insn_, finish_phy_, sizeof(VTAGenericInsn));
+    }
+    if (WaitFetchIdle()) {
+      in_run_ = false;
+      return 1;
+    }
+    VTAWriteMappedReg(vta_fetch_handle_, VTA_FETCH_INSN_COUNT_OFFSET, 1);
+    VTAWriteMappedReg(vta_fetch_handle_, VTA_FETCH_INSN_ADDR_OFFSET, finish_phy_);
+    VTAReadMappedReg(vta_compute_handle_, VTA_COMPUTE_DONE_RD_OFFSET + 4);   // clear done_o_ap_vld (RunWait)
+    VTAWriteMappedReg(vta_fetch_handle_, 0x0, VTA_START);
+    gettimeofday(&run_start_, nullptr);
+    run_count_++;
+    in_run_ = true;
+    insn_count_ = 1;
+    insn_phy_ = finish_phy_;
+    return RunWait(wait_cycles);
+  }
+  int WaitFetchIdle() {
+    struct timeval t0, t1;
+    gettimeofday(&t0, nullptr);
+    for (uint32_t t = 1;; t++) {
+      const uint32_t c = VTAReadMappedReg(vta_fetch_handle_, 0x0);
+      if (!(c & 1) && (c & 4)) return 0;
+      if ((t & 1023) == 0) {
+        gettimeofday(&t1, nullptr);
+        const uint64_t us = (t1.tv_sec - t0.tv_sec) * 1000000ull + t1.tv_usec - t0.tv_usec;
+        if (us >= 5000000ull) {
+          DumpHang(us, false, 0);
+          return 1;
+        }
+      }
+    }
+  }
+
   //#### JO added (2026-11-01): one line of this EVTA's state: the HLS control register (offset 0: bit 0 start, 1 done,
   //#### 2 idle, 3 ready, 7 auto-restart) of fetch / load / compute / store, compute's done_o and done_o_ap_vld (reading
   //#### 0x1c clears it, so it is only read here when this EVTA is not running), its run count and whether a run is waiting
@@ -622,6 +688,10 @@ class VTADevice {
   struct timeval run_start_{};
   uint32_t insn_count_{0};
   vta_phy_addr_t insn_phy_{0};
+  //#### JO added (2026-12-11, EVTA_CHAIN)
+  bool chain_active_{false};
+  void *finish_insn_{nullptr};
+  vta_phy_addr_t finish_phy_{0};
 };
 
 void VTADevice::DumpHang(uint64_t us, bool written, unsigned flag) {
@@ -680,5 +750,12 @@ void VTASetWaitWork(int (*fn)(void *), void *arg) {
 }
 int VTADeviceRunWait(VTADeviceHandle handle, uint32_t wait_cycles) {
   return static_cast<VTADevice*>(handle)->RunWait(wait_cycles);
+}
+//#### JO added (2026-12-11, EVTA_CHAIN)
+int VTADeviceChainStart(VTADeviceHandle handle, vta_phy_addr_t insn_phy_addr, uint32_t insn_count) {
+  return static_cast<VTADevice*>(handle)->ChainStart(insn_phy_addr, insn_count);
+}
+int VTADeviceChainFence(VTADeviceHandle handle, uint32_t wait_cycles) {
+  return static_cast<VTADevice*>(handle)->ChainFence(wait_cycles);
 }
 

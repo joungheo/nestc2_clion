@@ -694,6 +694,7 @@ class CommandQueue {
     // and of the STOREs (out)
     uint64_t gemm{0}, alu{0}, bytes[5]{};
     int tag{-1};  // SetSegmentTag when it was recorded
+    bool chain{false};  //#### JO added (2026-12-11, EVTA_CHAIN): recorded without its FINISH (ChainFormat)
   };
   struct ReplayReloc {
     uint32_t seg, idx, buf, elem_bytes, elem_offset;
@@ -918,6 +919,7 @@ class CommandQueue {
         m->dram_base = m->dram_base - q + g.uop_phy / eb;
       }
     }
+    if (ChainOn()) ChainFormat(g);   //#### JO added (2026-12-11, EVTA_CHAIN)
     VTAFlushCache(g.insn, g.insn_phy, ib);
     CountSegment(g);
     g.tag = seg_tag_;
@@ -993,8 +995,28 @@ class CommandQueue {
     //#### a Synchronize, a rewrite of instructions / weights, VTABufferInvalidate / Copy to the host, and a VTABufferAlloc / Free
     //#### that hands out / frees one of its buffers wait for it first (api.cc): the CPU work of the next call overlaps it
     const bool async = AsyncOn() && !seg_hook_;
+    //#### JO added (2026-12-11, EVTA_CHAIN): a chained run (ChainFormat) is handed to fetch while the runs before it still run
+    //#### (VTADeviceChainStart); nothing waits for it until WaitPending (a FINISH after the chain). The input stream's hook packs
+    //#### the next run's rows before that run is started, as before
+    const bool chainOn = ChainOn();
+    bool bufsNoted = false;
     for (size_t s = 0; s < r.segs.size(); s++) {
       ReplaySeg &g = r.segs[s];
+      if (chainOn && g.chain) {
+        if (pending_ && !pend_chain_) WaitPending();   // a run with its FINISH in flight
+        if (seg_hook_ && s == 0) seg_hook_(seg_hook_ctx_, g.tag);
+        XclipEmu(g.insn, g.count);
+        if (VTADeviceChainStart(device_, g.insn_phy, g.count)) HangExit(g);
+        if (seg_hook_ && s + 1 < r.segs.size()) seg_hook_(seg_hook_ctx_, r.segs[s + 1].tag);
+        pending_ = true;
+        pend_chain_ = true;
+        pend_seg_ = &g;
+        if (!bufsNoted) pend_bufs_.insert(pend_bufs_.end(), a, a + nbufs);
+        bufsNoted = true;
+        auto &pq = PendingQueues();
+        if (std::find(pq.begin(), pq.end(), this) == pq.end()) pq.push_back(this);
+        continue;
+      }
       WaitPending();   //#### JO added (2026-12-11)
       PreRunWait();
       struct timespec t0, t1;
@@ -1009,6 +1031,7 @@ class CommandQueue {
       double tw = ct ? CallTimeNow() : 0;
       if (async && s + 1 == r.segs.size()) {   //#### JO added (2026-12-11, EVTA_ASYNC)
         pending_ = true;
+        pend_chain_ = false;
         pend_seg_ = &g;
         pend_bufs_.assign(a, a + nbufs);
         auto &pq = PendingQueues();
@@ -1050,8 +1073,65 @@ class CommandQueue {
   }
   //#### JO added (2026-12-11, EVTA_ASYNC): a started run not yet waited for (RunReplay), its buffers' DRAM addresses
   bool pending_{false};
+  bool pend_chain_{false};   //#### JO added (2026-12-11, EVTA_CHAIN): the pending runs are chained (no FINISH)
   const ReplaySeg *pend_seg_{nullptr};
   std::vector<vta_phy_addr_t> pend_bufs_;
+  //#### JO added (2026-12-11, EVTA_CHAIN, docs/resnet50_optimization.md §5.12): EVTA_CHAIN=1 records the runs of a replayed
+  //#### call without their FINISH and hands each to fetch as soon as fetch has read the run before (VTADeviceChainStart): the
+  //#### run boundary (done poll, register writes, instruction fetch, the next run's first LOADs) overlaps the previous run's
+  //#### end. Default as EVTA_ASYNC: on with a single-EVTA bitstream (gsi: Resnet50Tv 15.15 -> 15.04, MobileNetV2Tf 5.96 -> 5.84 ms,
+  //#### dumps of the 7 models and 300-image output hashes identical); EVTA_CHAIN=0|1 overrides; off with EVTA_REPLAY_LOG=2 /
+  //#### EVTA_CALL_TIME (they time each run)
+  static bool ChainOn() {
+    static const bool on = [] {
+      const char *e = getenv("EVTA_CHAIN");
+      if (e && *e) return atoi(e) > 0;
+      char name[256] = {0};
+      FILE *f = fopen("/tmp/evta_bitstream", "r");
+      const bool ok = f && fgets(name, sizeof(name), f) && strncmp(name, "FAILED", 6);
+      if (f) fclose(f);
+      return ok && !strstr(name, "evta_") && !strstr(name, "multi");
+    }();
+    return on && ReplayLogLevel() < 2 && !CallTimeOn();
+  }
+  //#### Why a run without its FINISH can follow another one directly: compute runs its instructions in order, and a recorded
+  //#### run ends with the compute NOP that pops its last STORE's and its last LOAD's tokens (Synchronize). So the next run's
+  //#### compute instructions come after this run's last STORE has written DRAM (the RTL store answers the token after the write
+  //#### responses) and after its GEMMs (a non-GEMM drains gemm_sa). Its LOADs (load module, which may run ahead) must not
+  //#### overwrite inp / wgt while this run's GEMMs read them: the run's first LOAD has to wait for a token of the run's own
+  //#### compute. Most runs have that already (the bias reset GEMM pushes the first LOAD's token); else the first compute
+  //#### instruction pushes one and the first LOAD pops it (both within the run: the tokens stay balanced). A run that does
+  //#### not fit (no ending NOP with the STORE pop, a first compute instruction that waits for a token or pushes one already)
+  //#### keeps its FINISH and runs as before.
+  static void ChainFormat(ReplaySeg &g) {
+    VTAGenericInsn *p = static_cast<VTAGenericInsn *>(g.insn);
+    if (g.count < 2 || p[g.count - 1].opcode != VTA_OPCODE_FINISH) return;
+    auto stage = [](const VTAGenericInsn &x) {   // 0 load, 1 compute, 2 store
+      if (x.opcode == VTA_OPCODE_STORE) return 2;
+      if (x.opcode == VTA_OPCODE_LOAD) {
+        const VTAMemInsn &m = reinterpret_cast<const VTAMemInsn &>(x);
+        if (m.memory_type == VTA_MEM_ID_INP || m.memory_type == VTA_MEM_ID_WGT) return 0;
+      }
+      return 1;
+    };
+    int fl = -1, fc = -1;
+    bool st = false;
+    for (uint32_t i = 0; i + 1 < g.count; i++) {
+      const int k = stage(p[i]);
+      if (k == 0 && fl < 0) fl = (int)i;
+      if (k == 1 && fc < 0) fc = (int)i;
+      if (k == 2) st = true;
+    }
+    const VTAGenericInsn &e = p[g.count - 2];
+    if (stage(e) != 1 || (st && !e.pop_next_dep)) return;
+    if (fl >= 0 && !p[fl].pop_next_dep) {
+      if (fc < 0 || p[fc].push_prev_dep || p[fc].pop_prev_dep || p[fc].pop_next_dep) return;
+      p[fc].push_prev_dep = 1;
+      p[fl].pop_next_dep = 1;
+    }
+    g.count--;
+    g.chain = true;
+  }
   //#### default: on with a single-EVTA bitstream (/tmp/evta_bitstream without "<n>evta" / "multi"): Resnet50Tv 16.07 -> 15.95,
   //#### MobileNetV2Tf 6.19 -> 6.06 ms; off with several EVTAs (multi4 a525 Resnet50Tv 89.3 -> 87.8 fps: the next call's CPU work
   //#### during the four copies' runs). EVTA_ASYNC=0|1 overrides
@@ -1075,8 +1155,15 @@ class CommandQueue {
   void WaitPending() {
     if (!pending_) return;
     pending_ = false;
-    if (VTADeviceRunWait(device_, 1u << 31)) {
-      const ReplaySeg &g = *pend_seg_;
+    //#### JO changed (2026-12-11, EVTA_CHAIN): after chained runs a FINISH and the wait for it
+    const bool ch = pend_chain_;
+    pend_chain_ = false;
+    pend_bufs_.clear();
+    if (ch ? VTADeviceChainFence(device_, 1u << 31) : VTADeviceRunWait(device_, 1u << 31)) HangExit(*pend_seg_);
+  }
+  //#### JO changed (2026-12-11): the hang exit of WaitPending as a function (also for EVTA_CHAIN)
+  void HangExit(const ReplaySeg &g) {
+    {
       char name[128];
       snprintf(name, sizeof(name), "/tmp/evta_hang_%d_%08x.insn", (int)getpid(), (unsigned)g.insn_phy);
       FILE *fp = fopen(name, "wb");

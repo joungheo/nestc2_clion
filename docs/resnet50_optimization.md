@@ -556,6 +556,49 @@ EVTA가 97 %다. CPU에 남은 것은 avgpool과 invalidate 정도였다.
 
 - A + B만으로 약 13.4 ~ 13.8 ms, C ~ E까지 하면 약 13 ms다. DPU S 12.51 ms에 닿으려면 고정 비용(run마다 약 18 µs)도 줄여야 한다.
 
+### 5.12 run을 이어 넣기 1단계: run 사이의 빈틈 없애기 (`EVTA_CHAIN`, 12-11)
+
+§5.11 후보 A의 첫 단계다.
+
+**왜:** 지금은 run A가 FINISH까지 끝나야 CPU가 run B를 시작한다.
+- CPU가 run마다 하는 일은 약 5 µs(호출 찾기 2–5 µs, 레지스터 쓰기 1 µs)이고, async(5번)로 앞 run과 이미 겹친다.
+- 남은 것은 EVTA 쪽의 빈틈이다. A의 done을 확인하고, B의 레지스터를 쓰고, fetch가 B의 명령을 읽기 시작할 때까지 EVTA가 논다. 1장 58개 run에서 합 약 0.19 ms다(§5.11의 "호출 사이").
+
+**어떻게:** fetch가 A의 명령을 다 읽어 큐에 넣으면(fetch 제어 레지스터 start 0, idle 1) 곧바로 B를 넣는다. B의 명령은 load / compute / store 큐에서 A 뒤에 줄을 선다.
+- **A가 끝나기 전에 B가 시작해도 맞는 이유:**
+  - compute는 명령을 차례로 실행한다. 기록된 run은 마지막 STORE와 LOAD의 token을 받는 compute NOP으로 끝난다(`Synchronize`).
+  - RTL store는 write 응답을 다 받은 뒤 token을 낸다. 그래서 B의 compute 명령은 A의 STORE가 DRAM에 다 쓴 뒤, A의 GEMM이 끝난 뒤에 돈다.
+  - LOAD 모듈은 앞서 달릴 수 있다. 그래서 B의 첫 LOAD가 B 자신의 compute token을 기다려야 한다.
+  - 기록된 run 대부분은 이미 그렇다. bias reset GEMM이 첫 입력 LOAD의 token을 낸다.
+  - 아닌 run은 첫 compute 명령이 token을 내고 첫 LOAD가 그것을 받게 고친다. run 안에서 주고받으므로 token 수는 그대로 맞는다.
+- **기록 형식(`cmd_queue.h` `ChainFormat`):** run을 기록할 때 FINISH를 뺀다. 조건에 맞지 않는 run은 FINISH를 둔 채 전처럼 돈다. 조건은 끝 NOP이 STORE token을 받을 것, 첫 compute 명령이 token을 기다리거나 이미 내지 않을 것이다.
+- **driver(`pynq_driver.cc`):**
+  - `VTADeviceChainStart`: fetch가 쉬면 count / 주소 / start만 쓴다.
+  - `VTADeviceChainFence`: CPU가 결과를 봐야 할 때(`Synchronize`, invalidate, buffer 재사용 등 async가 기다리던 곳)에만 FINISH 하나짜리 run을 넣고 그 done을 기다린다. 체인 안에는 다른 FINISH가 없으므로 done 1은 이 FINISH의 것이다.
+- **token 확인:** 7개 모델이 기록한 run 235개(`EVTA_REPLAY_DUMP`)의 token이 모두 run 안에서 맞았다. 첫 LOAD가 이미 token을 기다리는 run이 180개다.
+- **켜고 끄기:** 기본은 EVTA 1개 판에서 켬. `EVTA_CHAIN=0`이면 전처럼 돈다.
+
+**결과(gsi, 1장 ms = `THROUGHPUT 1`, 번갈아 2번 평균):**
+
+| 모델 | `EVTA_CHAIN=0` | `EVTA_CHAIN=1` | 차이<br>% |
+|---|---|---|---|
+| Resnet50Tv | 15.15 | **15.04** | −0.8 |
+| Resnet50 | 15.68 | 15.56 | −0.8 |
+| Resnet18 | 6.43 | 6.38 | −0.7 |
+| VGG16 | 2.02 | 2.00 | −1.0 |
+| MobileNetV2Tf | 5.96 | 5.84 | −1.9 |
+| DeiT | 68.78 | 68.79 | 0 |
+
+- 7개 모델의 EVTA conv dump 1,267개가 꺼진 때와 같다.
+- dump를 켜면 호출 사이에 기다림이 들어간다. 그래서 진짜 겹침에서도 확인했다. Resnet50Tv / Resnet18 / MobileNetV2Tf 각 300장(`EVAL_LIST`, `EVAL_HASH=1`)의 출력 hash가 모두 같다.
+- 줄어든 것은 run 경계당 약 2 µs이고, 예상(§5.11 1단계 −0.2 ~ 0.3 ms)의 아래쪽이다. B의 LOAD가 여전히 A의 마지막 STORE 뒤에 시작하기 때문이다.
+- DeiT는 차이가 없다. 원인은 아직 보지 않았다. EVTA 호출 사이에 CPU 일이 많아 fence가 잦은 것으로 짐작한다.
+
+**다음(2단계):** B의 weight LOAD가 A의 마지막 GEMM 뒤에 바로 시작하게 한다.
+- B의 첫 LOAD 묶음에서 weight를 입력보다 앞에 둔다.
+- A의 마지막 GEMM 뒤에서 run 사이 token을 하나 넘긴다. 체인 시작 때 token 하나를 넣고, fence에서 거둔다.
+- A의 끝(마지막 tile의 ALU, STORE)과 B의 weight LOAD가 겹친다.
+
 ## 6. EVTA 4개 처리량의 변화
 
 EVTA 4개에 bundle copy 4개를 동시에 돌린다(OMP 1, copy마다 CPU 1코어). multi4에는 32 × 16 / 32 × 32 GEMM을 넣지 못했다. K2 / 2b EVTA 하나가 DSP 589개인데, 이 보드는 고장 난 row Y219 아래에 DSP 1,044개, 위에 1,440개뿐이다.

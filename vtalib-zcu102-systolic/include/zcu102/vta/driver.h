@@ -88,6 +88,10 @@ int VTADeviceRun(VTADeviceHandle device,
 //#### JO added (2026-11-05): VTADeviceRun in two halves: start the run, then wait for its done (0, or 1 on a timeout)
 void VTADeviceRunStart(VTADeviceHandle device, vta_phy_addr_t insn_phy_addr, uint32_t insn_count);
 int VTADeviceRunWait(VTADeviceHandle device, uint32_t wait_cycles);
+//#### JO added (2026-12-11, EVTA_CHAIN): start a chained run (no FINISH) right after fetch has read the one before; a FINISH
+//#### after the chain and the wait for it (0, or 1 on a timeout; no-op without a chain)
+int VTADeviceChainStart(VTADeviceHandle device, vta_phy_addr_t insn_phy_addr, uint32_t insn_count);
+int VTADeviceChainFence(VTADeviceHandle device, uint32_t wait_cycles);
 
 /*!
  * \brief Allocates physically contiguous region in memory readable/writeable by FPGA.

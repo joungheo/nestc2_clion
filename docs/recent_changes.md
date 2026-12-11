@@ -21,6 +21,10 @@
 
 ---
 
+### 2026-12-11 저녁 ubuntu2 — run을 이어 넣기(`EVTA_CHAIN`, EVTA 1개 판에서 기본 켬)
+- **바뀐 것:** vtalib-systolic `cmd_queue.h`(`ChainFormat`: 기록하는 run에서 FINISH를 빼고 첫 LOAD가 run 자신의 token을 기다리게 함; `RunReplay`가 run을 기다리지 않고 이어 넣음; `WaitPending`이 FINISH 하나짜리 run으로 기다림), `pynq_driver.cc` / `driver.h`(`VTADeviceChainStart`, `VTADeviceChainFence`). 하드웨어는 그대로. 출력은 그대로(7개 모델 dump, 300장 출력 hash). gsi Resnet50Tv 15.15 → 15.04, MobileNetV2Tf 5.96 → 5.84 ms. `EVTA_CHAIN=0`이면 전처럼. 문서 [resnet50_optimization.md](resnet50_optimization.md) §5.12.
+- **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir; PC `build_pcsysO` 등).
+
 ### 2026-12-11 ubuntu2 — single 새 기본 gsi(GEMM rq into acc `_grqa` + store HP1 `_st1` + inp 두 포트 `_w2i`), conv + pool / residual 짝, async run
 - **바뀐 것:**
   - 하드웨어(`vta-hw-zcu102-systolic`): `sa_rmw.v` / `gemm_sa.v` / `gemm_2clka.v` GRQA(GEMM rq round 3이 rq한 int8을 acc에도 씀, Makefile `GRQA=1`), `vivado.tcl` / `load_dma.v` STHP1(store가 HP1, `STHP1=1`)과 INP2P(inp LOAD를 HP0 / HP3에 번갈아, `INP2P=1`), tb 두 개.
