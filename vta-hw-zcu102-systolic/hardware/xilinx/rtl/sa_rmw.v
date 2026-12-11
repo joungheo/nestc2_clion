@@ -29,7 +29,14 @@ module sa_rmw #(
   //#### JO added (2026-12-08, docs/evta_gemm_2clk.md §10.10, 2b at 580 MHz): OREG = 1: the out stages take two more cycles (the
   //#### arithmetic shift in two steps, the clip compares registered before the select; out written in S9), and the round constants
   //#### are made one stage earlier and copied per lane (keep: synthesis had merged the two O2 halves' copies). acc is unchanged.
-  parameter OREG = 0
+  parameter OREG = 0,
+  //#### JO added (2026-12-11, docs/resnet50_optimization.md §5.10): GRQA = 1: a row with rq en and round 3 (unused before) writes
+  //#### clip(sum >>> shift, lo, hi) (no rounding) sign-extended into acc as well as into out: the requantized int8 of a conv
+  //#### in acc for its epilogue without the ALU pass (vtalib-systolic evtaGemmRqAcc, "_grqa" bitstreams). Such a row writes acc
+  //#### with the out write (S9 / S7), not in S4: every dst at most once in such an instruction (a 1x1 conv's last input block,
+  //#### vtalib), and the next acc access only after the instruction's done (vtalib puts an ALU instruction after it: the HLS
+  //#### compute waits for every GEMM's done before an ALU instruction), so no forwarding and no write port clash are needed.
+  parameter GRQA = 0
 ) (
   input  wire              clk,
   input  wire              rst,
@@ -88,6 +95,8 @@ module sa_rmw #(
   reg [32*N-1:0] t5, h6;
   reg [8*N-1:0]  o7;
   reg            v8, v9, l8, l9;   //#### JO added (2026-12-08, OREG)
+  reg            ra5, ra6, ra7, ra8, ra9;   //#### JO added (2026-12-11, GRQA): the row writes acc with its out write
+  wire           ra4 = GRQA != 0 && q4[0] && q4[2:1] == 2'd3;
   reg [DW-1:0]   d8, d9;
   reg [1:0]      k8, k9;
 
@@ -108,8 +117,9 @@ module sa_rmw #(
   reg [31:0] hb3, hm3;
   reg        m3;
   always @(posedge clk) begin
-    hb3 <= (qe2 && qr2 != 2'd0 && qs2 != 5'd0) ? (32'd1 << (qs2 - 5'd1)) : 32'd0;
-    hm3 <= (qe2 && qr2 != 2'd0 && qs2 != 5'd0) ? (32'd1 << (qs2 - 5'd1)) - 32'd1 : 32'd0;
+    //#### JO changed (2026-12-11, GRQA): round 3 = no rounding (was: as 1)
+    hb3 <= (qe2 && (qr2 == 2'd1 || qr2 == 2'd2 || (!GRQA && qr2 == 2'd3)) && qs2 != 5'd0) ? (32'd1 << (qs2 - 5'd1)) : 32'd0;
+    hm3 <= (qe2 && (qr2 == 2'd1 || qr2 == 2'd2 || (!GRQA && qr2 == 2'd3)) && qs2 != 5'd0) ? (32'd1 << (qs2 - 5'd1)) - 32'd1 : 32'd0;
     m3  <= qe2 && qr2 == 2'd2 && qs2 != 5'd0;
   end
   // OREG stages: u7 (the shift by 8 x sh[4:3]), h7 (by sh[2:0]), c8 (the compares), o9 (the select)
@@ -161,8 +171,8 @@ module sa_rmw #(
   always @(posedge clk) begin
     q1 <= tag_rq; q2 <= q1; q3 <= q2; q4 <= q3;
     // S4 (with s4): the round constants of the row now in S3
-    hb4 <= (qe && qr != 2'd0 && qs != 5'd0) ? (32'd1 << (qs - 5'd1)) : 32'd0;
-    hm4 <= (qe && qr != 2'd0 && qs != 5'd0) ? (32'd1 << (qs - 5'd1)) - 32'd1 : 32'd0;
+    hb4 <= (qe && (qr == 2'd1 || qr == 2'd2 || (!GRQA && qr == 2'd3)) && qs != 5'd0) ? (32'd1 << (qs - 5'd1)) : 32'd0;   //#### JO: GRQA (2026-12-11)
+    hm4 <= (qe && (qr == 2'd1 || qr == 2'd2 || (!GRQA && qr == 2'd3)) && qs != 5'd0) ? (32'd1 << (qs - 5'd1)) - 32'd1 : 32'd0;
     m4  <= qe && qr == 2'd2 && qs != 5'd0;
     // S5
     sh5 <= q4[0] ? q4[7:3] : 5'd0; e5 <= q4[0]; lo5 <= q4[15:8]; hi5 <= q4[23:16];
@@ -176,6 +186,7 @@ module sa_rmw #(
     //#### JO added (2026-12-08, OREG): S6..S9 of the longer out path (sh6 / e / lo / hi with the data, d / l / k / v to S9)
     sh6 <= sh5; e7 <= e6; lo7 <= lo6; hi7 <= hi6; e8 <= e7; lo8 <= lo7; hi8 <= hi7;
     d8 <= d7; l8 <= l7; k8 <= k7; d9 <= d8; l9 <= l8; k9 <= k8;
+    ra5 <= ra4; ra6 <= ra5; ra7 <= ra6; ra8 <= ra7; ra9 <= ra8;   //#### JO added (2026-12-11, GRQA)
     if (rst) begin v8 <= 0; v9 <= 0; end
     else begin v8 <= v7; v9 <= v8; end
   end
@@ -198,11 +209,25 @@ module sa_rmw #(
     else begin v1 <= tag_valid; v2 <= v1; v3 <= v2; v4 <= v3; vw1 <= v4; end
   end
 
-  assign acc_wr_en   = v4;
-  assign acc_wr_addr = d4;
-  assign acc_wr_data = z4 ? {32*N{1'b0}} : s4;
   //#### JO changed (2026-12-08, OREG): the out write, done and tokens two cycles later
   wire           vo = OREG ? v9 : v7, lo_ = OREG ? l9 : l7;
+  //#### JO changed (2026-12-11, GRQA): a GRQA row writes acc with its out write (sign-extended out bytes), not in S4
+  wire           wl = GRQA != 0 && vo && (OREG ? ra9 : ra7);
+  wire [32*N-1:0] o32;
+  generate
+    for (k = 0; k < N; k = k + 1) begin : sx
+      assign o32[32*k+31:32*k] = {{24{o_last[8*k+7]}}, o_last[8*k+7:8*k]};
+    end
+  endgenerate
+  //assign acc_wr_en   = v4;
+  //assign acc_wr_addr = d4;
+  //assign acc_wr_data = z4 ? {32*N{1'b0}} : s4;
+  assign acc_wr_en   = wl || (v4 && !ra4);
+  assign acc_wr_addr = wl ? (OREG ? d9 : d7) : d4;
+  assign acc_wr_data = wl ? o32 : z4 ? {32*N{1'b0}} : s4;
+`ifndef SYNTHESIS
+  always @(posedge clk) if (wl && v4 && !ra4) $display("ERR sa_rmw: GRQA acc write of %0d and the S4 write of %0d at %0t", OREG ? d9 : d7, d4, $realtime);
+`endif
   assign out_wr_en   = vo;
   assign out_wr_addr = OREG ? d9 : d7;
   assign done        = vo && lo_;

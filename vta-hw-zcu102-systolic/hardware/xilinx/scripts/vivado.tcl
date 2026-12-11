@@ -69,6 +69,16 @@ puts "RTL store module (store_dma) $rtl_store"
 #### read master (m_axi_wgt_port -> axi_smc1 -> S_AXI_HP3_FPD; HP0 is DDR port 3, HP3 DDR port 5)
 set load_2p [expr {[info exists ::env(VTA_LOAD_2P)] && $::env(VTA_LOAD_2P) eq "1"}]
 puts "RTL load over two HP ports (load_dma2p_bd) $load_2p"
+#### JO added (2026-12-11, docs/resnet50_optimization.md §5.10): Makefile STHP1=1 -> the RTL store's master through axi_smc2 to
+#### S_AXI_HP1_FPD (DDR port 4), not axi_smc0 / HP0 (DDR port 3, shared with the input LOADs); GRQA=1 -> gemm_2clk_bd GRQA
+set st_hp1 [expr {$rtl_store && [info exists ::env(VTA_STORE_HP1)] && $::env(VTA_STORE_HP1) eq "1"}]
+puts "RTL store through HP1 (axi_smc2) $st_hp1"
+set grqa [expr {[info exists ::env(VTA_GRQA)] && $::env(VTA_GRQA) eq "1" ? 1 : 0}]
+#### JO added (2026-12-11): Makefile INP2P=1 -> load_dma2p_bd IP2: the inp LOAD bursts alternate over m_axi_data_port (HP0) and
+#### m_axi_wgt_port (HP3) too
+set inp_2p [expr {$load_2p && [info exists ::env(VTA_INP_2P)] && $::env(VTA_INP_2P) eq "1" ? 1 : 0}]
+puts "RTL load inp over two HP ports (IP2) $inp_2p"
+puts "GEMM rq round 3 into acc (GRQA) $grqa"
 if {$load_2p && !$rtl_load} { puts "ERROR: LOAD2P=1 needs DMA=1/2"; exit 1 }
 #### JO added (2026-12-01, docs/evta_fusion_gemm_design.md §10): Makefile GEMM=p2c2 (env VTA_SA_MX) -> gemm_sa_mx_bd (two pixels per
 #### DSP x two arrays) with the inp / acc / out SRAMs inside it as banks; the load / store modules must be the RTL ones (DMA=2)
@@ -262,6 +272,13 @@ set_property -dict [ list \
   CONFIG.NUM_SI {5} \
 ] $axi_smc0
 if {$hp_split} { set_property CONFIG.NUM_CLKS {2} $axi_smc0 }
+#### JO added (2026-12-11): STHP1: axi_smc0 without the store, axi_smc2 (store_0/m_axi_data_port -> HP1), clocked like axi_smc0
+if {$st_hp1} {
+  set_property CONFIG.NUM_SI {4} $axi_smc0
+  set axi_smc2 [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 axi_smc2 ]
+  set_property -dict [ list CONFIG.NUM_MI {1} CONFIG.NUM_SI {1} ] $axi_smc2
+  if {$hp_split} { set_property CONFIG.NUM_CLKS {2} $axi_smc2 }
+}
 #### JO added (2026-12-04): LOAD2P: axi_smc1 (load_0/m_axi_wgt_port -> HP3), clocked like axi_smc0
 if {$load_2p} {
   set axi_smc1 [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 axi_smc1 ]
@@ -299,6 +316,7 @@ if {$rtl_load} {
   puts "load_dma BANK_REG $dma_bankreg"
   #### JO added (2026-12-08, docs/evta_gemm_2clk.md §10.10): PK -> the load writes weight bytes -128 as -127 (load_dma WCLIP)
   if {$o2pk} { set_property CONFIG.WCLIP 1 $load_0; puts "load_dma WCLIP 1" }
+  if {$inp_2p} { set_property CONFIG.IP2 1 $load_0; puts "load_dma IP2 1" }   ;#### JO added (2026-12-11)
 } else {
 set load_0 [ create_bd_cell -type ip -vlnv xilinx.com:hls:load:1.0 load_0 ]
 set_property -dict [ list \
@@ -368,6 +386,7 @@ if {$systolic} {
     #### JO added (2026-12-07): acc / out inside gemm_2clk_bd; the store reads out through st_out (latency 2)
     set_property CONFIG.O2 1 $gemm_sa_0
     if {$o2pk} { set_property CONFIG.PK 1 $gemm_sa_0 }
+    if {$grqa} { set_property CONFIG.GRQA 1 $gemm_sa_0 }   ;#### JO added (2026-12-11)
     if {$dw2} { set_property CONFIG.DW2 1 $gemm_sa_0 }
     connect_bd_intf_net [get_bd_intf_pins store_0/out_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/st_out]
     set_property CONFIG.RD_LAT 2 $store_0
@@ -552,6 +571,9 @@ if { $device_family eq "zynq-7000" } {
   if {$load_2p} {
     set_property -dict [ list CONFIG.PSU__USE__S_AXI_GP5 {1} CONFIG.PSU__SAXIGP5__DATA_WIDTH {128} ] $processing_system
   }
+  if {$st_hp1} {   #### JO added (2026-12-11): S_AXI_HP1_FPD = S_AXI_GP3
+    set_property -dict [ list CONFIG.PSU__USE__S_AXI_GP3 {1} CONFIG.PSU__SAXIGP3__DATA_WIDTH {128} ] $processing_system
+  }
   set ps_clk    [get_bd_pins processing_system/pl_clk0]
   set ps_rstn   [get_bd_pins processing_system/pl_resetn0]
   set maxi_clk  [get_bd_pins processing_system/maxihpm0_fpd_aclk]
@@ -624,7 +646,12 @@ connect_bd_intf_net -intf_net fetch_0_m_axi_ins_port [get_bd_intf_pins axi_smc0/
 connect_bd_intf_net -intf_net load_0_m_axi_data_port [get_bd_intf_pins axi_smc0/S01_AXI] [get_bd_intf_pins load_0/m_axi_data_port]
 connect_bd_intf_net -intf_net compute_0_m_axi_uop_port [get_bd_intf_pins axi_smc0/S02_AXI] [get_bd_intf_pins compute_0/m_axi_uop_port]
 connect_bd_intf_net -intf_net compute_0_m_axi_data_port [get_bd_intf_pins axi_smc0/S03_AXI] [get_bd_intf_pins compute_0/m_axi_data_port]
+if {$st_hp1} {   #### JO added (2026-12-11)
+  connect_bd_intf_net -intf_net store_0_m_axi_data_port [get_bd_intf_pins axi_smc2/S00_AXI] [get_bd_intf_pins store_0/m_axi_data_port]
+  connect_bd_intf_net -intf_net axi_smc2_M00_AXI [get_bd_intf_pins axi_smc2/M00_AXI] [get_bd_intf_pins processing_system/S_AXI_HP1_FPD]
+} else {
 connect_bd_intf_net -intf_net store_0_m_axi_data_port [get_bd_intf_pins axi_smc0/S04_AXI] [get_bd_intf_pins store_0/m_axi_data_port]
+}
 connect_bd_intf_net -intf_net axi_smc0_M00_AXI [get_bd_intf_pins axi_smc0/M00_AXI] $saxi
 if {$load_2p} {
   connect_bd_intf_net -intf_net load_0_m_axi_wgt_port [get_bd_intf_pins axi_smc1/S00_AXI] [get_bd_intf_pins load_0/m_axi_wgt_port]
@@ -704,9 +731,14 @@ if {$load_2p} {
   connect_bd_net -net processing_system_clk [get_bd_pins axi_smc1/aclk]
   connect_bd_net -net proc_sys_reset_peripheral_aresetn [get_bd_pins axi_smc1/aresetn]
 }
+if {$st_hp1} {   #### JO added (2026-12-11)
+  connect_bd_net -net processing_system_clk [get_bd_pins axi_smc2/aclk]
+  connect_bd_net -net proc_sys_reset_peripheral_aresetn [get_bd_pins axi_smc2/aresetn]
+}
 if {!$hp_split} {
   connect_bd_net -net processing_system_clk $saxi_clk
   if {$load_2p} { connect_bd_net -net processing_system_clk [get_bd_pins processing_system/saxihp3_fpd_aclk] }
+  if {$st_hp1} { connect_bd_net -net processing_system_clk [get_bd_pins processing_system/saxihp1_fpd_aclk] }
 } else {
   set hp_pll [ create_bd_cell -type ip -vlnv xilinx.com:ip:clk_wiz:6.0 hp_pll ]
   set_property -dict [ list CONFIG.CLKOUT1_REQUESTED_OUT_FREQ $hp_freq CONFIG.USE_RESET {false} ] $hp_pll
@@ -718,6 +750,7 @@ if {!$hp_split} {
   connect_bd_net -net processing_system_reset [get_bd_pins hp_rst/ext_reset_in]
   connect_bd_net -net hp_rstn [get_bd_pins hp_rst/peripheral_aresetn]
   if {$load_2p} { connect_bd_net -net hp_clk [get_bd_pins axi_smc1/aclk1] [get_bd_pins processing_system/saxihp3_fpd_aclk] }
+  if {$st_hp1} { connect_bd_net -net hp_clk [get_bd_pins axi_smc2/aclk1] [get_bd_pins processing_system/saxihp1_fpd_aclk] }
 }
 #### JO added (systolic Phase D): gemm_sa_0 on the EVTA clock and the peripheral reset, like compute_0
 if {$systolic} {
@@ -797,9 +830,13 @@ if { $device_family eq "zynq-7000" } {
   #### JO changed (2026-11-30): the RTL load's address space is named after its interface
   set load_sp [expr {$rtl_load ? "load_0/m_axi_data_port" : "load_0/Data_m_axi_data_port"}]
   set store_sp [expr {$rtl_store ? "store_0/m_axi_data_port" : "store_0/Data_m_axi_data_port"}]
+  #### JO changed (2026-12-11): STHP1: the store's space on HP1
   foreach sp [list fetch_0/Data_m_axi_ins_port $load_sp compute_0/Data_m_axi_uop_port \
-              compute_0/Data_m_axi_data_port $store_sp] {
+              compute_0/Data_m_axi_data_port {*}[expr {$st_hp1 ? {} : [list $store_sp]}]] {
     create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces $sp] [get_bd_addr_segs processing_system/SAXIGP2/HP0_DDR_LOW] SEG_processing_system_HP0_DDR_LOW
+  }
+  if {$st_hp1} {
+    create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces $store_sp] [get_bd_addr_segs processing_system/SAXIGP3/HP1_DDR_LOW] SEG_processing_system_HP1_DDR_LOW
   }
   if {$load_2p} {
     create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces load_0/m_axi_wgt_port] [get_bd_addr_segs processing_system/SAXIGP5/HP3_DDR_LOW] SEG_processing_system_HP3_DDR_LOW

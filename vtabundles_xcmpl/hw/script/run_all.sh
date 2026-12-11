@@ -22,7 +22,11 @@ BIN=${BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_380mhz.bin}
 #SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clka9_dma2_w2_403mhz_g580_bn_k2_o2pkh_rq.bin}
 #### JO changed (2026-12-10, docs/evta_alu_rqacc.md): 2b + the ALU writing its requantized int8 into acc too (rq_acc, _rqa; 398.1 / 572.3
 #### MHz): same bytes, Resnet50Tv 18.80 -> 17.22 ms (VGG16 2.70 -> 2.72 ms)
-SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_dma2_w2_398mhz_g572_bn_k2_o2pkh_rq.bin}
+#SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_dma2_w2_398mhz_g572_bn_k2_o2pkh_rq.bin}
+#### JO changed (2026-12-11, docs/resnet50_optimization.md §5.10): + GEMM rq into acc (GRQA), the store on HP1 (STHP1), the
+#### inp LOADs over two HP ports (INP2P): gsi 395.6 / 568.8 MHz, same bytes; Resnet50Tv 15.83 -> 15.15, MobileNetV2Tf 6.05 -> 5.95 ms
+#### (throughput), Resnet18 / VGG16 / DeiT the same
+SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_dma2_w2i_st1_396mhz_g569_bn_k2_o2pkh_grqa_rq.bin}
 export OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}
 #### JO added (2026-11-10): -t <threads> = OMP_NUM_THREADS; other options (-s ...) belong to run_prof.sh; a Dir that is not a
 #### run line stops before any run (it ran nothing and said nothing) and names the run lines that match it ignoring case

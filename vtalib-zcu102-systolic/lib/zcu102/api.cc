@@ -62,6 +62,8 @@ void* VTABufferAlloc(size_t size) {
       vta::DataBuffer* b = it->second.back();
       it->second.pop_back();
       buf_pool_bytes -= size;
+      //#### JO added (2026-12-11, EVTA_ASYNC): not while a started run still uses it (cmd_queue.h RunReplay)
+      vta::CommandQueue::WaitPendingFor(b->phy_addr(), size);
       return b;
     }
   }
@@ -91,6 +93,7 @@ void VTABufferFree(void* buffer) {
     if (it != buf_size.end())
       buf_size.erase(it);
   }
+  vta::CommandQueue::WaitPendingFor(0, 0);   //#### JO added (2026-12-11, EVTA_ASYNC)
   vta::DataBuffer::Free(b);
 }
 
@@ -102,6 +105,7 @@ void VTABufferCopy(const void* from,
                    int kind_mask) {
   vta::DataBuffer* from_buffer = nullptr;
   vta::DataBuffer* to_buffer = nullptr;
+  vta::CommandQueue::WaitPendingFor(0, 0);   //#### JO added (2026-12-11, EVTA_ASYNC)
 
   //printf("from:%p (off:%d), to:%p (off:%d) size=%d, mask=%d\n", from,from_offset,to,to_offset,size,kind_mask);
 
@@ -151,6 +155,7 @@ void VTABufferFlush(void* buffer, size_t offset, size_t size) {
 }
 
 void VTABufferInvalidate(void* buffer, size_t offset, size_t size) {
+  vta::CommandQueue::WaitPendingFor(0, 0);   //#### JO added (2026-12-11, EVTA_ASYNC): the CPU reads what a run wrote
   vta::DataBuffer::FromHandle(buffer)->InvalidateCache(offset, size);
 }
 

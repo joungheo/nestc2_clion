@@ -47,7 +47,8 @@ module gemm_2clk_bd #(
   parameter K2 = 0,                      // ASYNC: 32 x 16 GEMM, inp inside (2026-12-07)
   parameter O2 = 0,                      // ASYNC, K2: 32 x 32 GEMM, acc / out inside (2026-12-07)
   parameter PK = 0,                      // O2 by DSP packing (2026-12-07, 2b; weights -127..127)
-  parameter DW2 = 0                      // two depthwise channel blocks per step (2026-12-09)
+  parameter DW2 = 0,                     // two depthwise channel blocks per step (2026-12-09)
+  parameter GRQA = 0                     // rq round 3 also writes acc (gemm_2clka / sa_rmw GRQA, 2026-12-11)
 ) (
   (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_uop:m_done:s_g2l:m_g2l:s_g2s:m_g2s:hls_acc_a:hls_acc_b:hls_out:hls_uop:ld_inp:st_out, ASSOCIATED_RESET rstn" *)
   input  wire                 clk,
@@ -106,7 +107,7 @@ body = '''
   // tokens: compute's go through gemm_2clka's request ring (after its acc / out writes) and come back merged with gemm_sa's
   assign m_g2l_tvalid = g_l_vv;
   assign m_g2s_tvalid = g_s_vv;
-  gemm_2clka #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(2), .DWU(DWU), .UA(UA), .IT(IT), .LH(LH), .BN(BN), .K2(K2), .O2(O2), .PK(PK), .DW2(DW2)) g (
+  gemm_2clka #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(2), .DWU(DWU), .UA(UA), .IT(IT), .LH(LH), .BN(BN), .K2(K2), .O2(O2), .PK(PK), .DW2(DW2), .GRQA(GRQA)) g (
     .clk_f(clk_f), .clk_s(clk), .rstn(rstn),
     .s_insn_tdata(s_uop_tdata[IW-1:0]), .s_insn_tvalid(s_uop_tvalid), .s_insn_tready(s_uop_tready),
     .s_g2l_tvalid(s_g2l_tvalid), .s_g2l_tready(s_g2l_tready), .s_g2s_tvalid(s_g2s_tvalid), .s_g2s_tready(s_g2s_tready),

@@ -61,7 +61,11 @@ convTune.ConvolutionTune_.push_back({1, 224, 224, 16, 64, 7, 7, 16, 2, 3, 2, 8,
 //#### JO added (2026-11-02): the same conv0 over its packed input (VTASave.cpp -vta-conv0-pack: 4 x 1 / stride 1 over
 //#### 115 x 112 x 48): input tile 19 x 16 x 3 blocks = 912 entries (half of the multi-EVTA inp SRAM is 1024)
 //#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 16, 16
-convTune.ConvolutionTune_.push_back({1, 115, 112, 48, 64, 4, 1, 48, 1, 0, 1, 8, 28});
+//#### JO changed (2026-12-11, docs/resnet50_optimization.md §5.10): 1, 28, 28 (was 1, 8, 28): with vtalib-systolic's conv + pool
+//#### K2 / O2 pairs (EVTA_POOL_PAIR) on 2b _rqa, Resnet50Tv 15.95 -> 15.83, Resnet18 6.57 -> 6.49 ms (EVTA_SCHED); one input
+//#### block's tile 32 x 29 = 928 entries (getConv0Pack). The multi4 bundles keep 1, 8, 28 (vtaSchedMulti list below)
+//convTune.ConvolutionTune_.push_back({1, 115, 112, 48, 64, 4, 1, 48, 1, 0, 1, 8, 28});
+convTune.ConvolutionTune_.push_back({1, 115, 112, 48, 64, 4, 1, 48, 1, 0, 1, 28, 28});
 //#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 8, 56
 convTune.ConvolutionTune_.push_back({1, 56, 56, 64, 64, 3, 3, 64, 1, 1, 2, 28, 28});
 convTune.ConvolutionTune_.push_back({1, 56, 56, 64, 128, 1, 1, 64, 2, 0, 2, 7,

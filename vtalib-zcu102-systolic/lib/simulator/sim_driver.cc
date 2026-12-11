@@ -487,6 +487,8 @@ class Device {
                 //#### JO added (2026-11-14): out = the low 8 bits, or the requantize (rq_*)
                 out_[acc_idx][acc_offset] = vta_alu_ref::requant(sum, (int8_t)(sum & 255), op->rq_en, (int)op->rq_round,
                                                                   (int)op->rq_shift, (int)op->rq_lo, (int)op->rq_hi);
+                //#### JO added (2026-12-11, "_grqa", sa_rmw GRQA): rq round 3 also puts the requantized int8 into acc
+                if (op->rq_en && op->rq_round == 3) acc.SetSigned(acc_offset, out_[acc_idx][acc_offset]);
               }
             }
             }   //#### JO: half (2026-12-07)

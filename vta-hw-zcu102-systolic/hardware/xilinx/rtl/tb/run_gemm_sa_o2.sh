@@ -3,7 +3,7 @@
 # in the bench). usage: rtl/tb/run_gemm_sa_o2.sh [seeds...] (default 1 2 3); NI=<instructions> GAP=<% idle> KPP=<% kp runs>
 # OPP=<% op runs> MAXL=<longest run>
 # RSP=<% reset instructions> BIP=<% of them bias resets>, PK=1 (2b) the packed arrays, DWP=<% depthwise window instructions>
-# (#### JO 2026-12-09, DW2). Work dir: build/rtl_sim_o2
+# (#### JO 2026-12-09, DW2), RQA=<% rq-acc instructions> (#### JO 2026-12-11, GRQA). Work dir: build/rtl_sim_o2
 set -e
 T=$(cd "$(dirname "$0")" && pwd); R=$(cd $T/.. && pwd); W=$(cd $R/../../.. && pwd)/build/rtl_sim_o2
 mkdir -p $W
@@ -15,6 +15,6 @@ docker exec -u ubuntu -w $W vivado2020-build bash -c "source /tools/Xilinx/v2020
   xelab -L unisims_ver -timescale 1ns/1ps -generic_top PK=${PK:-0} tb_gemm_sa_o2 glbl -s tb > xelab.log 2>&1 || { grep -E 'ERROR' xelab.log | head -20; exit 1; }"
 for s in $SEEDS; do
   docker exec -u ubuntu -w $W vivado2020-build bash -c "source /tools/Xilinx/v2020.1/Vivado/2020.1/settings64.sh >/dev/null; \
-    xsim tb -R -testplusarg seed=$s -testplusarg ni=${NI:-30} -testplusarg gap=${GAP:-20} -testplusarg kpp=${KPP:-70} -testplusarg maxl=${MAXL:-40} -testplusarg opp=${OPP:-70} -testplusarg rsp=${RSP:-15} -testplusarg bip=${BIP:-50} -testplusarg dwp=${DWP:-0} > xsim_s$s.log 2>&1"
+    xsim tb -R -testplusarg seed=$s -testplusarg ni=${NI:-30} -testplusarg gap=${GAP:-20} -testplusarg kpp=${KPP:-70} -testplusarg maxl=${MAXL:-40} -testplusarg opp=${OPP:-70} -testplusarg rsp=${RSP:-15} -testplusarg bip=${BIP:-50} -testplusarg dwp=${DWP:-0} -testplusarg rqa=${RQA:-0} > xsim_s$s.log 2>&1"
   grep -E '^RESULT|^acc\[|  got|  exp' $W/xsim_s$s.log | head -8
 done

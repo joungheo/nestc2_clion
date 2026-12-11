@@ -21,7 +21,9 @@ for k in 0 1; do
   EVTA_K2=$k EVTA_O2=1 ./k2_conv_test > k${k}o1.txt 2> k${k}o1.err
 done
 cat k1o1.txt k1o1.err
+#### JO changed (2026-12-11): without the simulator's "uop buffer overflowed" warnings (they land between the lines of stdout)
+for f in k0o0 k0o1 k1o0 k1o1; do grep -v "^warning:" $f.txt > $f.cmp; done
 for f in k0o1 k1o0 k1o1; do
-  if ! cmp -s k0o0.txt $f.txt; then echo "differ: k0o0 vs $f"; diff k0o0.txt $f.txt | head; st=1; fi
+  if ! cmp -s k0o0.cmp $f.cmp; then echo "differ: k0o0 vs $f"; diff k0o0.cmp $f.cmp | head; st=1; fi
 done
 if [ $st = 0 ]; then echo "RESULT: PASS (all hashes the same)"; else echo "RESULT: FAIL"; exit 1; fi

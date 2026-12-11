@@ -265,6 +265,8 @@ make bin SYSTOLIC=1 ALUX=3 FREQ=400 JOBS=4 IMPL_STRATEGY=Performance_ExplorePost
 | `LOAD2P=1` | 0 | RTL load가 wgt를 HP 포트 2개(HP0 + HP3)로 읽는다(`load_dma.v` WP2, `_w2`). `DMA=1/2`가 필요(2026-12-04, [evta_gemm_2clk.md](evta_gemm_2clk.md) §9.4) |
 | `K2=1` / `O2=1` / `PK=1` | 0 | single systolic `GEMM=2clka`: 32 × 16 GEMM(입력 블록 짝, `_k2`), 32 × 32(출력 블록 짝, acc / out 반쪽, `_o2`; `K2=1` 필요), O2를 DSP 패킹으로(`_o2pkh`, load가 weight −128을 −127로). [evta_gemm_32x32.md](evta_gemm_32x32.md) §2–4 |
 | `DW2=1` | 0 | depthwise 16채널 블록 둘을 한 step에(창 장치 둘, `_dw2`; `O2=1 DWU=1` 필요). 2026-12-09, [evta_gemm_32x32.md](evta_gemm_32x32.md) §6 |
+| `GRQA=1` | 0 | GEMM rq round 3이면 requantize한 int8을 acc에도 쓴다(`sa_rmw.v` GRQA, `_grqa`; HLS IP는 같음, `GEMM=2clka`). vtalib `EVTA_GEMM_RQA`. 2026-12-11, [resnet50_optimization.md](resnet50_optimization.md) §5.10 |
+| `STHP1=1` | 0 | RTL store가 자기 HP 포트로 쓴다(`axi_smc2` → `S_AXI_HP1_FPD`, DDR 포트 4; `_st1`, `DMA=2` 필요). 2026-12-11 |
 | 환경 `VTA_INCR_DCP=<routed dcp>` | 없음 | 앞 빌드의 배선 결과로 incremental 배치 / 배선(셀 이름 일치가 80 % 아래면 Vivado가 보통 흐름으로 돈다; §9.2) |
 | `FREQ=<MHz>` | copy 기본값 | EVTA PLL 클럭(dir 이름에 `_<FREQ>mhz`) |
 | 환경 `VTA_HP_FREQ` | 333 | 333 MHz보다 높게 빌드할 때 HP 포트 쪽 클럭(`hp_pll`). PS8 HP 포트는 333 MHz가 한계다 |
@@ -328,7 +330,8 @@ sudo cp /home/xilinx/JO/npuprg/bit/<목적>_<YYMMDD>/vtahw_<dir>.bin /lib/firmwa
     클럭 때문에 1–3 % 느려 single 기본은 `_alux3` 그대로. [evta_perf_latest.md](evta_perf_latest.md) §3.
   - 이름 조각(`_amul`, `_amul_bc`, `_rq2`, `_hp322` …)의 뜻: [evta_isa_ext.md](evta_isa_ext.md) §5 "bitstream 이름 읽는 법".
 - **ALU rq 결과를 acc에도 `_rqa` (2026-12-10, [evta_alu_rqacc.md](evta_alu_rqacc.md)):** Makefile `RQACC=1`(ALUMUL=1 필요), vtalib `EVTA_RQ_ACC`. 출력은 이전 기본판과 byte 단위로 같다. **2026-12-10부터 single / multi4 `SYS_BIN` 기본이다.**
-  - single `..._16_16_19_18_sa_amul_dw_rqa_2clka9_dma2_w2_398mhz_g572_bn_k2_o2pkh_rq.bin`(2b + `_rqa`, 398.1 / 572.3 MHz): Resnet50Tv 1장 18.80 → 17.22 ms.
+  - single `..._16_16_19_18_sa_amul_dw_rqa_2clka9_dma2_w2_398mhz_g572_bn_k2_o2pkh_rq.bin`(2b + `_rqa`, 398.1 / 572.3 MHz): Resnet50Tv 1장 18.80 → 17.22 ms. 12-10 ~ 11 single 기본.
+  - single `..._16_16_19_18_sa_amul_dw_rqa_2clka9_dma2_w2i_st1_396mhz_g569_bn_k2_o2pkh_grqa_rq.bin`(+ `GRQA=1 STHP1=1 INP2P=1`, 395.6 / 568.8 MHz; **2026-12-11부터 single 기본**): Resnet50Tv 처리량 1장 15.83 → 15.15 ms, 출력 같음([resnet50_optimization.md](resnet50_optimization.md) §5.10).
   - multi4 `..._4evta_sa_amul_dw_rqa_2clka9_dma2_350mhz_g525_bn_hp333_rq.bin`(아래 판의 배치 그대로 EVTA 350 / GEMM 525 MHz, `y219route/flow/retarget.tcl`; **기본**): Resnet50Tv 4개 동시 89.2 fps(729 GOPS).
   - multi4 `..._4evta_sa_amul_dw_rqa_2clka9_dma2_360mhz_g495_bn_hp333_rq.bin`(g2b + `_rqa`, HP 333 MHz, 배치 `AltSpreadLogic_high`): Resnet50Tv 4개 동시 83.4 → 86.4 fps(706 GOPS), VGG16 652 → 665 fps.
   - multi4 `..._hp282_rq.bin`(같은 회로, 첫 배치 `ExtraTimingOpt`, HP 281.7 MHz): 84.8 fps. 12-10 오전에만 기본이었다.
@@ -352,7 +355,7 @@ sudo cp /home/xilinx/JO/npuprg/bit/<목적>_<YYMMDD>/vtahw_<dir>.bin /lib/firmwa
 | `rtl/tb/run_sa_uexp.sh [seeds]`, `run_gemm_2clk.sh [seeds]` (`B N GAP RSTALL`) | `sa_uexp` / `gemm_2clk`를 clk_s 하나짜리 참조와 비교(2026-12-02 / 03) | [evta_gemm_2clk.md](evta_gemm_2clk.md) §4–5 |
 | `rtl/tb/run_g2sys.sh [seeds]` (`NG=<GEMM 수 또는 rec_*.txt>`, `UHALF=1`, `ASYNC=1 LH=9 TF TS PH`, `BN=1 K2=1 O2=1`) | HLS가 만든 compute RTL + `gemm_2clk_bd`를 C 모델(`sim/g2sys_gen.cc`)과 비교. vtalib `EVTA_REPLAY_DUMP` 파일도 재생. `UHALF=1`: uop LOAD가 GEMM이 쓰는 uop 반대쪽 절반으로(§9.2). `ASYNC=1`: `gemm_2clka`와 IP `_2clka<LH>`, 클럭 주기 TF / TS / 위상 PH ns(§10.1). `K2=1`: inp가 wrapper 안, `O2=1`: acc / out 반쪽이 wrapper 안이고 store port `st_out`으로도 out 전체를 비교(2026-12-07) | §6, §10.9 |
 | `rtl/tb/run_gemm_2clka.sh [seeds]` (`TF TS PH LH`, `K2=1`, `O2=1`) | `gemm_2clka` 다리 혼자: 지연 LH 읽기(EN 빈틈 포함), ALU 섞기, out 쓰기 + token, HLS token, `err`(넘침 / 늦은 읽기). `K2=1` 32 x 16, `O2=1` 32 x 32(acc / out 반쪽) | §10.1, §10.8–10.9 |
-| `rtl/tb/run_gemm_sa_k2.sh [seeds]`, `run_gemm_sa_o2.sh [seeds]` (`NI GAP KPP MAXL`, o2: `OPP RSP BIP`) | `gemm_sa` K2(32 x 16) / K2 + O2(32 x 32, acc 반쪽 둘, bias reset 포함)를 bench 안의 모델과 비교(2026-12-07) | [evta_gemm_32x32.md](evta_gemm_32x32.md) §2–3 |
+| `rtl/tb/run_gemm_sa_k2.sh [seeds]`, `run_gemm_sa_o2.sh [seeds]` (`NI GAP KPP MAXL`, o2: `OPP RSP BIP`, `RQA=<%>`) | `gemm_sa` K2(32 x 16) / K2 + O2(32 x 32, acc 반쪽 둘, bias reset 포함)를 bench 안의 모델과 비교(2026-12-07). `RQA`: rq round 3 명령의 비율(GRQA, acc에 requantize한 int8; 2026-12-11) | [evta_gemm_32x32.md](evta_gemm_32x32.md) §2–3 |
 | `rtl/tb/run_sa_array.sh [seeds]` | DSP 묶기 실험(2026-11-28): 배열만 xsim, `sa_array` / `sa_array_pk`(출력 채널 2개) / `sa_array_px`(픽셀 2개, x는 −127..127)을 참조값과 비교. `MODES=0 1 2` | |
 | `rtl/tb/run_gemm_sa_px.sh [seeds]` | `gemm_sa_px`(픽셀 2개, inp / acc / out 짝·홀 bank, RMW 2개, uop pair bit 67)를 같은 무작위 프로그램의 `gemm_sa`와 비교. `GAP=` | |
 | `vivado -mode batch -source rtl/syn/ooc_array.tcl -tclargs <0\|1\|2> 2.5 <out>` / `ooc_gemm.tcl -tclargs <ports\|mem> <0\|1> 2.5 <out>` | 배열만 / GEMM unit의 OOC 배치·배선(Y219 아래). `mem`은 BRAM과 HLS port mux 포함(`ooc_gemm_mem.v`) | |
@@ -1023,6 +1026,10 @@ diff -r /tmp/dumpA /tmp/dumpB && echo same; sudo rm -rf /tmp/dumpA /tmp/dumpB   
 | `MULTI_MASK=<bits>` | 모두 | multi4 Resnet50 / VGG16: 이 copy만 돌린다(copy i = EVTA i) |
 | `MULTI_RUNS`, `MULTI_LOCKSTEP` | 25, 0 | multi-EVTA main의 copy당 추론 수, lockstep(`run_prof.sh -n`, `-l`이 설정) |
 | `MULTI_FREE`, `MULTI_STAGGER_US` | 1, 0 | multi-EVTA main: 1(2026-12-09부터 기본)이면 copy들이 추론마다 기다리지 않고 각자 돈다(DPU의 multi thread 측정과 같음). 0이면 추론마다 barrier(가장 느린 copy가 속도를 정함; 12-09 전의 multi4 숫자). copy i의 출발을 i × us 늦춘다. 2번째 run부터의 처리량을 `THROUGHPUT` 줄로 찍는다(`_sys`로 잴 것; 2026-11-24) |
+| `EVTA_POOL_PAIR` | 1 | vtalib-systolic: 0이면 maxpool이 합쳐진 conv(conv0 + pool, VGG16 2 × 2 pool)에 K2 / O2 짝을 쓰지 않는다(2026-12-11 전처럼). `_o2` / `_k2` 판에서만 짝이 있다([resnet50_optimization.md](resnet50_optimization.md) §5.10) |
+| `EVTA_RES_PAIR` | 1 | vtalib-systolic: 0이면 residual 덧셈(단위 행렬 GEMM)을 acc 반쪽마다 한 step으로(2026-12-11 전처럼). 1이면 두 반쪽을 짝 step 하나로(`_o2` + `_k2` 판, 두 반쪽의 커널 수가 같을 때) |
+| `EVTA_ASYNC` | 판 이름(EVTA 1개 판이면 1) | vtalib-systolic: 1이면 replay된 호출이 마지막 run을 시작만 하고 돌아온다. 다음 run, `Synchronize`, `VTABufferInvalidate`, 도는 run의 buffer를 pool에서 다시 꺼내는 `VTABufferAlloc` 등에서 기다린다. 여러 EVTA 판(`<n>evta_`)에서는 기본 0(2026-12-11, multi4에서 느렸음). `EVTA_REPLAY_LOG=2`, `EVTA_CALL_TIME`이면 꺼진다 |
+| `EVTA_GEMM_RQA` | 판 이름(`_grqa`이면 1), 시뮬레이터 1 | vtalib-systolic: 1이면 1 × 1 conv의 epilogue가 acc의 int8을 원할 때 마지막 입력 블록의 GEMM이 rq round 3으로 requantize해 acc에도 쓴다(ALU 패스 없음). bias reset이 켜져 있어야 한다(2026-12-11) |
 | `EVTA_RQ_ACC` | 판 이름(`_rqa`이면 1), 시뮬레이터 1 | vtalib-systolic: 1이면 acc 안의 conv requantize를 ALU SHR 하나 + rq clip + `rq_acc`로(SHR / MAX / MIN 대신, 같은 값). `_rqa` 판에서만 하드웨어가 따른다(2026-12-10, [evta_alu_rqacc.md](evta_alu_rqacc.md)) |
 | `PROF_EXE` | (없음) | `run_prof.sh`: Dir의 run 줄 가운데 그 실행 파일만 돌린다(multi4 Dir의 multivta / singlevta 중 하나) |
 | `PROF_INPUT=<file>` | (없음) | `run_prof.sh`: run 줄의 그림 대신 이 입력을 모든 실행 파일에 준다(예: int8 입력 `<name>.i8`). golden 비교는 하지 않는다(2026-11-25) |
@@ -1096,7 +1103,7 @@ WS=7,17 python3 hazard_dump.py /tmp/rd
 | `run_lut_conv_test.sh` | PC (llvm-8 헤더) | 시뮬레이터 vtalib을 빌드해 conv 출력 LUT, `layernorm_evta`, `softmax_evta`를 CPU와 비교(약 1분) |
 | `run_dw_test.sh` | PC | 시뮬레이터 vtalib으로 `dw_convolution_evta` 15모양을 창 모드, 대각 판(`EVTA_DWU=0`), 2b 창 모드 DW2 켬 / 끔(`EVTA_O2=1 EVTA_K2=1`, `EVTA_DW2=0`) 모두 CPU와 비교. 시뮬레이터에 bias reset이 있어(2026-12-09) `EVTA_BIAS_RESET=1`로 그 경로도 |
 | `run_epi_test.sh` | PC | conv epilogue를 세 방식(rq 끔, `EVTA_REQUANT=1`, `EVTA_ALUX=0`)으로 CPU와 비교 |
-| `run_k2_test.sh`, `run_o2_test.sh` | PC (llvm-8 헤더, `nestc-build`) | 시뮬레이터 vtalib으로 conv 11개를 `EVTA_K2` 0 / 1(입력 block 짝)과 `EVTA_O2` 0 / 1(출력 block 짝, acc / wgt 반쪽)로 돌려 출력 hash가 모두 같은지(2026-12-07, [evta_gemm_32x32.md](evta_gemm_32x32.md) §2–3). `EVTA_O2=1 EVTA_K2=1 run_epi_test.sh`로 epilogue도 |
+| `run_k2_test.sh`, `run_o2_test.sh` | PC (llvm-8 헤더, `nestc-build`) | 2026-12-11부터 conv + maxpool 다섯 경우(`convolution_wo_tr_pool`, `EVTA_POOL_PAIR`)도. 시뮬레이터 vtalib으로 conv 11개를 `EVTA_K2` 0 / 1(입력 block 짝)과 `EVTA_O2` 0 / 1(출력 block 짝, acc / wgt 반쪽)로 돌려 출력 hash가 모두 같은지(2026-12-07, [evta_gemm_32x32.md](evta_gemm_32x32.md) §2–3). `EVTA_O2=1 EVTA_K2=1 run_epi_test.sh`로 epilogue도 |
 | `sudo -n /bin/sh -c "run_alux_board_tests.sh [build\|run\|all]"` | 보드 (`_alux` bitstream 올린 뒤) | 위 시험들을 보드 EVTA에서. `EVTA_ALUX=0`이면 CPU 대체 경로. `CROSS=1`이면 PC에서 빌드 |
 | `WS=7,17 hazard_dump.py <EVTA_REPLAY_DUMP dir>` | 아무 데 | ALU hazard 검사: vector ALU 명령이 최근 W step 안에 쓴 acc 자리를 읽는지 |
 | `gemm_pair_est.py <EVTA_REPLAY_DUMP dir>` (+ `<dir>.runs` = `EVTA_RUN` 줄, `NINF=2` stock main) | 아무 데 | GEMM을 픽셀 2개 / 출력 채널 2개로 묶을 때의 GEMM cycle과 EVTA 시간 상한(2026-11-29, rtl `gemm_sa_px.v`) |

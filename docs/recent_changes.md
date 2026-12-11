@@ -21,6 +21,19 @@
 
 ---
 
+### 2026-12-11 ubuntu2 — single 새 기본 gsi(GEMM rq into acc `_grqa` + store HP1 `_st1` + inp 두 포트 `_w2i`), conv + pool / residual 짝, async run
+- **바뀐 것:**
+  - 하드웨어(`vta-hw-zcu102-systolic`): `sa_rmw.v` / `gemm_sa.v` / `gemm_2clka.v` GRQA(GEMM rq round 3이 rq한 int8을 acc에도 씀, Makefile `GRQA=1`), `vivado.tcl` / `load_dma.v` STHP1(store가 HP1, `STHP1=1`)과 INP2P(inp LOAD를 HP0 / HP3에 번갈아, `INP2P=1`), tb 두 개.
+  - vtalib-systolic: `EVTA_POOL_PAIR`(conv + pool의 K2 / O2 짝), `EVTA_RES_PAIR`(residual 짝), `EVTA_GEMM_RQA`(`_grqa` 판에서 1×1 conv requantize를 GEMM에서), `EVTA_ASYNC`(run을 기다리지 않고 다음 호출로, `cmd_queue.h` / `api.cc`), 참조 모델 / 시뮬레이터, `k2_conv_test`.
+  - 컴파일러: `VTASchedules.h` Resnet conv0 pack 타일 1, 8, 28 → 1, 28, 28(multi4 목록은 그대로), `VTASave.cpp` pool 타일 크기 검사.
+  - `collect_hw_bundles.py`가 있는 `run_all.sh`의 `SYS_BIN` 줄들을 그대로 둔다(전에는 틀의 옛 값 B로 되돌렸다). `bit_readme.py` 이름 조각 `st1`, `w2i`, `grqa`.
+  - 출력은 그대로(7개 모델 dump 1,267개 같음). Resnet50Tv single THROUGHPUT 17.21 → 15.15 ms. 문서 [resnet50_optimization.md](resnet50_optimization.md) §5.10, 코드 리뷰 [evta_2b_rqa_code_review.md](evta_2b_rqa_code_review.md).
+- **다른 쪽이 할 일:**
+  - `model-compiler 다시 빌드`.
+  - `bundle 다시 생성`: single `Resnet50TvTest`, `Resnet50Test`, `Resnet18Test`(conv0 schedule; `collect_hw_bundles.py`).
+  - `실행 파일 다시 빌드`: vtalib-systolic을 쓰는 build dir(PC `build_pcsysO` 등).
+  - `bitstream`: `bit/evta_single_amul_dw_rqa_2clka9_dma2_w2i_st1_k2_bn_o2pkh_grqa_396MHz_g569_261211/`, `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_dma2_w2i_st1_396mhz_g569_bn_k2_o2pkh_grqa_rq.bin`(395.6 / 568.8 MHz). **single `SYS_BIN` 기본을 이 판으로 바꿨다**(`hw/script/run_all.sh`). multi4는 그대로.
+
 ### 2026-12-10 오전 ubuntu2 — ALU가 rq 결과를 acc에도(`rq_acc`, 판 `_rqa`), single / multi4 새 bitstream
 - **바뀐 것:** ISA `VTAAluInsn.rq_acc`(빈 bit 하나, `hw_spec.h` 4벌), HLS `vta.cc` `VTA_RQ_ACC`(Makefile `RQACC=1`, `hls.tcl`), vtalib-systolic `VTARequantAcc` / `evtaRqAcc`(`_rqa` 판에서 conv requantize를 ALU 명령 하나로, `EVTA_RQ_ACC=0|1`), 참조 모델 / 시뮬레이터, `bit_readme.py`의 `rqa`, `run_csim.sh RQACC=1`, `run_epi_test.sh` 두 방식 더함. multi4 Y219 흐름: `place_d.tcl` `VTA_INCR_REF`(incremental). 출력은 기본판과 같다. Resnet50Tv multi4 83.2 → 84.8 fps(693 GOPS), single 18.80 → 17.22 ms. 문서 [evta_alu_rqacc.md](evta_alu_rqacc.md).
 - **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir; `_rqa`가 아닌 판에서는 전과 같다). `bitstream`: `bit/evta_single_amul_dw_rqa_2clka9_dma2_w2_k2_bn_o2pkh_398MHz_g572_261210/`, `bit/evta_multi4_amul_dw_rqa_2clka9_dma2_360MHz_g495_bn_hp282_261210/`(둘 다 `/lib/firmware`에 있음).

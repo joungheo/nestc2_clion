@@ -19,6 +19,11 @@
 // (wgt_addr / wgt_we / wgt_din and wgt_addr1 / wgt_we1 / wgt_din1; a bank never gets both: lane 1 waits a cycle
 // when both are at the same beat). inp LOADs stay on port 0. Tokens, order of instructions and SRAM contents as before.
 //
+// #### JO added (2026-12-11, docs/resnet50_optimization.md §5.10, Makefile INP2P=1): IP2 = 1 (with WP2) the inp LOADs' bursts too
+// alternate over the two ports (burst 0 of an instruction on port 0, 1 on port 1, ...; a 2D LOAD of contiguous rows is one long row
+// of 256-beat / 4 KB bursts, so per burst, not per row); the writer takes the bursts in that order, switching port after each
+// rlast. One inp write lane as before (16 B a cycle); the two ports' reads are in flight together (one HP port ~5.1 GB/s).
+//
 // Instruction fields (VTAMemInsn of include/vta/hw_spec.h, memory_type 2 bits): opcode [2:0], pop_next_dep [4],
 // push_next_dep [6], memory_type [8:7], sram_base [24:9], dram_base [56:25], y_size [79:64], x_size [95:80],
 // x_stride [111:96], y_pad_0 [115:112], y_pad_1 [119:116], x_pad_0 [123:120], x_pad_1 [127:124].
@@ -31,7 +36,8 @@ module load_dma #(
   parameter integer WP2 = 0,             // 1: wgt LOADs over two read ports (see above)
   //#### JO added (2026-12-08, docs/evta_gemm_2clk.md §10.10): WCLIP = 1 writes every weight byte -128 (0x80) as -127 (0x81): the
   //#### packed 32 x 32 GEMM (gemm_sa PK) needs weights in -127..127; done here the runtime does not touch the weights
-  parameter integer WCLIP = 0
+  parameter integer WCLIP = 0,
+  parameter integer IP2 = 0              // #### JO added (2026-12-11): 1 (with WP2): inp bursts alternate over the two ports
 ) (
   input  wire          clk,
   input  wire          rstn,
@@ -144,6 +150,7 @@ module load_dma #(
   reg  [8:0]  ilen;              // beats of the burst being issued
   reg         pt;                // WP2: port of the next wgt entry
   wire w2 = WP2 != 0 && i_wgt;   // this instruction's entries alternate over the two ports
+  wire i2 = IP2 != 0 && WP2 != 0 && i_mem == MEM_INP;   // #### JO added (2026-12-11): its bursts alternate
   wire r_done = rvalid && rready && rlast;
   wire r_done1 = rvalid1 && rready1 && rlast1;
   wire [12:0] to4k = 13'd4096 - {1'b0, cur[11:0]};
@@ -151,7 +158,7 @@ module load_dma #(
   wire [8:0]  blen = (rem < {12'd0, max4k}) ? rem[8:0] : max4k;
   wire can_issue0 = inflight < MAX_OUT || (inflight == MAX_OUT && r_done);
   wire can_issue1 = inflight1 < MAX_OUT || (inflight1 == MAX_OUT && r_done1);
-  wire can_issue = (w2 && pt) ? can_issue1 : can_issue0;
+  wire can_issue = ((w2 || i2) && pt) ? can_issue1 : can_issue0;   //#### JO: i2 (2026-12-11)
 
   always @(posedge clk) begin
     if (!rstn) begin
@@ -184,7 +191,7 @@ module load_dma #(
             if ((arvalid && arready) || (arvalid1 && arready1)) begin
               arvalid <= 1'b0; arvalid1 <= 1'b0;
               cur <= cur + {19'd0, ilen, 4'd0};
-              if (w2) pt <= !pt;
+              if (w2 || i2) pt <= !pt;   //#### JO: i2 (2026-12-11)
               if (rem == 0) begin   // that was the row's last burst
                 row <= row + 1'b1;
                 row_addr <= row_addr + row_step;
@@ -197,7 +204,10 @@ module load_dma #(
               else begin araddr <= cur; arlen <= 8'd15; arvalid <= 1'b1; end
               ilen <= 9'd16; rem <= rem - 21'd16;
             end else begin
-              araddr <= cur; arlen <= blen - 1'b1; arvalid <= 1'b1; ilen <= blen;
+              //#### JO changed (2026-12-11): i2: on port pt
+              if (i2 && pt) begin araddr1 <= cur; arlen1 <= blen - 1'b1; arvalid1 <= 1'b1; end
+              else begin araddr <= cur; arlen <= blen - 1'b1; arvalid <= 1'b1; end
+              ilen <= blen;
               rem <= rem - blen;
             end
           end
@@ -229,10 +239,20 @@ module load_dma #(
   //#### per 16 beats, so a0nx / a1nx (n + 2 < w_tot, one cycle behind n) are current when the next entry ends; W_W2S sets the first values
   reg a0 = 1'b0, a1 = 1'b0, a0nx = 1'b0, a1nx = 1'b0;
   always @(posedge clk) begin a0nx <= n0 + 2 < w_tot; a1nx <= n1 + 2 < w_tot; end
-  assign rready = (wst == W_DATA) || (wst == W_W2 && a0);
-  assign rready1 = WP2 != 0 && wst == W_W2 && a1 && !(a0 && rvalid && k0 == k1);   // same bank: lane 0 first
+  //#### JO added (2026-12-11, IP2): isel = the port of the inp burst the writer takes now (0 at an instruction's start, flips at rlast)
+  reg isel = 1'b0;
+  wire i2w = IP2 != 0 && WP2 != 0 && w_inp;
+  //assign rready = (wst == W_DATA) || (wst == W_W2 && a0);
+  //assign rready1 = WP2 != 0 && wst == W_W2 && a1 && !(a0 && rvalid && k0 == k1);   // same bank: lane 0 first
+  assign rready = (wst == W_DATA && !(i2w && isel)) || (wst == W_W2 && a0);
+  assign rready1 = WP2 != 0 && ((wst == W_W2 && a1 && !(a0 && rvalid && k0 == k1)) ||   // same bank: lane 0 first
+                                (wst == W_DATA && i2w && isel));
   wire rbeat = rvalid && rready;
   wire rbeat1 = rvalid1 && rready1;
+  wire           dsel  = i2w && isel;   // W_DATA: the beat from port 1
+  wire           dbeat = dsel ? rbeat1 : rbeat;
+  wire [127:0]   ddata = dsel ? rdata1 : rdata;
+  wire           dlast = dsel ? rlast1 : rlast;
 
   always @(posedge clk) begin
     if (!rstn) begin
@@ -242,7 +262,7 @@ module load_dma #(
       case (wst)
         W_IDLE: if (!cq_empty && !cq_pop) begin
           {w_push, w_mem, w_sram, w_ys, w_xs, w_xp1, w_xp0, w_yp1, w_yp0} <= cq_out;
-          cq_pop <= 1'b1; wst <= W_NEXT; w_y <= 0; w_x <= 0; w_row <= 0; w_beat <= 0; w_tokd <= TOK_DELAY;
+          cq_pop <= 1'b1; wst <= W_NEXT; w_y <= 0; w_x <= 0; w_row <= 0; w_beat <= 0; w_tokd <= TOK_DELAY; isel <= 1'b0;
           n0 <= 0; n1 <= 1; k0 <= 0; k1 <= 0; a0 <= 1'b0; a1 <= 1'b0;
         end
         W_NEXT: begin   // first phase of the instruction
@@ -281,9 +301,10 @@ module load_dma #(
             wst <= (w_row + 1'b1 == w_ys) ? W_BOT : W_LPAD;
           end
         end
-        W_DATA: if (rbeat) begin
+        W_DATA: if (dbeat) begin   //#### JO: dbeat / ddata (2026-12-11, IP2; rbeat / rdata without it)
+          if (i2w && dlast) isel <= !isel;
           if (w_inp) begin
-            inp_addr <= w_sram; inp_din <= rdata; inp_we <= 1'b1; w_sram <= w_sram + 1'b1;
+            inp_addr <= w_sram; inp_din <= ddata; inp_we <= 1'b1; w_sram <= w_sram + 1'b1;
           end else begin
             wgt_addr <= w_sram; wgt_din <= wclip(rdata); wgt_we <= 16'd1 << w_beat; w_beat <= w_beat + 1'b1;
             if (w_beat == 4'd15) w_sram <= w_sram + 1'b1;

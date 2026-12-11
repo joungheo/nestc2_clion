@@ -1714,7 +1714,12 @@ static bool getConv0Pack(const glow::ConvolutionInst *Inst, Conv0Pack *p) {
   //#### JO changed (2026-11-10): a 1x1 packed conv (KH2 = 1, DeiT) LOADs its input one channel block at a time: one block's
   //#### tile must fit (was all CO / 16 blocks, which kept the DeiT patch embedding at 7 x 2 tiles)
   // return outH % th == 0 && outW % tw == 0 && (th + p->KH2 - 1) * tw * (p->CO / 16) <= 1024;
-  return outH % th == 0 && outW % tw == 0 && (th + p->KH2 - 1) * tw * (p->KH2 == 1 ? 1 : p->CO / 16) <= 1024;
+  //#### JO changed (2026-12-11, docs/resnet50_optimization.md §5.10): one block's tile with the pool halo (+ 1 row / column)
+  //#### must fit an inp half (vtalib conv_kernel LOADs the input blocks one at a time, a K2 pair into the two halves of the same
+  //#### entries), was all CO / 16 blocks' tiles: conv0 28 x 28 is 32 x 29 = 928 entries per block
+  // return outH % th == 0 && outW % tw == 0 && (th + p->KH2 - 1) * tw * (p->KH2 == 1 ? 1 : p->CO / 16) <= 1024;
+  return outH % th == 0 && outW % tw == 0 &&
+         ((th + p->KH2 - 1) * tw * (p->KH2 == 1 ? 1 : p->CO / 16) <= 1024 || (th + p->KH2) * (tw + 1) <= 1024);
 }
 
 // the packed conv's filter in the EVTA layout [KN/16][CO/16][KH2][1][16][16] into the weights file

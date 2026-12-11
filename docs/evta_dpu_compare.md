@@ -691,7 +691,7 @@ sudo /bin/sh -c "PROF_INPUT=/tmp/i8/cat_285.i8 hw_multievtax4/script/run_prof.sh
 - **시간에 넣은 것:**
   - DPU의 E2E에는 JPEG 읽기와 resize가 들어 있는 것으로 보인다.
   - 우리 시간에는 PNG 읽기가 없다. 우리 main은 이미 224로 자른 PNG를 읽는다.
-  - 대신 float 입력의 양자화와 첫 conv용 재배치는 들어 있다.
+  - 첫 conv용 재배치는 들어 있다. float 입력의 양자화는 11-25까지 들어 있었고, 그 뒤 기본(미리 만든 int8 입력, §6.10)에는 없다. float 입력이면 Resnet50Tv `_rqa` 1장이 +0.59 ms, Resnet18 +0.52 ms다(12-11).
 - **thread:**
   - 우리 EVTA 1개는 CPU 1코어(OMP 1)로 쟀다. DPU S와 같은 조건이다.
   - EVTA 4개는 copy마다 1코어, 모두 4코어다.

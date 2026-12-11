@@ -45,7 +45,8 @@ inline int32_t shr(int32_t v, int32_t s) {
 inline int8_t requant(int32_t v, int8_t o, bool en, int rnd, int shift, int lo, int hi) {
   if (!en)
     return o;
-  uint32_t h = (rnd != 0 && shift != 0) ? (uint32_t)1 << (shift - 1) : 0;
+  //#### JO changed (2026-12-11): round 3 = none (a GEMM's rq into acc too, sa_rmw GRQA; was: as 1)
+  uint32_t h = ((rnd == 1 || rnd == 2) && shift != 0) ? (uint32_t)1 << (shift - 1) : 0;
   if (rnd == 2 && shift != 0 && v < 0)
     h -= 1;
   const int32_t t = (int32_t)((uint32_t)v + h);

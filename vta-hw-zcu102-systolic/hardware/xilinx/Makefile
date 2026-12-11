@@ -181,7 +181,11 @@ IP_NAME := $(CONF)$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(MEM_OREG))
 IMPL_STRATEGY ?=
 BUILD_TAG ?=
 #BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ))$(if $(BUILD_TAG),_$(BUILD_TAG))
-BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(BUILD_TAG),_$(BUILD_TAG))
+#BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(BUILD_TAG),_$(BUILD_TAG))
+#### JO changed (2026-12-11): + _st1 (STHP1) after _w2, _grqa (GRQA) after _dw2
+#BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2)$(if $(filter 1,$(STHP1)),_st1)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(filter 1,$(GRQA)),_grqa)$(if $(BUILD_TAG),_$(BUILD_TAG))
+#### JO changed (2026-12-11): _w2i with INP2P=1
+BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2$(if $(filter 1,$(INP2P)),i))$(if $(filter 1,$(STHP1)),_st1)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(filter 1,$(GRQA)),_grqa)$(if $(BUILD_TAG),_$(BUILD_TAG))
 export VTA_IMPL_STRATEGY := $(IMPL_STRATEGY)
 IP_BUILD_PATH := $(BUILD_DIR)/hls/$(IP_NAME)
 export VTA_MEM_OREG := $(MEM_OREG)
@@ -202,6 +206,26 @@ export VTA_DWU := $(DWU)
 export VTA_RTL_LOAD := $(if $(filter 1 2,$(DMA)),1,0)
 export VTA_RTL_STORE := $(if $(filter 2,$(DMA)),1,0)
 export VTA_LOAD_2P := $(if $(filter 1,$(LOAD2P)),1,0)
+#### JO added (2026-12-11, docs/resnet50_optimization.md §5.10): STHP1=1 -> the RTL store writes through its own HP port (axi_smc2 ->
+#### S_AXI_HP1_FPD, DDR port 4; the rest stays on HP0 = DDR port 3, LOAD2P's weights on HP3 = DDR port 5), "_st1" after "_w2";
+#### needs DMA=2. GRQA=1 -> gemm_sa / sa_rmw GRQA: a GEMM instruction with rq round 3 also writes the requantized int8 into acc
+#### (vtalib-systolic evtaGemmRqAcc: a 1 x 1 conv's requantize for its epilogue without the ALU pass), "_grqa" after "_dw2"; needs
+#### GEMM=2clka (the HLS IP is the same)
+STHP1 ?= 0
+ifeq ($(STHP1)$(DMA),12)
+else ifeq ($(STHP1),1)
+$(error STHP1=1 needs DMA=2)
+endif
+GRQA ?= 0
+#### JO added (2026-12-11): INP2P=1 (with LOAD2P=1) -> load_dma IP2: the inp LOAD bursts alternate over the two read ports (HP0 /
+#### HP3) as the weights do, "_w2i" for "_w2"
+INP2P ?= 0
+ifeq ($(INP2P)$(LOAD2P),10)
+$(error INP2P=1 needs LOAD2P=1)
+endif
+export VTA_INP_2P := $(if $(filter 1,$(INP2P)),1,0)
+export VTA_STORE_HP1 := $(if $(filter 1,$(STHP1)),1,0)
+export VTA_GRQA := $(if $(filter 1,$(GRQA)),1,0)
 export VTA_SA_MX := $(if $(filter p2c2,$(GEMM)),1,0)
 export VTA_GEMM_2CLK := $(if $(filter 2clk 2clka,$(GEMM)),1,0)
 export VTA_GEMM_ASYNC := $(if $(filter 2clka,$(GEMM)),1,0)

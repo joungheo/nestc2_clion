@@ -4,6 +4,7 @@
 
 2026-12-03. [evta_gemm_2clk.md](evta_gemm_2clk.md)의 2-clock GEMM을 만든 코드를 기능마다 설명한다. 결과는 EVTA 1개 278.1 / 556.25 MHz, `_alux3_dma2`(400 MHz)에 비해 Resnet18 22.93 → 18.76 ms, Resnet50 58.16 → 49.60 ms, MobileNetV2Tf 13.25 → 11.13 ms다(§6.4).
 그 뒤 비동기 다리(B 403 / 580, §11), 32 × 16 GEMM(K2 403 / 580: Resnet18 10.86, MobileNetV2Tf 7.37 ms), 32 × 32 GEMM의 DSP 패킹(2b, 시험판 348 / 501)까지 더했다(§12).
+그 뒤(2b 이후 weight clip, O2 한 명령, DW2, rq_acc, GRQA, 비동기 실행 등)의 코드는 [evta_2b_rqa_code_review.md](evta_2b_rqa_code_review.md)에 있다.
 기능마다 다음을 적는다.
 - 무엇을 왜 넣었나
 - 어느 파일, 어느 함수인가

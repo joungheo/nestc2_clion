@@ -635,6 +635,7 @@ struct ConvEpi {
 };
 #define RES_MAX_SHL 6
 #define RES_WGT_ENTRY 1023  // last entry of WGT_MEM_ENTRY (1024) in conv_kernel
+#define RES_ZERO_WGT (RES_MAX_SHL + 1)   //#### JO added (2026-12-11): the identity buffer's zero entry
 // alu_opcode as the alu_* functions above use them (hw_spec.h VTA_ALU_OPCODE_*)
 #define RES_ALU_MIN 0
 #define RES_ALU_MAX 1
@@ -662,20 +663,23 @@ struct ConvPool {
 };
 // acc[out + i * outRow + j * outCol + f * outF] = max(itself, acc[in + i * inRow + j * inCol + f * inF]),
 // i < oh, j < ow, f < nF (one uop per f)
+//#### JO changed (2026-12-11): + hs_ (gHalf): with O2 the passes of both acc halves in one instruction (conv0 + pool on O2 / K2)
 struct PoolMax2Context {
   uint32_t out_, in_, oh_, ow_, outRow_, outCol_, inRow_, inCol_, nF_, outF_, inF_;
+  HalfSpec hs_ = gHalf;
   bool operator==(PoolMax2Context &op) {
     return out_ == op.out_ && in_ == op.in_ && oh_ == op.oh_ && ow_ == op.ow_ && outRow_ == op.outRow_ &&
            outCol_ == op.outCol_ && inRow_ == op.inRow_ && inCol_ == op.inCol_ && nF_ == op.nF_ &&
-           outF_ == op.outF_ && inF_ == op.inF_;
+           outF_ == op.outF_ && inF_ == op.inF_ && hs_ == op.hs_;
   }
 };
 int alu_poolmax2(void *param, VTACommandHandle cmdh) {
   PoolMax2Context *p = (PoolMax2Context *)(param);
   VTAUopLoopBegin(cmdh, p->oh_, p->outRow_, p->inRow_, 0);
   VTAUopLoopBegin(cmdh, p->ow_, p->outCol_, p->inCol_, 0);
-  for (uint32_t f = 0; f < p->nF_; f++)
-    VTAUopPush(cmdh, 1, 0, p->out_ + f * p->outF_, p->in_ + f * p->inF_, 0, RES_ALU_MAX, 0, 0);
+  for (uint32_t k = 0; k < p->hs_.n; k++)   //#### JO: hs_ (2026-12-11)
+    for (uint32_t f = 0; f < p->nF_; f++)
+      VTAUopPush(cmdh, 1, 0, p->out_ + f * p->outF_ + k * p->hs_.acc, p->in_ + f * p->inF_ + k * p->hs_.acc, 0, RES_ALU_MAX, 0, 0);
   VTAUopLoopEnd(cmdh);
   VTAUopLoopEnd(cmdh);
   return 0;
@@ -705,13 +709,14 @@ static void *getIdentityWeights(uint32_t idEVTA) {
   static void *idWgt[4] = {nullptr, nullptr, nullptr, nullptr};
   if (!idWgt[idEVTA]) {
     const size_t esz = 16 * 16;
-    void *b = VTABufferAlloc(esz * (RES_MAX_SHL + 1));
+    //#### JO changed (2026-12-11): + a zero entry at RES_ZERO_WGT (the paired residual GEMM, conv_kernel pairRes)
+    void *b = VTABufferAlloc(esz * (RES_MAX_SHL + 2));
     int8_t *p = (int8_t *)VTABufferGetVirtAddr(b);
-    for (uint32_t k = 0; k <= RES_MAX_SHL; k++)
+    for (uint32_t k = 0; k <= RES_MAX_SHL + 1; k++)
       for (int i = 0; i < 16; i++)
         for (int j = 0; j < 16; j++)
-          p[k * esz + i * 16 + j] = i == j ? (int8_t)(1 << k) : 0;
-    VTABufferFlush(b, 0, esz * (RES_MAX_SHL + 1));
+          p[k * esz + i * 16 + j] = i == j && k <= RES_MAX_SHL ? (int8_t)(1 << k) : 0;
+    VTABufferFlush(b, 0, esz * (RES_MAX_SHL + 2));
     idWgt[idEVTA] = b;
   }
   return idWgt[idEVTA];
@@ -938,6 +943,16 @@ int gemm_res(void *param, VTACommandHandle cmdh) {
   VTAUopLoopEnd(cmdh);
   return 0;
 }
+//#### JO added (2026-12-11, conv_kernel pairRes): the residual of kernel k in the lower and of k + nP in the upper half of the same
+//#### K2 inp entry, one O2 step with the block pair (kp) for both acc halves: acc[a] += I x lo + 0 x hi (wgt RES_WGT_ENTRY, wgt2
+//#### RES_WGT_ENTRY - 1), acc[a | VTA_ACC_HALF] += 0 x lo + I x hi (the same ^ VTA_WGT_HALF): half the steps of a GEMM per half
+int gemm_res_o2(void *param, VTACommandHandle cmdh) {
+  ResGemmContext *p = (ResGemmContext *)(param);
+  VTAUopLoopBegin(cmdh, p->size_, 1, 1, 0);
+  VTAUopPushO2(cmdh, p->acc_, p->inp_, p->wgt_, p->wgt_ - 1, 1);
+  VTAUopLoopEnd(cmdh);
+  return 0;
+}
 struct ResGemmUopHandle {
   ResGemmContext ctx;
   void *uopHandle[2];
@@ -945,8 +960,10 @@ struct ResGemmUopHandle {
 };
 std::vector<ResGemmUopHandle *> vResGemmUopHandle[4];
 
-static void pushResGemm(VTACommandHandle &cmdh, uint32_t idEVTA, uint32_t acc, uint32_t inp, uint32_t size) {
+static void pushResGemm(VTACommandHandle &cmdh, uint32_t idEVTA, uint32_t acc, uint32_t inp, uint32_t size, bool o2 = false) {
+  //#### JO: o2 (2026-12-11): the paired residual GEMM (gemm_res_o2; hs_ n 3 keeps its uops apart from the per-half ones)
   ResGemmContext ctx = {acc, inp, RES_WGT_ENTRY, size};
+  if (o2) ctx.hs_ = HalfSpec{3, 0, 0, 0};
   void **h = nullptr;
   for (auto u : vResGemmUopHandle[idEVTA])
     if (u->ctx == ctx) { h = u->uopHandle; break; }
@@ -956,7 +973,7 @@ static void pushResGemm(VTACommandHandle &cmdh, uint32_t idEVTA, uint32_t acc, u
     h = u->uopHandle;
     vResGemmUopHandle[idEVTA].push_back(u);
   }
-  VTAPushGEMMOp(cmdh, h, &gemm_res, &ctx, 0);
+  VTAPushGEMMOp(cmdh, h, o2 ? &gemm_res_o2 : &gemm_res, &ctx, 0);
 }
 
 //#### JO added (2026-11-04, bias reset): the conv bias as the start of the accumulation. The bias entries are LOADed into
@@ -1033,6 +1050,27 @@ static bool evtaRequant() {
 //#### "_rqa" in the bitstream name; always in the simulator); EVTA_RQ_ACC=0|1 overrides. conv_kernel then does a conv's
 //#### requantize in acc (the epilogues that need the conv's int8 in acc: Resnet's residual adds) as one ALU SHR with the rq
 //#### clip [lo0, hi0] instead of SHR, MAX, MIN (the same values)
+//#### JO added (2026-12-11, docs/resnet50_optimization.md §5.10): GEMM rq into acc (sa_rmw GRQA, "_grqa" in the bitstream name;
+//#### always in the simulator; EVTA_GEMM_RQA=0|1 overrides): a GEMM instruction with rq round 3 also writes clip(acc >> shift, lo,
+//#### hi) sign-extended into acc (each dst at most once in it, and an ALU instruction before the next acc access: conv_kernel gRqa)
+static bool evtaGemmRqAcc() {
+  static int on = -1;
+  if (on < 0) {
+    const char *e = getenv("EVTA_GEMM_RQA");
+    if (e && *e) on = atoi(e) > 0;
+    else {
+#if (NESTC_USE_VTASIM)
+      on = 1;
+#else
+      char name[256] = {0};
+      FILE *f = fopen("/tmp/evta_bitstream", "r");
+      on = f && fgets(name, sizeof(name), f) && strstr(name, "_grqa") && strncmp(name, "FAILED", 6);
+      if (f) fclose(f);
+#endif
+    }
+  }
+  return on > 0;
+}
 static bool evtaRqAcc() {
   static int on = -1;
   if (on < 0) {
@@ -1793,7 +1831,11 @@ void conv_kernel(uint32_t sizeOutTileH,
   //#### one leaves a kernel without a pair, a second GEMM with its own fill per group. A half takes nP <= nF slots, so nF + 1 fits.
   //#### JO changed (2026-12-09): or the depthwise pairs (dw2: nFilterinLoop already even; the nF x 2 / even steps below skip it)
   //const bool o2ok = evtaO2() && !dw && !pool && !(res && res->madd) && !rep4 && ACC_BUFF_DEPTH >= 2 * ACC_MEM_ENTRY;
-  const bool o2ok = dw2 || (evtaO2() && !dw && !pool && !(res && res->madd) && !rep4 && ACC_BUFF_DEPTH >= 2 * ACC_MEM_ENTRY);
+  //#### JO changed (2026-12-11): also with a fused max pool (EVTA_POOL_PAIR=0: not): each half's pooled area after its bias entries,
+  //#### the pool passes per half (or both in one instruction, PoolMax2Context hs_); Resnet conv0 + pool ran on a quarter of the
+  //#### 32 x 32 GEMM (Resnet50Tv conv0 2.27 of 17.21 ms, GEMM steps 1.33 ms)
+  static const bool poolPairEnv = !getenv("EVTA_POOL_PAIR") || atoi(getenv("EVTA_POOL_PAIR")) != 0;
+  const bool o2ok = dw2 || (evtaO2() && !dw && (!pool || poolPairEnv) && !(res && res->madd) && !rep4 && ACC_BUFF_DEPTH >= 2 * ACC_MEM_ENTRY);
   static const bool o2EvenEnv = !getenv("EVTA_O2_EVEN") || atoi(getenv("EVTA_O2_EVEN")) != 0;
   //#### JO changed (2026-12-08): nF + 1 only when a residual add's tiles (nF x the padded tile, in inp from the thread's base or
   //#### above INP_MEM_ENTRY) still fit the thread's inp part (Resnet18 layer1, 28 x 28 tiles, 2 threads: 2 x 784 > 1024 wrote
@@ -1927,6 +1969,13 @@ void conv_kernel(uint32_t sizeOutTileH,
     const bool rqOn = evtaRequant();
     //#### JO changed (2026-11-14): rqConv unless the epilogue needs the conv's int8 in acc (accConv); lo0 / hi0
     const bool rqConv = rqOn && !(res && res->accConv) && !pool && !dw, rqPool = rqOn && pool && relu;
+    //#### JO added (2026-12-11, "_grqa"): gRqa: the conv's requantize for its epilogue (accConv) by the GEMMs of the last input block
+    //#### (rq round 3: clip(acc >> shift, lo0, hi0) also into acc) instead of the ALU pass after them; a 1 x 1 conv (its last GEMM
+    //#### writes every acc entry once), the bias in acc from the start (bias reset) or none. An ALU instruction (ADD 0 on one entry)
+    //#### then comes before the next acc access (the residual GEMM): the HLS compute waits for the GEMMs' done before it, so the
+    //#### late acc writes have landed (sa_rmw GRQA). Resnet50's residual convs: one ALU pass over the tile less
+    const bool gRqa = rqOn && evtaGemmRqAcc() && res && res->accConv && !pool && !dw && KH == 1 && KW == 1 &&
+                      (!bias || evtaBiasReset());
     //#### JO changed (2026-11-06): the relu's upper clip (gEvtaClipHi)
     // if (rqConv) VTARequant(vtaCmdH, 1, 0, shift, relu ? 0 : -128, 127);
     if (rqConv) VTARequant(vtaCmdH, 1, 0, shift, lo0, hi0);
@@ -2051,10 +2100,31 @@ void conv_kernel(uint32_t sizeOutTileH,
     //#### ([kernel][c, c + 1][KH x KW], twice the entries: they must fit the thread's part and, with a residual add, stay
     //#### below the identity entry). An odd last block goes alone.
     const uint32_t k2Fp = 2 * KH * KW * nWR;   //#### JO: nWR (2026-12-08)
-    const bool k2 = evtaK2() && !dw && !pool && cBlocks >= 2 &&
+    //#### JO changed (2026-12-11): also with a fused max pool (EVTA_POOL_PAIR; the pool passes do not read inp)
+    const bool k2 = evtaK2() && !dw && (!pool || poolPairEnv) && cBlocks >= 2 &&
                     (wgtAll || (wgtQ > 1 && wgtQ % 2 == 0) ||
                      (wgtQ == 1 && k2Fp <= wgtThread && (!(res && res->add) || lastWgt + k2Fp <= RES_WGT_ENTRY)));
     const bool k2Each = k2 && !wgtAll && wgtQ == 1;   // the pair's weights LOADed per pair
+    //#### JO added (2026-12-11): pairRes: the residual add as one paired identity GEMM step for both acc halves (gemm_res_o2): kernel f's
+    //#### residual tile into inp entry (f % nP) x KS, the upper inp half (VTA_INP_HI_BIT) for f >= nP; identity / zero weights at
+    //#### RES_WGT_ENTRY, - 1 and the same + WGT_MEM_ENTRY (the upper wgt half; so the thread weights must end below RES_WGT_ENTRY - 1). Both halves hold
+    //#### nP kernels (o2m), a "_k2" bitstream (256-bit inp entries). Was: one identity GEMM step per half. EVTA_RES_PAIR=0: as before
+    static const bool resPairEnv = !getenv("EVTA_RES_PAIR") || atoi(getenv("EVTA_RES_PAIR")) != 0;
+    const uint32_t wFp = wgtAll ? nWR * cBlocks : wgtQ > 1 ? nWR * wgtQ : k2Each ? k2Fp : KH * KW * nWR;
+    const bool pairRes = resPairEnv && o2m && evtaK2() && res && res->add && !res->madd && !dw &&
+                         lastWgt + wFp <= RES_WGT_ENTRY - 1;
+    //#### the inp entry of kernel f's residual (+ e entries)
+    auto rAt = [&](uint32_t base, uint32_t f, uint32_t e) {
+      return pairRes ? (base + (f % nP) * KS + e) | (f >= nP ? 1u << VTA_INP_HI_BIT : 0u) : base + rOff(f) + e;
+    };
+    auto idLoad = [&]() {
+      VTALoadBuffer2D(vtaCmdH, res->idWgt, res->shlT, 1, 1, 1, 0, 0, 0, 0, RES_WGT_ENTRY, 1);
+      if (pairRes) {
+        VTALoadBuffer2D(vtaCmdH, res->idWgt, RES_ZERO_WGT, 1, 1, 1, 0, 0, 0, 0, RES_WGT_ENTRY - 1, 1);
+        VTALoadBuffer2D(vtaCmdH, res->idWgt, RES_ZERO_WGT, 1, 1, 1, 0, 0, 0, 0, RES_WGT_ENTRY + WGT_MEM_ENTRY, 1);
+        VTALoadBuffer2D(vtaCmdH, res->idWgt, res->shlT, 1, 1, 1, 0, 0, 0, 0, RES_WGT_ENTRY - 1 + WGT_MEM_ENTRY, 1);
+      }
+    };
     //#### JO added (2026-11-16, EVTA_LOAD_AHEAD 2): the weights LOADed by the group before stay (one filter group)
     const uint32_t wgtKey = nFilterinLoop | cBlocks << 10 | nVirtualThread << 22;
     const bool wgtKeep = ahead && evtaLoadAhead() >= 2 && wgtAll && nGroups == 1 && gAhead.open &&
@@ -2067,7 +2137,7 @@ void conv_kernel(uint32_t sizeOutTileH,
                           (filterIdx * nVirtualThread + threadIdx) * nFilterinLoop * out_w * out_h +
                               outputHOffset * out_w + outputWOffset + fIdx * out_w * out_h,
                           sizeOutTileW, sizeOutTileH, out_w, 0, 0, 0, 0,
-                          base + rOff(fIdx), 2);   //#### JO: rOff (2026-12-07; was fIdx * KS)
+                          rAt(base, fIdx, 0), 2);   //#### JO: rOff (2026-12-07; was fIdx * KS); rAt (2026-12-11)
       } else {
         for (uint32_t fIdx = 0; fIdx < nFilterinLoop; fIdx++)
           for (uint32_t hIdx = 0; hIdx < sizeOutTileH; hIdx++)
@@ -2076,7 +2146,7 @@ void conv_kernel(uint32_t sizeOutTileH,
                                 (outputHOffset + hIdx) * out_w + outputWOffset,
                             sizeOutTileW, 1, out_w, 0, 0, 0, 0,
                             //#### JO changed (2026-12-07, O2): base + rOff(fIdx) + hIdx * tile_w
-                            o2 ? base + rOff(fIdx) + hIdx * resizedOutTileW :
+                            o2 ? rAt(base, fIdx, hIdx * resizedOutTileW) :   //#### JO: rAt (2026-12-11)
                             base + (hIdx + fIdx * sizeOutTileH) * resizedOutTileW + fIdx * outDummyH * resizedOutTileW +
                                 fIdx * (KS - resizedOutTileH * resizedOutTileW), 2);   //#### JO: + the KS gap (2026-11-29)
       }
@@ -2090,7 +2160,7 @@ void conv_kernel(uint32_t sizeOutTileH,
     };
     //#### JO changed (2026-11-16): resAhead: once per run (its first group; nothing reads wgt before it)
     if (resPre ? filterIdx == 0 : resAhead && tokIn)
-      VTALoadBuffer2D(vtaCmdH, res->idWgt, res->shlT, 1, 1, 1, 0, 0, 0, 0, RES_WGT_ENTRY, 1);
+      idLoad();   //#### JO: idLoad (2026-12-11)
     // Push operations for loading input and weight then gemming
     for (uint32_t channelIdx = 0; channelIdx < cBlocks;
          channelIdx++) {
@@ -2182,6 +2252,9 @@ void conv_kernel(uint32_t sizeOutTileH,
           resPreLoad(threadIdx);
           VTADepPush(vtaCmdH, 1, 2);
         }
+      //#### JO added (2026-12-11, gRqa): the last input block's GEMMs write the requantized int8 into acc
+      const bool rqaNow = gRqa && (pr ? channelIdx + 1 : channelIdx) == cBlocks - 1;
+      if (rqaNow) VTARequant(vtaCmdH, 1, 3, shift, lo0, hi0);
       for (uint32_t threadIdx = 0; threadIdx < nVirtualThread; threadIdx++) {
 
         uint32_t outputSramBaseAddr =
@@ -2272,6 +2345,7 @@ void conv_kernel(uint32_t sizeOutTileH,
 
         VTADepPush(vtaCmdH, 2, 1);
       }
+      if (rqaNow) VTARequant(vtaCmdH, 0, 0, 0, 0, 0);   //#### JO added (2026-12-11, gRqa)
       if (resAhead && channelIdx == 0)   //#### JO added (2026-11-16): the residual LOADs' tokens (in their order)
         for (uint32_t threadIdx = 0; threadIdx < nVirtualThread; threadIdx++)
           VTADepPop(vtaCmdH, 1, 2);
@@ -2287,7 +2361,7 @@ void conv_kernel(uint32_t sizeOutTileH,
     //#### residual tile into the inp buffer at the acc layout of the output tile (the addresses of the store below);
     //#### the pops above make these loads wait for the GEMMs of this tile
     if (res && res->add && !resUp) {   //#### JO: + !resPre (2026-11-15), resUp (2026-11-16)
-      VTALoadBuffer2D(vtaCmdH, res->idWgt, res->shlT, 1, 1, 1, 0, 0, 0, 0, RES_WGT_ENTRY, 1);
+      idLoad();   //#### JO: idLoad (2026-12-11)
       for (uint32_t threadIdx = 0; threadIdx < nVirtualThread; threadIdx++) {
         uint32_t resSramBaseAddr = threadIdx * (INP_MEM_ENTRY / nVirtualThread);
         if (outDummyW == 0) {
@@ -2296,7 +2370,7 @@ void conv_kernel(uint32_t sizeOutTileH,
                             (filterIdx * nVirtualThread + threadIdx) * nFilterinLoop * out_w * out_h +
                                 outputHOffset * out_w + outputWOffset + fIdx * out_w * out_h,
                             sizeOutTileW, sizeOutTileH, out_w, 0, 0, 0, 0,
-                            resSramBaseAddr + rOff(fIdx), 2);   //#### JO: rOff (2026-12-07; was fIdx * KS)
+                            rAt(resSramBaseAddr, fIdx, 0), 2);   //#### JO: rOff (2026-12-07; was fIdx * KS); rAt (2026-12-11)
         } else {
           for (uint32_t fIdx = 0; fIdx < nFilterinLoop; fIdx++)
             for (uint32_t hIdx = 0; hIdx < sizeOutTileH; hIdx++)
@@ -2305,7 +2379,7 @@ void conv_kernel(uint32_t sizeOutTileH,
                                   (outputHOffset + hIdx) * out_w + outputWOffset,
                               sizeOutTileW, 1, out_w, 0, 0, 0, 0,
                               //#### JO changed (2026-12-07, O2): base + rOff(fIdx) + hIdx * tile_w
-                              o2 ? resSramBaseAddr + rOff(fIdx) + hIdx * resizedOutTileW :
+                              o2 ? rAt(resSramBaseAddr, fIdx, hIdx * resizedOutTileW) :   //#### JO: rAt (2026-12-11)
                               resSramBaseAddr + (hIdx + fIdx * sizeOutTileH) * resizedOutTileW +
                                   fIdx * outDummyH * resizedOutTileW + fIdx * (KS - resizedOutTileH * resizedOutTileW),
                               2);   //#### JO: + the KS gap (2026-11-29)
@@ -2400,6 +2474,11 @@ void conv_kernel(uint32_t sizeOutTileH,
       } else
       //#### JO added (2026-12-10, "_rqa"): the requantize in acc as one ALU SHR whose rq clip [lo0, hi0] also goes to acc
       //#### (rq_acc): clip(acc >> shift, lo0, hi0), the value of the SHR / MAX / MIN below
+      //#### JO added (2026-12-11, gRqa): the GEMMs did it; one ALU instruction (ADD 0 on one entry) as the barrier before the
+      //#### next acc access (thread 0, first half: the HLS compute waits for all GEMMs' done before it)
+      if (gRqa) {
+        if (threadIdx == 0 && half == 0) pushAlu(vtaCmdH, idEVTA, outputSramBaseAddr, outputSramBaseAddr, 1, RES_ALU_ADD, 1, 0);
+      } else
       if (!rqConv && !rqPool && rqOn && evtaRqAcc()) {
         VTARequant(vtaCmdH, 1, 0, 0, lo0, hi0);
         VTARequantAcc(vtaCmdH, 1);
@@ -2573,18 +2652,18 @@ void conv_kernel(uint32_t sizeOutTileH,
             alu(RES_ALU_SHR, -(int)res->shlV);
           if (!resUp && half == 0) VTADepPop(vtaCmdH, 1, 2);   //#### JO: half 0 (2026-12-07)   //#### JO: resPre / resUp: no token (2026-11-15)
           if (res->rqSum && res->kind2 == 2) {
-            pushResGemm(vtaCmdH, idEVTA, base, resSramBaseAddr, size);
+            pushResGemm(vtaCmdH, idEVTA, base, resSramBaseAddr, size, pairRes);   //#### JO: pairRes (2026-12-11)
             VTARequant(vtaCmdH, 1, res->rnd, res->shift, res->lo, res->hi);
             lutCpy();
             VTARequant(vtaCmdH, 0, 0, 0, 0, 0);
           } else if (res->rqSum) {
             //#### JO added (2026-11-04, requantize): the residual GEMM writes round / shift / clip of the sum to out
             VTARequant(vtaCmdH, 1, res->rnd, res->shift, res->lo, res->hi);
-            pushResGemm(vtaCmdH, idEVTA, base, resSramBaseAddr, size);
+            pushResGemm(vtaCmdH, idEVTA, base, resSramBaseAddr, size, pairRes);   //#### JO: pairRes (2026-12-11)
             VTARequant(vtaCmdH, 0, 0, 0, 0, 0);
           } else {
             // in acc (round 0 / 1; lowerEpilogue made round 2 into 1 where it can)
-            pushResGemm(vtaCmdH, idEVTA, base, resSramBaseAddr, size);
+            pushResGemm(vtaCmdH, idEVTA, base, resSramBaseAddr, size, pairRes);   //#### JO: pairRes (2026-12-11)
             if (res->shift) {
               if (res->rnd) alu(RES_ALU_ADD, 1 << (res->shift - 1));
               alu(RES_ALU_SHR, res->shift);
@@ -2620,7 +2699,8 @@ void conv_kernel(uint32_t sizeOutTileH,
       if (pool) {
         const uint32_t T = KS, P = pool->pth * pool->ptw;   //#### JO: KS (2026-11-29)
         const uint32_t pooled = outputSramBaseAddr + afterBias;   //#### JO: afterBias (2026-12-02)
-        const uint32_t TW = resizedOutTileW, nF = nFilterinLoop;
+        //#### JO changed (2026-12-11, O2): the half's kernels (nFh; o2m: both halves by gHalf)
+        const uint32_t TW = resizedOutTileW, nF = nFh;
         pushReset(vtaCmdH, idEVTA, pooled, P * nF);
         //#### JO added (2026-11-17): 2 x 2 / 2 / pad 0: column 2j takes column 2j + 1, pooled (i, j) the max of column 2j of
         //#### rows 2i and 2i + 1 (no halo; the pooled area starts at 0, the conv output >= 0 after the relu)
@@ -2668,7 +2748,8 @@ void conv_kernel(uint32_t sizeOutTileH,
         const uint32_t T = KS, P = pool->pth * pool->ptw;   //#### JO: KS (2026-11-29)
         const uint32_t pooled = outputSramBaseAddr + afterBias;   //#### JO: afterBias (2026-12-02)
         for (uint32_t fIdx = 0; fIdx < nFilterinLoop; fIdx++)
-          VTAStoreBuffer2D(vtaCmdH, pooled + fIdx * P, 4, pool->out,
+          //#### JO changed (2026-12-11, O2): kernel f's pooled area in half f / nP, slot f % nP
+          VTAStoreBuffer2D(vtaCmdH, o2 ? pooled + (fIdx / nP) * ACC_MEM_ENTRY + (fIdx % nP) * P : pooled + fIdx * P, 4, pool->out,
                            ((filterIdx * nVirtualThread + threadIdx) * nFilterinLoop + fIdx) * pool->PH * pool->PW +
                                pool->py0 * pool->PW + pool->px0,
                            pool->ptw, pool->pth, pool->PW);
@@ -5767,9 +5848,13 @@ int convolution_wo_tr_pool(int8_t* input, int8_t *kernel, int32_t *bias, int8_t 
                            int8_t *pool_out, int poolK, int poolStride, int poolPad) {
   const int PH = (out_h + 2 * poolPad - poolK) / poolStride + 1, PW = (out_w + 2 * poolPad - poolK) / poolStride + 1;
   // acc per thread: the tile with its halo, the bias entries and the pooled area, nFilterinLoop blocks as conv_kernel
+  //#### JO changed (2026-12-11, docs/resnet50_optimization.md §5.10): the largest nF whose tiles with halo, bias entries and pooled
+  //#### areas fit (was: nF from the tile alone, then the check below with the bias / pooled entries failed for a large tile
+  //#### whose smaller nF fits, e.g. conv0 28 x 28: 2 x 1,038 > 2,048, 1 x 1,038 fits; conv_kernel picks its own nF)
   uint32_t nF = 0;
   if (nVirtualThread > 0 && tileHSize > 0 && tileWSize > 0) {
-    nF = std::min<uint32_t>(KN / nVirtualThread / 16, 2048 / nVirtualThread / (tileHSize + 1) / (tileWSize + 1));
+    const uint32_t per = (tileHSize + 1) * (tileWSize + 1) + 1 + tileHSize * tileWSize / 4;
+    nF = std::min<uint32_t>(KN / nVirtualThread / 16, 2048 / nVirtualThread / per);
     for (; nF > 0; nF--)
       if ((KN / 16) % (nF * nVirtualThread) == 0)
         break;

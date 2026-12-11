@@ -50,6 +50,39 @@ static void run(int idx, const Shape &s, bool relu, int shift) {
   VTABufferFree(vin), VTABufferFree(vw), VTABufferFree(vb), VTABufferFree(vo);
 }
 
+// #### JO added (2026-12-11): conv (relu) + max pool in one call (convolution_wo_tr_pool, K2 / O2 since 2026-12-11): hash of the
+// pooled output. KH x KW kernel (Resnet conv0 pack: 4 x 1 over 48 channels, tile 8 x 28 + halo)
+struct PoolShape {
+  int H, W, C, KN, KH, KW, pad, stride, nvt, tileH, tileW, poolK;
+};
+static void runPool(int idx, const PoolShape &s, int shift) {
+  std::mt19937 g(2000 + idx);
+  const int OH = (s.H + 2 * s.pad - s.KH) / s.stride + 1, OW = (s.W + 2 * s.pad - s.KW) / s.stride + 1;
+  const int pp = s.poolK == 3 ? 1 : 0, PH = (OH + 2 * pp - s.poolK) / 2 + 1, PW = (OW + 2 * pp - s.poolK) / 2 + 1;
+  const size_t nIn = (size_t)s.H * s.W * s.C, nW = (size_t)s.KN * s.KH * s.KW * s.C, n = (size_t)OH * OW * s.KN,
+               np = (size_t)PH * PW * s.KN;
+  void *h = VTATLSCommandHandle(0);
+  void *vin = vbufRand(nIn, g, -128, 127), *vw = vbufRand(nW, g, -64, 63);
+  std::vector<int32_t> bias(s.KN);
+  std::uniform_int_distribution<int> ub(-3000, 3000);
+  for (auto &v : bias) v = ub(g);
+  void *vb = VTABufferAlloc(bias.size() * 4);
+  memcpy(VTABufferGetVirtAddr(vb), bias.data(), bias.size() * 4);
+  VTABufferFlush(vb, 0, bias.size() * 4);
+  void *vo = VTABufferAlloc(n), *vp = VTABufferAlloc(np);
+  convolution_wo_tr_pool((int8_t *)vin, (int8_t *)vw, (int32_t *)vb, (int8_t *)vo, 1, s.H, s.W, s.C, s.KN, s.KH, s.KW, s.pad,
+                         s.stride, true, true, shift, OH, OW, h, s.nvt, s.tileH, s.tileW, 0, (int8_t *)vp, s.poolK, 2, pp);
+  VTABufferInvalidate(vp, 0, np);
+  const uint8_t *o = (const uint8_t *)VTABufferGetVirtAddr(vp);
+  uint64_t hs = 1469598103934665603ull;
+  int nz = 0;
+  for (size_t i = 0; i < np; i++) { hs = (hs ^ o[i]) * 1099511628211ull; nz += o[i] != 0; }
+  printf("pool %2d %3dx%3dx%3d -> %3d %dx%d s%d pad %d nvt %d tile %dx%d pool %d: %6zu outputs, %6d nonzero, hash %016llx\n",
+         idx, s.H, s.W, s.C, s.KN, s.KH, s.KW, s.stride, s.pad, s.nvt, s.tileH, s.tileW, s.poolK, np, nz,
+         (unsigned long long)hs);
+  VTABufferFree(vin), VTABufferFree(vw), VTABufferFree(vb), VTABufferFree(vo), VTABufferFree(vp);
+}
+
 int main(int argc, char **argv) {
   const int only = argc > 1 ? atoi(argv[1]) : -1;
   const Shape cases[] = {
@@ -69,5 +102,14 @@ int main(int argc, char **argv) {
   const int nc = sizeof(cases) / sizeof(cases[0]);
   for (int i = 0; i < nc; i++)
     if (only < 0 || only == i) run(i, cases[i], i % 2 == 0, 7 + i % 3);
+  const PoolShape pcases[] = {
+      {115, 112, 48, 64, 4, 1, 0, 1, 1, 8, 28, 3},   // Resnet18 / 50 conv0 pack + 3 x 3 / 2 pool (K2: a pair + one, O2: 2 pairs)
+      {115, 112, 48, 64, 4, 1, 0, 1, 2, 8, 28, 3},   // the same on 2 threads
+      {30, 30, 32, 48, 3, 3, 1, 1, 1, 10, 10, 3},    // 3 output blocks (O2 odd: a pair + one alone)
+      {32, 32, 64, 64, 3, 3, 1, 1, 2, 16, 16, 2},    // VGG16-like 2 x 2 / 2 pool
+      {16, 16, 128, 128, 3, 3, 1, 1, 2, 8, 8, 2},    // 2 x 2 pool, 8 output blocks
+  };
+  for (int i = 0; i < (int)(sizeof(pcases) / sizeof(pcases[0])); i++)
+    if (only < 0 || only == 100 + i) runPool(i, pcases[i], 8 + i % 2);
   return 0;
 }

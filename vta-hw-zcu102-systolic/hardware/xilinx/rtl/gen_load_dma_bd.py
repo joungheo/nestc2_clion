@@ -27,7 +27,11 @@ def gen(wp2):
     p('  parameter integer BANK_REG = 0,     // 1: a register stage per SRAM bank (addr / din / we), placed near its bank')
     p("  parameter integer AXI_CACHE = 3,   // ARCACHE value (vivado.tcl: AXI_CACHE_BITS)")
     p("  parameter integer AXI_PROT = 2,    // ARPROT value (AXI_PROT_BITS)")
-    p("  parameter integer WCLIP = 0        // 1: weight bytes -128 written as -127 (load_dma WCLIP, 2026-12-08; vivado.tcl with PK)")
+    if wp2:   # #### JO added (2026-12-11): IP2 (load_dma: the inp bursts over both ports too; vivado.tcl with Makefile INP2P=1)
+        p("  parameter integer WCLIP = 0,       // 1: weight bytes -128 written as -127 (load_dma WCLIP, 2026-12-08; vivado.tcl with PK)")
+        p("  parameter integer IP2 = 0          // 1: the inp LOAD bursts alternate over both read ports (load_dma IP2, 2026-12-11)")
+    else:
+        p("  parameter integer WCLIP = 0        // 1: weight bytes -128 written as -127 (load_dma WCLIP, 2026-12-08; vivado.tcl with PK)")
     p(') (')
     p('  (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF %s, ASSOCIATED_RESET ap_rst_n" *)' % ':'.join(busif))
     p('  (* X_INTERFACE_INFO = "xilinx.com:signal:clock:1.0 ap_clk CLK" *) input wire ap_clk,')
@@ -108,7 +112,7 @@ def gen(wp2):
     if wp2:
         q = 'm_axi_wgt_port'
         p("  assign %s_ARSIZE = 3'd4; assign %s_ARBURST = 2'b01; assign %s_ARCACHE = AXI_CACHE[3:0]; assign %s_ARPROT = AXI_PROT[2:0];" % (q, q, q, q))
-    p('  load_dma #(.MAX_OUT(MAX_OUT), .TOK_DELAY(BANK_REG ? 2 : 0), .AXI_CACHE(AXI_CACHE[3:0]), .AXI_PROT(AXI_PROT[2:0]), .WP2(%d), .WCLIP(WCLIP)) core (' % wp2)
+    p('  load_dma #(.MAX_OUT(MAX_OUT), .TOK_DELAY(BANK_REG ? 2 : 0), .AXI_CACHE(AXI_CACHE[3:0]), .AXI_PROT(AXI_PROT[2:0]), .WP2(%d), .WCLIP(WCLIP)%s) core (' % (wp2, ', .IP2(IP2)' if wp2 else ''))
     p('    .clk(ap_clk), .rstn(ap_rst_n),')
     p('    .insn_tdata(load_queue_V_V_TDATA), .insn_tvalid(load_queue_V_V_TVALID), .insn_tready(load_queue_V_V_TREADY),')
     p('    .g2l_tdata(g2l_dep_queue_V_TDATA), .g2l_tvalid(g2l_dep_queue_V_TVALID), .g2l_tready(g2l_dep_queue_V_TREADY),')

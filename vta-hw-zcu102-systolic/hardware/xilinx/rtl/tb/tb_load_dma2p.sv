@@ -41,7 +41,8 @@ module axi_rd_slave #(parameter integer P = 0) (
   end
 endmodule
 
-module tb_load_dma2p #(parameter integer WCLIP = 0);
+// #### JO added (2026-12-11): parameter IP2 = 1: inp bursts alternate over the ports (load_dma IP2), then allowed on port 1
+module tb_load_dma2p #(parameter integer WCLIP = 0, parameter integer IP2 = 0);
   function automatic [127:0] clipref(input [127:0] d);   // #### JO added (2026-12-08): load_dma WCLIP
     clipref = d;
     if (WCLIP != 0) for (int b = 0; b < 16; b++) if (d[8*b +: 8] == 8'h80) clipref[8*b +: 8] = 8'h81;
@@ -57,7 +58,7 @@ module tb_load_dma2p #(parameter integer WCLIP = 0);
   wire [127:0] rdata, rdata1; wire rvalid, rlast, rready, rvalid1, rlast1, rready1;
   wire [15:0] inp_addr, wgt_addr, wgt_addr1; wire inp_we; wire [15:0] wgt_we, wgt_we1; wire [127:0] inp_din, wgt_din, wgt_din1;
 
-  load_dma #(.MAX_OUT(16), .WP2(1), .WCLIP(WCLIP)) dut(.clk(clk), .rstn(rstn),
+  load_dma #(.MAX_OUT(16), .WP2(1), .WCLIP(WCLIP), .IP2(IP2)) dut(.clk(clk), .rstn(rstn),
     .insn_tdata(insn_tdata), .insn_tvalid(insn_tvalid), .insn_tready(insn_tready),
     .g2l_tdata(g2l_tdata), .g2l_tvalid(g2l_tvalid), .g2l_tready(g2l_tready),
     .l2g_tdata(l2g_tdata), .l2g_tvalid(l2g_tvalid), .l2g_tready(l2g_tready),
@@ -91,7 +92,7 @@ module tb_load_dma2p #(parameter integer WCLIP = 0);
   end
   // inp only on port 0, wgt bursts 16 beats
   always @(posedge clk) begin
-    if (arvalid1 && arready1 && arlen1 != 8'd15) begin $display("ERROR port 1 burst of %0d beats", arlen1 + 1); errors++; end
+    if (arvalid1 && arready1 && arlen1 != 8'd15 && !(IP2 && !dut.i_wgt)) begin $display("ERROR port 1 burst of %0d beats", arlen1 + 1); errors++; end
     if (arvalid && arready && dut.i_wgt && arlen != 8'd15) begin $display("ERROR port 0 wgt burst of %0d beats", arlen + 1); errors++; end
   end
 

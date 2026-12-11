@@ -285,6 +285,7 @@ class CommandQueue {
   }
 
   void Synchronize(uint32_t wait_cycles) {
+    WaitPending();   //#### JO added (2026-12-11, EVTA_ASYNC)
     //printf("sync\n");    
     // Insert dependences to force serialization         
     if (debug_flag_ & VTA_DEBUG_FORCE_SERIAL) {
@@ -675,6 +676,7 @@ class CommandQueue {
   }
 
   static void Shutdown(int index=0) {
+    if (ThreadLocal(index)) ThreadLocal(index)->WaitPending();   //#### JO added (2026-12-11, EVTA_ASYNC)
     ThreadLocal(index).reset();
   }
 
@@ -939,6 +941,7 @@ class CommandQueue {
     for (size_t k = 0; !pick && k < owner.variants.size(); k++)
       if (same(*owner.variants[k])) pick = owner.variants[k];
     bool made = false, rewrote = false;
+    if (!pick) WaitPending();   //#### JO added (2026-12-11, EVTA_ASYNC): the instructions may be rewritten below
     if (!pick && ReplayVariants() > 0 && !owner.relocs.empty())
       made = (pick = MakeVariant(owner, std::vector<vta_phy_addr_t>(a, a + nbufs))) != nullptr;
     if (!pick) {
@@ -957,6 +960,7 @@ class CommandQueue {
     //#### clip each relocated wgt LOAD region once (by its DRAM address; weights written at run time are clipped where made)
     //#### JO changed (2026-12-08): once per copy and buffer set (wclip_done), not on every replay
     if (WgtClip() && !pick->wclip_done) {
+      WaitPending();   //#### JO added (2026-12-11, EVTA_ASYNC): the CPU rewrites weights
       pick->wclip_done = true;
       for (auto &c : owner.relocs) {
         VTAMemInsn *m = reinterpret_cast<VTAMemInsn *>(InsnAt(owner.segs[c.seg].insn, c.idx));
@@ -985,8 +989,13 @@ class CommandQueue {
       acc->rewrites += rewrote;
       acc->variants += made;
     }
+    //#### JO added (2026-12-11, EVTA_ASYNC=1): the last run of a call without an input stream returns once started; the next run,
+    //#### a Synchronize, a rewrite of instructions / weights, VTABufferInvalidate / Copy to the host, and a VTABufferAlloc / Free
+    //#### that hands out / frees one of its buffers wait for it first (api.cc): the CPU work of the next call overlaps it
+    const bool async = AsyncOn() && !seg_hook_;
     for (size_t s = 0; s < r.segs.size(); s++) {
       ReplaySeg &g = r.segs[s];
+      WaitPending();   //#### JO added (2026-12-11)
       PreRunWait();
       struct timespec t0, t1;
       if (ReplayLogLevel() >= 2) clock_gettime(CLOCK_MONOTONIC, &t0);
@@ -998,6 +1007,14 @@ class CommandQueue {
       double ts = ct ? CallTimeNow() : 0;
       if (seg_hook_ && s + 1 < r.segs.size()) seg_hook_(seg_hook_ctx_, r.segs[s + 1].tag);
       double tw = ct ? CallTimeNow() : 0;
+      if (async && s + 1 == r.segs.size()) {   //#### JO added (2026-12-11, EVTA_ASYNC)
+        pending_ = true;
+        pend_seg_ = &g;
+        pend_bufs_.assign(a, a + nbufs);
+        auto &pq = PendingQueues();
+        if (std::find(pq.begin(), pq.end(), this) == pq.end()) pq.push_back(this);
+        break;
+      }
       int timeout = VTADeviceRunWait(device_, 1u << 31);
       if (ct) {
         const double te = CallTimeNow();
@@ -1031,6 +1048,59 @@ class CommandQueue {
     uop_queue_.UopReset();
     if (ct) CallTimesTL().last_end = CallTimeNow();
   }
+  //#### JO added (2026-12-11, EVTA_ASYNC): a started run not yet waited for (RunReplay), its buffers' DRAM addresses
+  bool pending_{false};
+  const ReplaySeg *pend_seg_{nullptr};
+  std::vector<vta_phy_addr_t> pend_bufs_;
+  //#### default: on with a single-EVTA bitstream (/tmp/evta_bitstream without "<n>evta" / "multi"): Resnet50Tv 16.07 -> 15.95,
+  //#### MobileNetV2Tf 6.19 -> 6.06 ms; off with several EVTAs (multi4 a525 Resnet50Tv 89.3 -> 87.8 fps: the next call's CPU work
+  //#### during the four copies' runs). EVTA_ASYNC=0|1 overrides
+  static bool AsyncOn() {
+    static const bool on = [] {
+      const char *e = getenv("EVTA_ASYNC");
+      if (e && *e) return atoi(e) > 0;
+      char name[256] = {0};
+      FILE *f = fopen("/tmp/evta_bitstream", "r");
+      const bool ok = f && fgets(name, sizeof(name), f) && strncmp(name, "FAILED", 6);
+      if (f) fclose(f);
+      return ok && !strstr(name, "evta_") && !strstr(name, "multi");
+    }();
+    return on && ReplayLogLevel() < 2 && !CallTimeOn();
+  }
+  static std::vector<CommandQueue *> &PendingQueues() {
+    static thread_local std::vector<CommandQueue *> q;
+    return q;
+  }
+ public:
+  void WaitPending() {
+    if (!pending_) return;
+    pending_ = false;
+    if (VTADeviceRunWait(device_, 1u << 31)) {
+      const ReplaySeg &g = *pend_seg_;
+      char name[128];
+      snprintf(name, sizeof(name), "/tmp/evta_hang_%d_%08x.insn", (int)getpid(), (unsigned)g.insn_phy);
+      FILE *fp = fopen(name, "wb");
+      if (fp) {
+        fwrite(g.insn, sizeof(VTAGenericInsn), g.count, fp);
+        fclose(fp);
+        fprintf(stderr, "instructions of the replayed run saved in %s (%u x %zu bytes)\n", name, g.count, sizeof(VTAGenericInsn));
+      }
+      fflush(stdout);
+      fflush(stderr);
+      _exit(5);
+    }
+  }
+  //#### this thread's queues: wait for every started run (lo == 0) or for those that use an address in [lo, lo + n)
+  static void WaitPendingFor(vta_phy_addr_t lo, size_t n) {
+    for (CommandQueue *q : PendingQueues()) {
+      if (!q->pending_) continue;
+      bool hit = lo == 0;
+      for (size_t i = 0; !hit && i < q->pend_bufs_.size(); i++)
+        hit = q->pend_bufs_[i] >= lo && q->pend_bufs_[i] < lo + n;
+      if (hit) q->WaitPending();
+    }
+  }
+ private:
   std::unordered_map<std::string, Replay *> replays_;
   Replay *last_replay_{nullptr};   //#### JO added (2026-11-25): the last replay run (ReplayBegin's guess)
   int seg_tag_{-1};

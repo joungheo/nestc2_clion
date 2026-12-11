@@ -166,6 +166,21 @@ pad 1 pool만** 보도록 되어 있어 VGG16은 후보가 아니었다.
 - 마지막 pool(2x2 → 1x1, `MaxPool_30`)은 CPU pool이라(`isEvtaMaxPool` 아님) 그대로다(0.04 ms).
 - 바꾸기 전 · 후의 코드와 그림 5개로 쉽게 풀어 쓴 설명: [evta_conv_pool_guide.md](evta_conv_pool_guide.md).
 
+### 3.8 conv + 2x2 max pool에도 32 × 32 GEMM의 짝 (2026-12-11, [resnet50_optimization.md](resnet50_optimization.md) §5.10)
+
+32 × 32 GEMM 판(2b, K2 + O2: 입력 블록 짝, 출력 블록 짝)에서도 pool이 합쳐진 conv는 짝을 쓰지 않았다(vtalib `conv_kernel`의 `!pool` 조건). 그래서
+§3.7의 네 conv + pool이 배열의 1/4로 돌았다. vtalib-systolic이 pool 패스를 두 acc 반쪽에 한 명령으로 내고(`PoolMax2Context` + `gHalf`), 반쪽마다
+pooled 자리를 두게 고쳤다. bundle은 그대로다.
+
+| 구성 | 클럭당<br>MAC | 클럭<br>밖 / GEMM<br>MHz | 1장<br>ms | fps | GOPS | top-1 float → int8<br>% (%p) |
+|---|---|---|---|---|---|---|
+| EVTA 1개 2b + `_rqa`<br>(짝 없는 pool conv) | 2,048 | 398.1 / 572.3 | 2.72 | 367.6 | 232 | 86.58 → 86.41<br>(−0.17) |
+| **같은 판, pool conv도 짝**<br>(`EVTA_POOL_PAIR=1`, 기본) | 2,048 | 398.1 / 572.3 | **2.04** | **490.2** | **309** | 같음 |
+
+- 1장 ms = `run_prof.sh -s _pcsysO -n 25`의 `THROUGHPUT 1`(계속 돌 때, 2번째 장부터), 번갈아 2번. GOPS = 0.630 GOP × fps. 이 판의 이론 최대 1,172 GOPS의 26 %다.
+- 7개 모델 EVTA conv dump(VGG16 52개)가 짝을 끈 것과 byte까지 같아 top-1이 그대로다(CIFAR-10 10,000장).
+- 2026-12-11의 다른 vtalib 변경(호출이 run을 시작만 하고 돌아옴, `EVTA_ASYNC`)으로 2.03 ms다.
+
 ## 6. 다음 후보
 
 | 후보 | 내용 | 예상 | 비고 |

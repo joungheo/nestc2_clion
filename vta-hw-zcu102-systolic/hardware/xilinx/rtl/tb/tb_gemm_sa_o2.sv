@@ -9,6 +9,9 @@
 // #### JO added (2026-12-09, DW2): +dwp=<% depthwise window instructions> (dw steps, kp 0; each starts with two window-filling
 // steps): a window per half shifts on every dw step (inp.lo / inp.hi); an emit step with op: acc0[d] += win.lo x w[wgt] (3 taps
 // per lane), acc1[d] += win.hi x w[wgt2]; without op: acc<dst bit 11>[d] += win.lo x w[wgt].
+// #### JO added (2026-12-11, GRQA): +rqa=<% rq-acc instructions> (not reset / dw): rq en, round 3, a random shift / lo <= hi on
+// every step, each dst once in the instruction; the model then puts clip(sum >>> shift, lo, hi) sign-extended into acc, and the
+// driver sends the next instruction only after busy falls (vtalib: an ALU instruction after it).
 // Prints "RESULT s<seed>: PASS|FAIL acc_wrong <n> cycles <c> steps <s> paired <p> op <o>".
 `timescale 1ns / 1ps
 // #### JO changed (2026-12-07, 2b): parameter PK = 1: the packed arrays (gemm_sa PK); the weights are then in -127..127
@@ -73,7 +76,7 @@ module tb_gemm_sa_o2;
     assign wgt_data[128*g +: 128] = w_p[g][L_RD-1];
   end endgenerate
 
-  gemm_sa #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(1), .K2(1), .O2(1), .PK(PK), .DW2(1)) dut (
+  gemm_sa #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(1), .K2(1), .O2(1), .PK(PK), .DW2(1), .GRQA(1)) dut (
     .clk(clk), .rstn(rstn),
     .s_uop_tdata(uop_d), .s_uop_tvalid(uop_v), .s_uop_tready(uop_r),
     .m_done_tdata(done_d), .m_done_tvalid(done_v), .m_done_tready(1'b1),
@@ -119,6 +122,24 @@ module tb_gemm_sa_o2;
   integer seed, nins, gap, kpp, opp, maxl, nu, ins, r, nr, L, t, k, dst, src, src2, wg, wg2, kp, rs, first;
   integer sent, ndone, cyc, cyc0, cyc1, bad, npair, op, bi, hf, nop, rsp, bip;
   integer dwp, isdw, em, ndw, ndw2, nds;
+  integer rqp, isrq, nrq, rsh, rlo, rhi, waiting;   // #### JO added (2026-12-11, GRQA)
+  reg used [0:NA-1];
+  reg hold [0:MAXU-1];
+  // rq of one half's dst: clip(v >>> rsh, rlo, rhi) per lane, sign-extended
+  task automatic rqa(input integer h, input integer d);
+    integer jj, q;
+    reg [511:0] ee;
+    begin
+      ee = h ? acc1_exp[d] : acc_exp[d];
+      for (jj = 0; jj < N; jj = jj + 1) begin
+        q = $signed(ee[32*jj +: 32]) >>> rsh;
+        if (q < rlo) q = rlo;
+        if (q > rhi) q = rhi;
+        ee[32*jj +: 32] = q;
+      end
+      if (h) acc1_exp[d] = ee; else acc_exp[d] = ee;
+    end
+  endtask
   reg [127:0] wl0, wl1, wl2, wh0, wh1, wh2;
   reg [511:0] e;
   // the window rows of lane j: sum_k win_k[j] * w[wa][j][k] (k 0 = the oldest pixel)
@@ -159,6 +180,7 @@ module tb_gemm_sa_o2;
     if (!$value$plusargs("rsp=%d", rsp)) rsp = 15;
     if (!$value$plusargs("bip=%d", bip)) bip = 50;
     if (!$value$plusargs("dwp=%d", dwp)) dwp = 0;
+    if (!$value$plusargs("rqa=%d", rqp)) rqp = 0;
     r = $urandom(seed);
     for (k = 0; k < NI; k = k + 1) begin
       inp0[k] = {$urandom, $urandom, $urandom, $urandom}; inp1[k] = {$urandom, $urandom, $urandom, $urandom};
@@ -179,11 +201,18 @@ module tb_gemm_sa_o2;
       acc1_exp[k] = acc1_mem[k];
     end
     // program and expected acc
-    nu = 0; npair = 0; nop = 0; ndw = 0; ndw2 = 0; nds = 0;
+    nu = 0; npair = 0; nop = 0; ndw = 0; ndw2 = 0; nds = 0; nrq = 0;
+    for (k = 0; k < MAXU; k = k + 1) hold[k] = 0;
     for (ins = 0; ins < nins; ins = ins + 1) begin
       rs = ($urandom % 100) < rsp;
       bi = rs && ($urandom % 100) < bip;
       isdw = !rs && ($urandom % 100) < dwp;
+      isrq = !rs && !isdw && ($urandom % 100) < rqp;
+      if (isrq) begin
+        nrq = nrq + 1;
+        rsh = $urandom % 20; rlo = -128 + $urandom % 100; rhi = rlo + $urandom % (128 - rlo);
+        for (k = 0; k < NA; k = k + 1) used[k] = 0;
+      end
       nr = 1 + $urandom % 4;
       first = 1;
       for (r = 0; r < nr; r = r + 1) begin
@@ -195,12 +224,20 @@ module tb_gemm_sa_o2;
         for (t = 0; t < L && nu < MAXU; t = t + 1) begin
           hf = $urandom % 2;
           dst = $urandom % NA; src = $urandom % NI; src2 = src;
+          if (isrq) begin   // each dst once in the instruction (both halves)
+            while (used[dst]) dst = (dst + 1) % NA;
+            used[dst] = 1;
+          end
           // {kp, wgt2, emit, dw, rq, bias, g2s, g2l, first, last, reset, wgt, src, dst}
           uops[nu] = 0;
           uops[nu][DW-1:0] = dst + (hf ? AH : 0); uops[nu][DW +: SW] = src + (bi && hf && ($urandom % 2) ? AH : 0);   // bit 11 of a bias src: ignored
           uops[nu][DW+SW +: WW] = wg; uops[nu][DW+SW+WW+5] = bi;
           uops[nu][DW+SW+WW] = rs; uops[nu][DW+SW+WW+1] = (r == nr - 1) && (t == L - 1); uops[nu][DW+SW+WW+2] = first;
           uops[nu][DW+SW+WW+32 +: WW] = wg2; uops[nu][DW+SW+WW+32+WW] = kp; uops[nu][UOW-1] = op;
+          if (isrq) begin   // rq {hi, lo, shift, round 3, en}
+            uops[nu][DW+SW+WW+6 +: 24] = {rhi[7:0], rlo[7:0], rsh[4:0], 2'd3, 1'b1};
+            hold[nu] = (r == nr - 1) && (t == L - 1);
+          end
           if (isdw) begin
             em = !(r == 0 && t < 2) && (($urandom % 3) != 0 || (r == nr - 1 && t == L - 1));
             uops[nu][DW+SW+WW+30] = 1; uops[nu][DW+SW+WW+31] = em;
@@ -216,13 +253,17 @@ module tb_gemm_sa_o2;
           if (op) begin
             upd(0, dst, src, wg, wg2);
             upd(1, dst, src, wg ^ WH, wg2 ^ WH);
-          end else upd(hf, dst, src, wg, wg2);
+            if (isrq) begin rqa(0, dst); rqa(1, dst); end
+          end else begin
+            upd(hf, dst, src, wg, wg2);
+            if (isrq) rqa(hf, dst);
+          end
           npair = npair + (kp && !rs); nop = nop + op;
           nu = nu + 1;
         end
       end
     end
-    uop_v = 0; sent = 0; ndone = 0; cyc = 0; cyc0 = -1; cyc1 = 0;
+    uop_v = 0; sent = 0; ndone = 0; cyc = 0; cyc0 = -1; cyc1 = 0; waiting = 0;
     #200;
     @(posedge clk);
     rstn <= 1;
@@ -230,9 +271,12 @@ module tb_gemm_sa_o2;
     while (ndone < nins || busy) begin
       @(posedge clk);
       cyc = cyc + 1;
-      if (uop_v && uop_r) begin sent = sent + 1; if (cyc0 < 0) cyc0 = cyc; end
+      if (uop_v && uop_r) begin sent = sent + 1; if (cyc0 < 0) cyc0 = cyc; if (hold[sent - 1]) waiting = 4; end
       if (done_v) begin ndone = ndone + 1; cyc1 = cyc; end
-      if (sent < nu && ($urandom % 100) >= gap) begin uop_v <= 1; uop_d <= uops[sent]; end
+      // #### JO (2026-12-11, GRQA): after an rq-acc instruction, nothing until busy has fallen (a few cycles after the hold)
+      if (waiting > 1) waiting = waiting - 1;
+      else if (waiting == 1 && !busy) waiting = 0;
+      if (waiting == 0 && !(uop_v && uop_r && hold[sent - 1]) && sent < nu && ($urandom % 100) >= gap) begin uop_v <= 1; uop_d <= uops[sent]; end
       else uop_v <= 0;
       if (uop_v && uop_r && sent >= nu) uop_v <= 0;
       if (cyc > 3000000) begin $display("RESULT s%0d: FAIL timeout sent %0d/%0d done %0d/%0d", seed, sent, nu, ndone, nins); $finish; end
@@ -249,8 +293,8 @@ module tb_gemm_sa_o2;
         bad = bad + 1;
         if (bad <= 3) $display("acc1[%0d]\n  got %h\n  exp %h", k, acc1_mem[k], acc1_exp[k]);
       end
-    $display("RESULT s%0d: %0s acc_wrong %0d cycles %0d steps %0d paired %0d op %0d dw steps %0d emit %0d emit op %0d", seed,
-             bad == 0 ? "PASS" : "FAIL", bad, cyc1 - cyc0 + 1, nu, npair, nop, nds, ndw, ndw2);
+    $display("RESULT s%0d: %0s acc_wrong %0d cycles %0d steps %0d paired %0d op %0d dw steps %0d emit %0d emit op %0d rq-acc ins %0d", seed,
+             bad == 0 ? "PASS" : "FAIL", bad, cyc1 - cyc0 + 1, nu, npair, nop, nds, ndw, ndw2, nrq);
     $finish;
   end
 endmodule
