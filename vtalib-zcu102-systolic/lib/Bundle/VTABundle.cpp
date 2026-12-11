@@ -2189,6 +2189,17 @@ void conv_kernel(uint32_t sizeOutTileH,
     //#### JO changed (2026-11-16): resAhead: once per run (its first group; nothing reads wgt before it)
     if (resPre ? filterIdx == 0 : resAhead && tokIn)
       idLoad();   //#### JO: idLoad (2026-12-11)
+    //#### JO added (2026-12-12, EVTA_INP2, docs/resnet50_optimization.md §5.14): inp2: the input blocks alternate between the two inp
+    //#### halves (inputSramPtr), so block c + 1's input LOAD only overwrites what block c - 1's GEMMs read. That LOAD (thread 0's
+    //#### part of block c + 1, the first of its nVirtualThread pops) used to wait for block c's first GEMM: with one GEMM token per
+    //#### thread step, pops nV (c + 1) + 1 <= nV + steps done. One more token from compute here (after this group's reset, so the
+    //#### GEMMs before have read their half) makes it steps >= nV c: all of block c - 1's GEMMs (every thread), not one of block c.
+    //#### Taken back after the last block (the next LOAD then waits as before). Only when nothing else is LOADed between the GEMMs
+    //#### of the group: the weights all with block 0 (wgtAll), no residual LOAD, no pool / depthwise. Resnet50 1 x 1 reduce convs
+    //#### (input 0.8 MB, GEMM 0.1 ms). EVTA_INP2=0: as before
+    static const bool inp2Env = !getenv("EVTA_INP2") || atoi(getenv("EVTA_INP2")) != 0;
+    const bool inp2 = inp2Env && wgtAll && !dw && !pool && !(res && res->add) && cBlocks > (k2 ? 2u : 1u);
+    if (inp2) VTADepPush(vtaCmdH, 2, 1);
     // Push operations for loading input and weight then gemming
     for (uint32_t channelIdx = 0; channelIdx < cBlocks;
          channelIdx++) {
@@ -2380,6 +2391,8 @@ void conv_kernel(uint32_t sizeOutTileH,
       if (pr) channelIdx++;   //#### JO added (2026-12-07): the pair's second block is done
     }
 
+    //#### JO added (2026-12-12, EVTA_INP2): the extra token back (the LOAD side; it goes with the next LOAD or a NOP)
+    if (inp2) VTADepPop(vtaCmdH, 2, 1);
     //#### JO changed (2026-11-16, EVTA_LOAD_AHEAD): left to the next group's first LOADs unless closeOut
     for (uint32_t threadIdx = 0; closeOut && threadIdx < nVirtualThread; threadIdx++) {
       VTADepPop(vtaCmdH, 2, 1);

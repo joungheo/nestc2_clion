@@ -689,6 +689,70 @@ EVTA가 97 %다. CPU에 남은 것은 avgpool과 invalidate 정도였다.
 - MobileNetV2Tf는 residual add가 10개이고 그 conv가 작아, 클럭 손해와 얻은 것이 비슷하다. VGG16과 DeiT는 residual conv가 없다.
 - DPU S(12.51 ms)와의 차이는 Resnet50Tv에서 2.55 → 1.73 ms다.
 
+### 5.14 입력 LOAD를 한 블록 더 앞서 보내기 (`EVTA_INP2`, 12-12)
+
+§5.11 후보 C(1×1 축소 conv의 입력 LOAD)다. "입력을 다 LOAD하기 전에 compute를 시작하고, 그동안 LOAD를 계속하면 되지 않나"라는 물음에서 시작했다.
+
+**찾은 것:**
+- `conv_kernel`은 이미 입력 채널 블록(K2면 블록 짝)마다 LOAD → GEMM을 번갈아 낸다. 입력은 inp의 두 반쪽(`inputSramPtr`)을 번갈아 쓴다. 그러니 블록 c + 1의 LOAD가 덮는 반쪽은 블록 c − 1의 GEMM이 읽던 곳이다.
+- 그런데 token은 하나 모자랐다. 블록 c + 1의 입력 LOAD(thread 0 몫, 그 블록의 첫 pop)는 블록 c의 첫 GEMM이 끝나야 시작했다. GEMM token이 thread step마다 하나라, pop 수 nV(c + 1) + 1 ≤ nV + (끝난 GEMM step)이었기 때문이다. 그래서 LOAD와 GEMM이 거의 번갈아 돌았다.
+- `_sr` 판의 층별 분해(§5.11과 같은 방법)에서 숨지 못한 입력 LOAD는 1.06 ms였다. conv1 0.62, downsample 0.21 ms다.
+
+**바꾼 것(vtalib `VTABundle.cpp` `conv_kernel`, `inp2`):**
+- group의 reset 뒤에 compute가 token 하나를 더 낸다. 그 뒤 블록 c + 1의 입력 LOAD는 끝난 step ≥ nV c, 곧 블록 c − 1의 GEMM(모든 thread)이 끝나면 시작한다. 블록 c의 GEMM과 겹친다.
+- 마지막 블록 뒤에 LOAD 쪽이 그 token을 거둔다. 그래서 다음 group / 다음 run의 첫 LOAD는 전처럼 기다린다. run 안 token 수도 그대로 맞는다(`EVTA_CHAIN` 조건 그대로).
+- thread 수(nV)만큼 더 주면 안 된다. nV = 2이면 블록 c − 1의 thread 1 GEMM이 아직 읽는 반쪽을 덮는다. 하나만 더 준다.
+- group 안에서 GEMM 사이에 다른 LOAD가 없을 때만 한다.
+  - weight를 블록 0에서 모두 올리는 conv(`wgtAll`)여야 한다. weight를 블록마다 같은 자리에 올리는 conv는 앞 GEMM이 읽는 weight를 덮는다.
+  - residual LOAD, pool, depthwise가 없어야 한다.
+  - 입력 블록 단계가 둘 이상이어야 한다.
+- `_sr`에서는 residual conv도 그냥 conv라(§5.13) conv3과 downsample에도 들어간다.
+- `EVTA_INP2=0`이면 전처럼 돈다.
+
+**검증:**
+- 시뮬레이터:
+  - `run_o2_test.sh`의 K2 / O2 네 조합이 같은 hash다. 이 경로를 탄 경우는 nV 1 / 2, 입력 블록 2–16, K2 켬 / 끔이다.
+  - `run_epi_test.sh`가 모두 같다.
+  - `EVTA_SIM_TOKENS=1`에서 남는 token이 없다.
+- 보드(`_sr` 판, `EVTA_INP2=0` 대 1, 같은 실행 파일):
+  - 7개 모델의 EVTA conv dump 1,267개가 같다. 이 바꿈은 run 안의 순서라 dump(호출 사이에 기다림이 들어감)로도 드러난다.
+  - Resnet50Tv / Resnet18 / Resnet50 / MobileNetV2Tf 각 300장의 출력 hash가 같다(진짜 겹침).
+
+**결과(`_sr` 판 390.0 / 560.5 MHz, 1장 ms = `THROUGHPUT 1`, 번갈아 2번 평균):**
+
+| 모델 | `EVTA_INP2=0` | `EVTA_INP2=1` | 차이<br>% |
+|---|---|---|---|
+| Resnet50Tv | 14.24 | **13.48** | −5.3 |
+| Resnet50 | 14.20 | **13.44** | −5.4 |
+| Resnet18 | 5.24 | 5.23 | −0.3 |
+| MobileNetV2Tf | 5.86 | **5.71** | −2.7 |
+| VGG16 | 2.01 | 2.01 | 0 |
+| DeiT | 68.87 | **68.20** | −1.0 |
+
+- 출력이 같아 top-1은 그대로다(Resnet50Tv val 10,000장 75.50 %).
+- Resnet18은 1×1 conv가 downsample 셋뿐이고, VGG16은 3×3 conv뿐이라 거의 바뀌지 않는다.
+- DeiT는 linear(1×1 conv)들이 탄다.
+- DPU S(12.51 ms)와의 차이는 Resnet50Tv에서 1.73 → 0.97 ms다.
+
+**Resnet50Tv 층별(run 합 ms, `EVTA_INP2` 끔 → 켬):**
+
+| 층 | 수 | run | GEMM | 숨지 못한 입력 LOAD |
+|---|---|---|---|---|
+| conv1(1×1 축소) | 16 | 3.31 → **2.82** | 1.74 | 0.62 → 0.15 |
+| downsample | 4 | 1.63 → **1.43** | 0.71 | 0.21 → 0.02 |
+| conv3(1×1 확장) | 16 | 3.65 → 3.59 | 1.74 | 0.08 → 0.02 |
+| 전체 | 55 | 14.16 → **13.41** | 7.97 | 1.06 → **0.34** |
+
+- run 합은 timed 실행 파일(`EVTA_ASYNC=0`, `EVTA_REPLAY_LOG=2`)의 EVTA run 시간이다. 숨지 못한 LOAD는 그 종류의 LOAD를 줄였을 때(`EVTA_MEMEXP`) 줄어든 run 시간이다.
+- 이제 남은 큰 몫은 다음과 같다.
+  - STORE 2.21 ms(conv3 1.21, residual 읽기 포함)
+  - weight LOAD 1.28 ms(layer4와 downsample)
+  - GEMM 7.97 ms(이론 7.19)
+  - conv0의 고정 0.44 ms
+- **장 사이:** 1장 시간(13.48)과 run 합(13.41)의 차이가 0.07 ms다. 이것이 run 밖 시간 전부다(run 경계 58개, 장 경계, CPU 문장).
+  - 장 끝 STORE와 다음 장 시작을 겹쳐 얻을 수 있는 것은 이 안이다.
+  - 장의 마지막 STORE는 fc 출력 1,000 byte다. layer4 conv3의 STORE는 avgpool이 읽어야 해서 겹칠 수 없다.
+
 ## 6. EVTA 4개 처리량의 변화
 
 EVTA 4개에 bundle copy 4개를 동시에 돌린다(OMP 1, copy마다 CPU 1코어). multi4에는 32 × 16 / 32 × 32 GEMM을 넣지 못했다. K2 / 2b EVTA 하나가 DSP 589개인데, 이 보드는 고장 난 row Y219 아래에 DSP 1,044개, 위에 1,440개뿐이다.
