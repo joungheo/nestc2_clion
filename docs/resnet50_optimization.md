@@ -496,6 +496,66 @@ EVTA가 97 %다. CPU에 남은 것은 avgpool과 invalidate 정도였다.
 - 2b + `_rqa` 17.21 → gsi 15.15 ms(−12.0 %). DPU S 12.51 ms보다 아직 21 % 길다.
 - 코드와 리뷰: [evta_2b_rqa_code_review.md](evta_2b_rqa_code_review.md) §8 ~ §12.
 
+### 5.11 gsi 15.15 ms를 DPU S와 다시 견주기 (12-11)
+
+§5.9와 같은 방법으로 gsi(395.6 / 568.8 MHz)에서 다시 쟀다. 실행 파일은 `893d86b`로 다시 빌드한 `_pcsystimed` / `_pcsysO`이다. 측정 스크립트는 보드 `/home/xilinx/JO/r50an3.sh`이다. 문장별 시간 실행 파일은 `EVTA_ASYNC=0`으로 돈다(1장 15.27 ms, 켜면 15.18 ms).
+
+| 구성 | 클럭당<br>MAC | 클럭<br>밖 / GEMM<br>MHz | peak<br>GOPS | 이론 최대일 때<br>1장 ms | 1장<br>ms | 가동률<br>% | 계산 밖 시간<br>ms |
+|---|---|---|---|---|---|---|---|
+| DPU S<br>(B4096 1개) | 2,048 | 281 / 562 | 1,151 | 7.12 | 12.51 | 57 | 5.39 |
+| EVTA 1개<br>2b + `_rqa`(§5.9) | 2,048 | 398.1 / 572.3 | 1,172 | 7.04 | 17.21 | 41 | 10.17 |
+| EVTA 1개<br>gsi | 2,048 | 395.6 / 568.8 | 1,165 | 7.08 | 15.15 | 47 | 8.07 |
+
+- 우리 입력은 미리 만든 int8이다(§5.9). DPU의 E2E에 입력 quantize가 들어 있다면 우리 쪽에 약 0.6 ms를 더해 견줘야 한다.
+
+| 항목 | §5.9<br>ms | gsi<br>ms | 바뀐 까닭 |
+|---|---|---|---|
+| GEMM 하한 | 9.30 | 8.16 | conv0 짝(1, 1+), residual 짝 step(3) |
+| ALU | 1.38 | 0.51 | residual conv3의 requantize를 GEMM이(2) |
+| 숨지 못한 전송<br>inp / wgt / STORE | 4.47<br>1.89 / 1.21 / 1.48 | 4.65<br>1.76 / 1.24 / 1.81 | inp 두 포트(4+)로 inp가 줄었다.<br>ALU 패스가 빠진 conv3의 STORE가 더 드러났다 |
+| run 고정 비용 | 1.73 | 1.62 | conv0 run 14 → 4개 |
+| 호출 사이 + CPU 문장 | 0.32 | 0.34 | |
+| 합 | 17.21 | 15.28 | 문장별 시간 실행 파일 기준 |
+
+| 층 | 수 | 이론 최대<br>ms | 실제<br>ms | GEMM<br>ms | ALU<br>ms | 숨지 못한 전송<br>inp / wgt / STORE<br>ms | 고정<br>ms |
+|---|---|---|---|---|---|---|---|
+| conv0 + maxpool | 1 | 0.26 | 1.22 | 0.44 | 0.22 | 0.08 / 0.01 / 0.03 | 0.44 |
+| conv1(1×1 축소) | 16 | 1.61 | 3.33 | 1.71 | 0 | **0.62** / 0.38 / 0.34 | 0.22 |
+| conv2(3×3) | 16 | 3.18 | 3.93 | 3.25 | 0 | 0.06 / 0.17 / 0.26 | 0.19 |
+| conv3(1×1 확장) | 16 | 1.41 | **4.21** | 1.94 | 0 | **0.59** / 0.38 / **0.99** | 0.34 |
+| downsample | 4 | 0.62 | 2.03 | 0.78 | 0.27 | 0.40 / 0.29 / 0.18 | 0.13 |
+| avgpool + fc | 2 | 0 | 0.40 | 0.04 | 0.02 | 0.01 / 0.01 / 0 | 0.30 |
+
+- conv3 16개 가운데 12개와 downsample 4개가 residual add를 합친 conv다. 각 layer의 첫 block conv3 4개는 합치지 않았다(그 add는 downsample이 한다). §5.9 표는 합친 것끼리 묶었고, 이 표는 층 이름으로 묶었다.
+- 고정 = 전송을 모두 뺀 run 시간 − GEMM − ALU. 전송 = 그 종류를 뺐을 때 줄어든 run 시간(`EVTA_MEMEXP`).
+- **conv3의 GEMM 1.94 ms가 이론 1.41 ms보다 0.53 ms 많다.** residual을 단위 행렬 GEMM으로 acc에 더하는 몫이다. 짝 step(3)으로 반이 되었지만 남아 있다.
+- **conv3의 STORE가 0.71 → 0.99 ms로 늘었다.** 전에는 ALU 패스가 다음 tile의 STORE와 겹쳤다. 이제는 run 끝 STORE가 숨을 곳이 없다(layer1 conv3 하나 0.15 ms).
+- **downsample에 ALU 0.27 ms가 남아 있다.** 같은 GRQA 조건인데 conv3처럼 0이 되지 않았다. 아직 원인을 보지 않았다.
+- 1장 DRAM 전송은 59.9 MB(wgt 27.6, inp 21.4, out 10.5)로 그대로다.
+
+**§5.9 후보 1–6을 한 것과 하지 않은 것.**
+
+| 번호 | §5.9의 후보 | 한 것 | 남은 것 |
+|---|---|---|---|
+| 1 | conv0 + pool도 K2 / O2 짝 | 그대로 함(+ tile 28 × 28). conv0 2.27 → 1.22 ms | GEMM 0.44 대 이론 0.26, 고정 0.44 |
+| 2 | ALU 두 반쪽(32 lane)을 한 step에 | 대신 GEMM이 requantize를 acc에도(GRQA): ALU 1.38 → 0.51 ms | 32 lane은 안 함. 남은 0.51의 반쯤 |
+| 3 | residual을 DMA에서 int32로 acc에 바로 LOAD | 대신 단위 행렬 GEMM을 짝 step 하나로(vtalib) | 하드웨어 방식은 안 함. conv3 GEMM 0.53 + residual LOAD 일부 |
+| 4 | inp / STORE를 놀던 HP 포트로 | STORE HP1, inp HP0 / HP3 번갈아 | STORE 1.81이 오히려 크다(포트가 아니라 run 끝이라서) |
+| 5 | 다음 호출을 앞 run이 끝나기 전에 넣기 | CPU 쪽만: 호출이 run을 시작만 하고 돌아옴(−0.1 ms) | **run 끝 STORE와 다음 run의 LOAD를 겹치는 것은 안 함** |
+| 6 | ALU를 GEMM과 동시에 도는 단계로 | 안 함 | ALU가 0.51 ms로 줄어 효과가 작다 |
+
+**다음 후보(gsi의 분해에서, 상한 추정).** DPU S와의 차이는 2.64 ms다.
+
+| 후보 | 어디 | 예상 |
+|---|---|---|
+| A. run 사이를 겹친다: 다음 conv의 weight / uop LOAD와 첫 tile을 앞 run의 끝 STORE와 겹친다(5번의 하드웨어 쪽 반) | vtalib(명령 이어 붙이기, token) | STORE 1.81 + 고정 1.62 가운데 −0.8 ~ 1.2 ms |
+| B. residual을 acc에 바로 LOAD(3번의 하드웨어 방식) | load DMA + vtalib | conv3 GEMM 0.53 + inp 0.59 가운데 −0.6 ~ 0.8 ms |
+| C. 1×1 축소 conv의 입력 LOAD(0.62 ms) | schedule(tile을 키워 weight를 오래 둠) | −0.2 ~ 0.3 ms |
+| D. downsample의 ALU가 왜 남는지 보고 GRQA를 적용 | vtalib | −0.2 ms |
+| E. ALU 32 lane(2번 원안) | HLS + vtalib | −0.2 ~ 0.25 ms |
+
+- A + B만으로 약 13.4 ~ 13.8 ms, C ~ E까지 하면 약 13 ms다. DPU S 12.51 ms에 닿으려면 고정 비용(run마다 약 18 µs)도 줄여야 한다.
+
 ## 6. EVTA 4개 처리량의 변화
 
 EVTA 4개에 bundle copy 4개를 동시에 돌린다(OMP 1, copy마다 CPU 1코어). multi4에는 32 × 16 / 32 × 32 GEMM을 넣지 못했다. K2 / 2b EVTA 하나가 DSP 589개인데, 이 보드는 고장 난 row Y219 아래에 DSP 1,044개, 위에 1,440개뿐이다.
