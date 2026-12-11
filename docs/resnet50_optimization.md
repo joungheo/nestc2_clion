@@ -594,10 +594,87 @@ EVTA가 97 %다. CPU에 남은 것은 avgpool과 invalidate 정도였다.
 - 줄어든 것은 run 경계당 약 2 µs이고, 예상(§5.11 1단계 −0.2 ~ 0.3 ms)의 아래쪽이다. B의 LOAD가 여전히 A의 마지막 STORE 뒤에 시작하기 때문이다.
 - DeiT는 차이가 없다. 원인은 아직 보지 않았다. EVTA 호출 사이에 CPU 일이 많아 fence가 잦은 것으로 짐작한다.
 
-**다음(2단계):** B의 weight LOAD가 A의 마지막 GEMM 뒤에 바로 시작하게 한다.
-- B의 첫 LOAD 묶음에서 weight를 입력보다 앞에 둔다.
-- A의 마지막 GEMM 뒤에서 run 사이 token을 하나 넘긴다. 체인 시작 때 token 하나를 넣고, fence에서 거둔다.
-- A의 끝(마지막 tile의 ALU, STORE)과 B의 weight LOAD가 겹친다.
+**2단계(해 보고 되돌림):** B의 weight LOAD가 A의 마지막 GEMM 뒤에 바로 시작하게 했다.
+- A의 마지막 GEMM 뒤 compute 명령이 run 사이 token을 내고, B의 첫 LOAD 묶음에서 weight LOAD를 앞에 두어 그 token을 받게 했다. 입력 LOAD는 전처럼 A의 STORE 뒤에 돈다. 체인 시작 때 token 하나를 넣고 fence에서 거둔다.
+- Resnet50Tv run 41개가 모두 바뀌었고 token이 맞았다. 100번 실행의 결과도 맞았다.
+- 결과(gsi, 1장 ms, 번갈아 2번 평균):
+
+| 모델 | 1단계 | 2단계 |
+|---|---|---|
+| Resnet50Tv | 15.034 | 15.008 |
+| Resnet50 | 15.56 | 15.56 |
+| Resnet18 | 6.383 | 6.383 |
+| VGG16 | 2.004 | 1.994 |
+| MobileNetV2Tf | 5.838 | 5.825 |
+| DeiT | 68.84 | 68.86 |
+
+- 거의 줄지 않는다. 경계에서 앞당길 수 있는 것은 B의 첫 weight 묶음 LOAD(수 ~ 수십 µs)뿐이다. B의 입력은 A의 마지막 STORE가 쓴 것이라 그 뒤에만 시작할 수 있고, B의 첫 GEMM은 그 입력을 기다린다.
+- 대부분의 run은 STORE를 GEMM과 이미 겹친다. 마지막 GEMM 뒤에 남는 STORE는 4–25 %다. 끝에 모두 STORE하는 것은 출력이 작은 layer3 / 4와 fc의 run이고, 그 출력이 바로 다음 층의 입력이다.
+- 그래서 §5.11의 숨지 못한 STORE 1.81 ms와 입력 1.76 ms는 run 경계가 아니라 run 안(conv3 / conv1 / downsample)에서 드러난다. 후보 A의 예상(−0.8 ~ 1.2 ms)은 틀렸고, 1단계의 −0.11 ms가 A의 몫이다.
+- 코드는 약 150줄의 token 처리라 넣지 않았다.
+
+### 5.13 residual을 STORE에서 더하기 (`STRES`, `_sr`, 12-11)
+
+§5.11 후보 B다. 처음 안(residual을 DMA로 acc에 바로 LOAD)은 재 보고 바꿨다.
+
+**먼저 잰 것(gsi, 1장 ms = `THROUGHPUT 1`, 시간만 재는 스위치, 결과는 틀림):**
+
+| 바꾼 것 | Resnet50Tv | Resnet18 |
+|---|---|---|
+| 지금(gsi) | 15.06 | 6.38 |
+| residual의 단위 행렬 GEMM만 뺌<br>(`EVTA_TIME_NO_RES_GEMM=1`) | 14.91 | 6.38 |
+| residual을 모두 뺌<br>(`EVTA_RES_SKIP=1`: 그냥 conv) | 13.90 | 5.19 |
+
+- residual GEMM은 0.15 ms뿐이다. residual에 드는 1.2 ms의 대부분은 tile 안에서 residual inp LOAD를 기다리는 것과, residual 자리(inp 위쪽 entry, 단위 행렬 weight entry) 때문에 달라진 schedule(weight를 한 번에 올리는 조건 등)이다.
+- acc LOAD는 HLS compute 모듈이 직접 한다. 그동안 compute가 멈춘다. 1장 residual 5.5 MB를 그렇게 읽으면 약 1.1–1.4 ms로, 지금의 단위 행렬 GEMM(32채널 × 픽셀을 569 MHz step 하나에)보다 느리다. 그래서 acc LOAD 안은 버렸다.
+- 그래서 residual을 compute에서 아예 뺐다. conv는 그냥 conv(rq로 out)로 돌고, STORE가 DRAM에 쓰기 직전에 residual을 더한다.
+
+**하드웨어(`store_dma.v` `RES`, Makefile `STRES=1`, 이름 `_sr`):**
+- write burst마다 같은 offset의 residual burst를 AXI read 채널로 읽는다(HP1, STORE와 같은 포트. HP1의 read 쪽은 놀고 있었다). burst는 out과 residual 두 주소 모두 4 KB를 넘지 않게 자른다.
+- byte마다(v = out_mem int8, r = residual int8) 6단 pipeline으로 계산한다.
+  - s = (v << shlV) + (r << shlT)
+  - y = clip((s + round) >> shift, lo, hi). round 1은 2^(shift−1), round 2는 음수에서 1을 더 뺀다(`sa_rmw`의 rq와 같다).
+  - z = clip(m2 ? (y + 2^(q2−1)) >> q2 : y << q2, a2, b2)
+- 명령은 VTAMemInsn의 빈 비트를 쓴다. residual 주소는 [159:128](dram_base처럼 16 byte 단위), 인자는 [240:192]다.
+- read data는 그 W beat보다 먼저 와야 하므로 같은 주소를 쓰기 전에 읽는다. 그래서 residual이 출력 자신(in place)이어도 맞다.
+- 첫 배치에서 store가 timing에 걸렸다. burst 길이(두 4 KB 한계의 min → rem과 비교 → rem 갱신)를 한 클럭에 하던 것을 한 클럭 앞에서 register에 두고, residual FIFO의 개수를 포인터 차가 아니라 register로 셌다.
+- 자원(gsi → `_sr`): LUT 64.9k → 68.8k, FF 91.4k → 93.2k, BRAM 287, DSP 605는 같다.
+
+**vtalib(`VTASetStoreResidual`, `EVTA_STORE_RES`):**
+- `convEpilogue`는 add가 하나이고 MUL이 없으며, add 앞이 그냥 conv의 clip이고 뒤가 requantize + clip, shift + clip, 반올림 shift + clip 가운데 하나이면 `storeRes`로 둔다.
+- `storeRes`이면 conv를 residual 없이(그냥 conv의 schedule로) 돌린다. 그동안 out buffer로 가는 STORE에 residual 주소와 인자를 넣는다.
+- replay relocation에 필드 하나를 더했다(dram_base / residual 주소). 시뮬레이터 vtalib도 같은 덧셈을 한다.
+- 판 이름에 `_sr_`가 있으면 켠다. 시뮬레이터에서는 늘 켠다. `EVTA_STORE_RES=0`이면 전처럼 inp LOAD + 단위 행렬 GEMM으로 한다.
+- 7개 모델에서 쓰는 꼴은 모두 이 안에 든다: shlV ≤ 3, shlT ≤ 2, round 0 / 1 / 2, shift ≤ 3, 뒤 단계 clip / shift 1 + clip(Resnet50 res2_0) / 반올림 shift 1 + clip(Resnet50Tv). DeiT의 곱한 add(MUL)만 빠진다(EVTA에서도 지금은 CPU 쪽이다).
+
+**검증:**
+- RTL 시험(`rtl/tb/run_store_dma.sh`, `RES=1`): 명령의 반에 무작위 인자를 주고, read slave는 지연과 멈춤을 무작위로 둔다. out_mem 지연 1 / 2, 6 seed가 PASS다. residual이 없는 store(`RES=0`)도 전처럼 PASS다.
+- 시뮬레이터(`run_epi_test.sh`): 66개 경우(in place, Resnet50 / 50Tv의 꼴 포함) × 7 방식이 모두 0 differ다. store에서 더한 STORE는 12,044개다.
+- 보드: 7개 모델의 EVTA conv dump 1,267개가 gsi와 같다. Resnet50Tv / Resnet18 / Resnet50 / MobileNetV2Tf 각 300장 출력 hash(`EVAL_HASH`, 진짜 겹침)가 gsi와 같다.
+
+**빌드:**
+- gsi와 같은 옵션 + `STRES=1`로 한 첫 배치는 GEMM 클럭 WNS −0.178 ns였다.
+- MMCM을 낮춘 판(361 / 519 MHz, 또 338 / 486 MHz)도 출력이 틀렸다. 틀린 것은 store 경로를 끄고 돌려도 같았다. 틀린 byte는 모두 블록의 채널 15(lane 15)이고 ±1–5다. 같은 판에서도 돌 때마다 달랐다. timing 보고서로는 설명되지 않아 원인을 찾지 못했다.
+- 그래서 gsi의 배선된 설계에서 incremental로 배치했다(`scripts/incr_impl.tcl`). 이번에는 HLS IP가 같아 cell 92.6 %를 다시 썼다. GEMM WNS는 −0.052 ns였다.
+- `g2a_retime.tcl`로 MMCM 81.125 → 78.5(EVTA 390.0 / GEMM 560.5 MHz)로 낮췄다. gsi(395.6 / 568.8)보다 1.5 % 낮다.
+- hold −0.006 ns가 store의 `w_rpar`(descriptor LUTRAM → register)에 남았다. 읽는 entry는 그 클럭에 쓰이지 않으므로 실제로는 해가 없다.
+- 판: `..._dma2_w2i_st1_sr_390mhz_g560_bn_k2_o2pkh_grqa_rq.bin`. 보드 archive는 `bit/evta_single_amul_dw_rqa_2clka9_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_390MHz_g560_261211/`다.
+
+**결과(1장 ms = `THROUGHPUT 1`, gsi / `_sr` store 끔 / `_sr` store 켬을 번갈아 2번 평균):**
+
+| 모델 | gsi<br>395.6 / 568.8 MHz | `_sr`, `EVTA_STORE_RES=0`<br>390.0 / 560.5 MHz | `_sr`<br>390.0 / 560.5 MHz | gsi 대비<br>% |
+|---|---|---|---|---|
+| Resnet50Tv | 15.06 | 15.16 | **14.24** | −5.4 |
+| Resnet50 | 15.56 | 15.70 | **14.20** | −8.7 |
+| Resnet18 | 6.39 | 6.46 | **5.25** | −17.8 |
+| MobileNetV2Tf | 5.84 | 5.90 | 5.86 | +0.3 |
+| VGG16 | 2.00 | 2.01 | 2.01 | +0.4 |
+| DeiT | 68.93 | 68.90 | 68.91 | 0 |
+
+- 출력이 같아 top-1은 그대로다(Resnet50Tv val 10,000장 75.50 %).
+- Resnet50Tv는 residual을 모두 뺀 상한(13.90)의 약 70 %를 얻었다. 남은 0.34 ms는 STORE가 residual을 함께 읽는 몫과 클럭 1.5 %다.
+- MobileNetV2Tf는 residual add가 10개이고 그 conv가 작아, 클럭 손해와 얻은 것이 비슷하다. VGG16과 DeiT는 residual conv가 없다.
+- DPU S(12.51 ms)와의 차이는 Resnet50Tv에서 2.55 → 1.73 ms다.
 
 ## 6. EVTA 4개 처리량의 변화
 

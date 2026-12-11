@@ -28,6 +28,7 @@ PIECES = [
     (r'w2i', lambda m: 'wgt와 inp LOAD를 HP 포트 2개로 (`LOAD2P=1 INP2P=1`, HP0 + HP3, inp는 burst마다 번갈아; docs/resnet50_optimization.md §5.10)'),
     (r'w2', lambda m: 'wgt LOAD를 HP 포트 2개로 (`LOAD2P=1`, HP0 + HP3; docs/evta_gemm_2clk.md §9)'),
     (r'st1', lambda m: 'STORE를 자기 HP 포트로 (`STHP1=1`, axi_smc2 -> HP1 = DDR 포트 4; docs/resnet50_optimization.md §5.10)'),
+    (r'sr', lambda m: 'STORE가 residual을 읽어 더함 (`STRES=1`, store_dma RES: HP1 read 채널, byte마다 shift / round / clip; vtalib `evtaStoreRes`, `EVTA_STORE_RES`: residual conv의 inp LOAD와 단위 행렬 GEMM을 없앰; docs/resnet50_optimization.md §5.13)'),
     (r'grqa', lambda m: 'GEMM rq round 3이면 requantize한 int8을 acc에도 씀 (`GRQA=1`, sa_rmw GRQA; vtalib `evtaGemmRqAcc`, `EVTA_GEMM_RQA`: 1 x 1 conv의 epilogue 앞 ALU 패스를 없앰; docs/resnet50_optimization.md §5.10)'),
     (r'w2u', lambda m: 'w2 + compute의 uop LOAD가 보낸 GEMM을 다 기다리지 않음 (`BUILD_TAG=w2u`; docs/evta_gemm_2clk.md §9.2)'),
     (r'g(\d+)', lambda m: 'GEMM 클럭 약 %s MHz (`GFREQ=`)' % m.group(1)),

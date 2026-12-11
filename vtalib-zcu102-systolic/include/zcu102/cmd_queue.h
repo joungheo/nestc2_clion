@@ -229,6 +229,13 @@ class CommandQueue {
     insn->y_pad_1 = 0;
     insn->x_pad_0 = 0;
     insn->x_pad_1 = 0;
+    //#### JO added (2026-12-11, VTASetStoreResidual, "_sr"): a STORE into the output buffer named there adds the residual at the
+    //#### same element offset in the store (store_dma.v RES): r_dram in pad_0 (relocated as dram_base), the parameters in pad_1
+    if (sres_out_ && dst == sres_out_) {
+      insn->pad_0 = (uint32_t)(sres_buf_->phy_addr() / GetElemBytes(src_memory_type) + dst_elem_offset);
+      insn->pad_1 = sres_cfg_;
+      if (rec_) RecordReloc(sres_buf_, (uint32_t)insn->pad_0, GetElemBytes(src_memory_type), 1);
+    }
     this->CheckInsnOverFlow();
 
     //printf("store2d dram_addr = %p, dst->phy_addr=%p (drambase=%p)\n",dst_dram_addr, (void*)dst->phy_addr(), (void*)insn->dram_base );
@@ -241,6 +248,15 @@ class CommandQueue {
   //#### JO added (2026-12-10, "_rqa"): rq_acc of the ALU instructions pushed from now on (VTARequantAcc)
   bool rq_acc_ = false;
   void SetRequantAcc(int en) { rq_acc_ = en != 0; }
+  //#### JO added (2026-12-11, "_sr", store_dma.v RES): the STOREs into out from now on add res (VTASetStoreResidual; out null: off)
+  DataBuffer *sres_out_{nullptr}, *sres_buf_{nullptr};
+  uint64_t sres_cfg_{0};
+  void SetStoreResidual(void *out, void *res, uint64_t cfg) {
+    sres_out_ = out ? DataBuffer::FromHandle(out) : nullptr;
+    sres_buf_ = res ? DataBuffer::FromHandle(res) : nullptr;
+    sres_cfg_ = cfg;
+    if (!sres_buf_) sres_out_ = nullptr;
+  }
   void SetRequant(int en, int round, int shift, int lo, int hi) {
     rq_.en = en != 0; rq_.round = round; rq_.shift = shift; rq_.lo = lo; rq_.hi = hi;
   }
@@ -698,7 +714,13 @@ class CommandQueue {
   };
   struct ReplayReloc {
     uint32_t seg, idx, buf, elem_bytes, elem_offset;
+    uint32_t field;   //#### JO added (2026-12-11): 0 dram_base, 1 pad_0 (a STORE's residual address, "_sr")
   };
+  static void ApplyReloc(void *insns, const ReplayReloc &c, vta_phy_addr_t a) {
+    const uint32_t v = (uint32_t)(a / c.elem_bytes) + c.elem_offset;
+    if (c.field) InsnAt(insns, c.idx)->pad_0 = v;
+    else InsnAt(insns, c.idx)->dram_base = v;
+  }
   struct Replay {
     std::vector<ReplaySeg> segs;
     std::vector<ReplayReloc> relocs;
@@ -865,7 +887,7 @@ class CommandQueue {
       v->bytes += ib;
     }
     for (auto &c : r.relocs)
-      InsnAt(v->segs[c.seg].insn, c.idx)->dram_base = (uint32_t)(a[c.buf] / c.elem_bytes) + c.elem_offset;
+      ApplyReloc(v->segs[c.seg].insn, c, a[c.buf]);   //#### JO: ApplyReloc (2026-12-11)
     for (auto &g : v->segs) VTAFlushCache(g.insn, g.insn_phy, g.count * sizeof(VTAGenericInsn));
     replay_bytes_ += v->bytes;
     r.variants.push_back(v);
@@ -881,11 +903,11 @@ class CommandQueue {
     rec_ok_ = true;
   }
   // LOAD / STORE just made (the last instruction) addresses buffer b: note which argument and the offset
-  void RecordReloc(DataBuffer *b, uint32_t dram_base, uint32_t elem_bytes) {
+  void RecordReloc(DataBuffer *b, uint32_t dram_base, uint32_t elem_bytes, uint32_t field = 0) {   //#### JO: field (2026-12-11)
     for (size_t i = 0; i < rec_bufs_.size(); i++)
       if (rec_bufs_[i] == b) {
         rec_->relocs.push_back({(uint32_t)rec_->segs.size(), insn_queue_.count() - 1, (uint32_t)i, elem_bytes,
-                                dram_base - (uint32_t)(b->phy_addr() / elem_bytes)});
+                                dram_base - (uint32_t)(b->phy_addr() / elem_bytes), field});
         return;
       }
     // another buffer (identity weights, fc staging): kept for the program's life, its address stays
@@ -953,7 +975,7 @@ class CommandQueue {
       for (int i = 0; i < nbufs; i++) owner.bufs[i] = a[i];
       if (!owner.relocs.empty())
       for (auto &c : owner.relocs)
-        InsnAt(owner.segs[c.seg].insn, c.idx)->dram_base = (uint32_t)(owner.bufs[c.buf] / c.elem_bytes) + c.elem_offset;
+        ApplyReloc(owner.segs[c.seg].insn, c, owner.bufs[c.buf]);   //#### JO: ApplyReloc (2026-12-11)
       if (!owner.relocs.empty())
         for (auto &g : owner.segs) VTAFlushCache(g.insn, g.insn_phy, g.count * sizeof(VTAGenericInsn));
     }

@@ -185,7 +185,9 @@ BUILD_TAG ?=
 #### JO changed (2026-12-11): + _st1 (STHP1) after _w2, _grqa (GRQA) after _dw2
 #BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2)$(if $(filter 1,$(STHP1)),_st1)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(filter 1,$(GRQA)),_grqa)$(if $(BUILD_TAG),_$(BUILD_TAG))
 #### JO changed (2026-12-11): _w2i with INP2P=1
-BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2$(if $(filter 1,$(INP2P)),i))$(if $(filter 1,$(STHP1)),_st1)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(filter 1,$(GRQA)),_grqa)$(if $(BUILD_TAG),_$(BUILD_TAG))
+#BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2$(if $(filter 1,$(INP2P)),i))$(if $(filter 1,$(STHP1)),_st1)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(filter 1,$(GRQA)),_grqa)$(if $(BUILD_TAG),_$(BUILD_TAG))
+#### JO changed (2026-12-11): + _sr (STRES) after _st1
+BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2$(if $(filter 1,$(INP2P)),i))$(if $(filter 1,$(STHP1)),_st1)$(if $(filter 1,$(STRES)),_sr)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(filter 1,$(GRQA)),_grqa)$(if $(BUILD_TAG),_$(BUILD_TAG))
 export VTA_IMPL_STRATEGY := $(IMPL_STRATEGY)
 IP_BUILD_PATH := $(BUILD_DIR)/hls/$(IP_NAME)
 export VTA_MEM_OREG := $(MEM_OREG)
@@ -226,6 +228,14 @@ endif
 export VTA_INP_2P := $(if $(filter 1,$(INP2P)),1,0)
 export VTA_STORE_HP1 := $(if $(filter 1,$(STHP1)),1,0)
 export VTA_GRQA := $(if $(filter 1,$(GRQA)),1,0)
+#### JO added (2026-12-11, docs/resnet50_optimization.md §5.13): STRES=1 -> store_dma RES: the store reads a residual tensor and adds it
+#### (requantize, clips) before the write (VTAMemInsn pad bits; vtalib-systolic evtaStoreRes), "_sr" after "_st1"; needs DMA=2
+STRES ?= 0
+ifeq ($(STRES)$(DMA),12)
+else ifeq ($(STRES),1)
+$(error STRES=1 needs DMA=2)
+endif
+export VTA_STORE_RES := $(if $(filter 1,$(STRES)),1,0)
 export VTA_SA_MX := $(if $(filter p2c2,$(GEMM)),1,0)
 export VTA_GEMM_2CLK := $(if $(filter 2clk 2clka,$(GEMM)),1,0)
 export VTA_GEMM_ASYNC := $(if $(filter 2clka,$(GEMM)),1,0)

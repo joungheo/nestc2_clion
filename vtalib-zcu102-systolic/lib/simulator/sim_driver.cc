@@ -362,6 +362,30 @@ class Device {
         //#### JO changed (2026-11-14): from the out buffer (out_), as the hardware (was: acc truncated)
         // acc_.TruncStore<VTA_OUT_WIDTH>(op, dram_);
         int8_t *d = static_cast<int8_t *>(dram_->GetAddr(op->dram_base * kOutLanes));
+        //#### JO added (2026-12-11, "_sr", store_dma.v RES): pad_1 bit 0: add the residual at pad_0 (same offsets), per byte
+        const uint64_t c = op->pad_1;
+        if (c & 1) {
+          const int8_t *r = static_cast<const int8_t *>(dram_->GetAddr((uint64_t)op->pad_0 * kOutLanes));
+          const int shlV = c >> 1 & 7, shlT = c >> 4 & 7, rnd = c >> 7 & 3, sh = c >> 9 & 15, m2 = c >> 29 & 1, q2 = c >> 30 & 7;
+          const int lo = (int8_t)(c >> 13 & 255), hi = (int8_t)(c >> 21 & 255), a2 = (int8_t)(c >> 33 & 255),
+                    b2 = (int8_t)(c >> 41 & 255);
+          static uint64_t nres = 0;
+          static bool reg = [] { atexit([] { if (nres) fprintf(stderr, "EVTA sim: store residual adds %llu\n", (unsigned long long)nres); }); return true; }();
+          (void)reg;
+          for (uint32_t y = 0; y < op->y_size; ++y)
+            for (uint32_t x = 0; x < op->x_size; ++x) {
+              const size_t o = (size_t)(y * op->x_stride + x) * kOutLanes;
+              const int8_t *v = out_[op->sram_base + y * op->x_size + x];
+              for (int l = 0; l < (int)kOutLanes; l++) {
+                const int s = v[l] * (1 << shlV) + r[o + l] * (1 << shlT);
+                const int h = rnd && sh ? (1 << (sh - 1)) - (rnd == 2 && s < 0) : 0;
+                int yv = std::min(hi, std::max(lo, (s + h) >> sh));
+                int u = m2 ? (yv + (q2 ? 1 << (q2 - 1) : 0)) >> q2 : yv * (1 << q2);
+                d[o + l] = (int8_t)std::min(b2, std::max(a2, u));
+              }
+              nres++;
+            }
+        } else
         for (uint32_t y = 0; y < op->y_size; ++y)
           for (uint32_t x = 0; x < op->x_size; ++x)
             memcpy(d + (size_t)(y * op->x_stride + x) * kOutLanes, out_[op->sram_base + y * op->x_size + x], kOutLanes);

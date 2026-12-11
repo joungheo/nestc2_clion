@@ -1299,7 +1299,22 @@ class CommandQueue {
     insn->y_pad_1 = 0;
     insn->x_pad_0 = 0;
     insn->x_pad_1 = 0;
+    //#### JO added (2026-12-11, VTASetStoreResidual, "_sr"): as the zcu102 runtime (sim_driver.cc RunStore adds the residual)
+    if (sres_out_ && dst == sres_out_) {
+      insn->pad_0 = (uint32_t)(sres_buf_->phy_addr() / GetElemBytes(src_memory_type) + dst_elem_offset);
+      insn->pad_1 = sres_cfg_;
+    } else {
+      insn->pad_0 = 0;
+      insn->pad_1 = 0;
+    }
     this->CheckInsnOverFlow();
+  }
+  DataBuffer *sres_out_{nullptr}, *sres_buf_{nullptr};
+  uint64_t sres_cfg_{0};
+  void SetStoreResidual(void *out, void *res, uint64_t cfg) {
+    sres_out_ = out && res ? DataBuffer::FromHandle(out) : nullptr;
+    sres_buf_ = res ? DataBuffer::FromHandle(res) : nullptr;
+    sres_cfg_ = cfg;
   }
 
   void DepPush(int from_qid, int to_qid) {
@@ -1886,6 +1901,9 @@ void VTARequant(VTACommandHandle cmd, int en, int round, int shift, int lo, int 
 }
 void VTAAluLut(VTACommandHandle cmd, int en) { static_cast<vta::CommandQueue*>(cmd)->SetAluLut(en); }
 void VTARequantAcc(VTACommandHandle cmd, int en) { static_cast<vta::CommandQueue*>(cmd)->SetRequantAcc(en); }   //#### JO (2026-12-10)
+void VTASetStoreResidual(VTACommandHandle cmd, void *out, void *res, uint64_t cfg) {   //#### JO (2026-12-11, "_sr")
+  static_cast<vta::CommandQueue*>(cmd)->SetStoreResidual(out, res, cfg);
+}
 
 int VTADepPush(VTACommandHandle cmd, int from_qid, int to_qid) {
   static_cast<vta::CommandQueue*>(cmd)->

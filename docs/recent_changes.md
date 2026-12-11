@@ -21,6 +21,10 @@
 
 ---
 
+### 2026-12-11 밤 ubuntu2 — residual을 STORE에서 더하기(`STRES`, `_sr`), single 새 기본 판
+- **바뀐 것:** RTL `store_dma.v`(`RES`: write burst마다 residual을 read 채널로 읽어 byte마다 shift / round / clip 뒤 씀), `store_dma_bd.v`(read 채널 연결), Makefile `STRES=1`, `vivado.tcl`. vtalib-systolic `VTASetStoreResidual` / `EVTA_STORE_RES`(`cmd_queue.h` STORE의 pad 비트와 relocation, `VTABundle.cpp` `storeRes`, 시뮬레이터). `run_all.sh` / `collect_hw_bundles.py`의 single `SYS_BIN`. 출력은 그대로(7개 모델 dump, 300장 hash). Resnet50Tv 15.06 → 14.24, Resnet18 6.39 → 5.25 ms. 문서 [resnet50_optimization.md](resnet50_optimization.md) §5.13.
+- **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir; PC `build_pcsysO` 등). `bitstream`: 보드 `bit/evta_single_amul_dw_rqa_2clka9_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_390MHz_g560_261211/`, `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_dma2_w2i_st1_sr_390mhz_g560_bn_k2_o2pkh_grqa_rq.bin`(이미 넣음), 짝 vtalib은 이 commit 이후(그 전 vtalib은 이 판에서 gsi처럼 돈다).
+
 ### 2026-12-11 저녁 ubuntu2 — run을 이어 넣기(`EVTA_CHAIN`, EVTA 1개 판에서 기본 켬)
 - **바뀐 것:** vtalib-systolic `cmd_queue.h`(`ChainFormat`: 기록하는 run에서 FINISH를 빼고 첫 LOAD가 run 자신의 token을 기다리게 함; `RunReplay`가 run을 기다리지 않고 이어 넣음; `WaitPending`이 FINISH 하나짜리 run으로 기다림), `pynq_driver.cc` / `driver.h`(`VTADeviceChainStart`, `VTADeviceChainFence`). 하드웨어는 그대로. 출력은 그대로(7개 모델 dump, 300장 출력 hash). gsi Resnet50Tv 15.15 → 15.04, MobileNetV2Tf 5.96 → 5.84 ms. `EVTA_CHAIN=0`이면 전처럼. 문서 [resnet50_optimization.md](resnet50_optimization.md) §5.12.
 - **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir; PC `build_pcsysO` 등).

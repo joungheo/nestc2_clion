@@ -632,6 +632,10 @@ struct ConvEpi {
   //#### (ALU MUL), then tile = tile * mulV + Y (MADD; without it MUL and ADD) with the sum's requantize (rq)
   bool madd;
   int mulV, mulT;
+  //#### JO added (2026-12-11, docs/resnet50_optimization.md §5.13): the add in the store (store_dma.v RES, "_sr"): the conv runs as the
+  //#### plain conv (rq to out with lo0 / hi0) and its STOREs add the residual (VTASetStoreResidual); no residual LOAD, identity
+  //#### GEMM or ALU pass (convEpilogue sets it, evtaStoreRes / storeResCfg)
+  bool storeRes;
 };
 #define RES_MAX_SHL 6
 #define RES_WGT_ENTRY 1023  // last entry of WGT_MEM_ENTRY (1024) in conv_kernel
@@ -1027,6 +1031,7 @@ static bool accKeepHit(uint32_t idEVTA, uint32_t thread, int kind, const void *b
 extern "C" void VTARequant(VTACommandHandle cmd, int en, int round, int shift, int lo, int hi);
 extern "C" void VTAAluLut(VTACommandHandle cmd, int en);   //#### JO added (2026-11-11, ALU extension)
 extern "C" void VTARequantAcc(VTACommandHandle cmd, int en);   //#### JO added (2026-12-10, "_rqa")
+extern "C" void VTASetStoreResidual(VTACommandHandle cmd, void *out, void *res, uint64_t cfg);   //#### JO added (2026-12-11, "_sr")
 //#### JO added (2026-11-04, requantize): the requantize of conv / fc outputs on the write to out (VTARequant, GEMM / ALU rq_*)
 //#### instead of the ALU SHR / MAX / MIN (+ the rounding ADD); only on a bitstream that has it (gemm_sa sa_rmw.v, vta.cc
 //#### alu(), 2026-11-04): "_rq" in the name of the bitstream the run scripts loaded (/tmp/evta_bitstream); EVTA_REQUANT=0|1
@@ -1065,6 +1070,26 @@ static bool evtaGemmRqAcc() {
       char name[256] = {0};
       FILE *f = fopen("/tmp/evta_bitstream", "r");
       on = f && fgets(name, sizeof(name), f) && strstr(name, "_grqa") && strncmp(name, "FAILED", 6);
+      if (f) fclose(f);
+#endif
+    }
+  }
+  return on > 0;
+}
+//#### JO added (2026-12-11, docs/resnet50_optimization.md §5.13): the store adds a residual (store_dma.v RES, Makefile STRES=1, "_sr_" in
+//#### the bitstream name; always in the simulator); EVTA_STORE_RES=0|1 overrides
+static bool evtaStoreRes() {
+  static int on = -1;
+  if (on < 0) {
+    const char *e = getenv("EVTA_STORE_RES");
+    if (e && *e) on = atoi(e) > 0;
+    else {
+#if (NESTC_USE_VTASIM)
+      on = 1;
+#else
+      char name[256] = {0};
+      FILE *f = fopen("/tmp/evta_bitstream", "r");
+      on = f && fgets(name, sizeof(name), f) && strstr(name, "_sr_") && strncmp(name, "FAILED", 6);
       if (f) fclose(f);
 #endif
     }
@@ -1976,6 +2001,9 @@ void conv_kernel(uint32_t sizeOutTileH,
     //#### late acc writes have landed (sa_rmw GRQA). Resnet50's residual convs: one ALU pass over the tile less
     const bool gRqa = rqOn && evtaGemmRqAcc() && res && res->accConv && !pool && !dw && KH == 1 && KW == 1 &&
                       (!bias || evtaBiasReset());
+    //#### JO added (2026-12-11, timing only, results wrong): EVTA_TIME_NO_RES_GEMM=1 leaves out the barrier and the residual GEMM
+    //#### of a requantized residual add after gRqa (the time of a GEMM that adds the residual on its out write)
+    static const int noResGemm = getenv("EVTA_TIME_NO_RES_GEMM") ? atoi(getenv("EVTA_TIME_NO_RES_GEMM")) : 0;   // 2: + no residual LOAD
     //#### JO changed (2026-11-06): the relu's upper clip (gEvtaClipHi)
     // if (rqConv) VTARequant(vtaCmdH, 1, 0, shift, relu ? 0 : -128, 127);
     if (rqConv) VTARequant(vtaCmdH, 1, 0, shift, lo0, hi0);
@@ -2249,7 +2277,7 @@ void conv_kernel(uint32_t sizeOutTileH,
       if (resAhead && channelIdx == 0)
         for (uint32_t threadIdx = 0; threadIdx < nVirtualThread; threadIdx++) {
           VTADepPop(vtaCmdH, 2, 1);
-          resPreLoad(threadIdx);
+          if (!(noResGemm >= 2 && gRqa)) resPreLoad(threadIdx);
           VTADepPush(vtaCmdH, 1, 2);
         }
       //#### JO added (2026-12-11, gRqa): the last input block's GEMMs write the requantized int8 into acc
@@ -2364,6 +2392,8 @@ void conv_kernel(uint32_t sizeOutTileH,
       idLoad();   //#### JO: idLoad (2026-12-11)
       for (uint32_t threadIdx = 0; threadIdx < nVirtualThread; threadIdx++) {
         uint32_t resSramBaseAddr = threadIdx * (INP_MEM_ENTRY / nVirtualThread);
+        if (noResGemm >= 2 && gRqa) {
+        } else
         if (outDummyW == 0) {
           for (uint32_t fIdx = 0; fIdx < nFilterinLoop; fIdx++)
             VTALoadBuffer2D(vtaCmdH, res->buf,
@@ -2477,7 +2507,8 @@ void conv_kernel(uint32_t sizeOutTileH,
       //#### JO added (2026-12-11, gRqa): the GEMMs did it; one ALU instruction (ADD 0 on one entry) as the barrier before the
       //#### next acc access (thread 0, first half: the HLS compute waits for all GEMMs' done before it)
       if (gRqa) {
-        if (threadIdx == 0 && half == 0) pushAlu(vtaCmdH, idEVTA, outputSramBaseAddr, outputSramBaseAddr, 1, RES_ALU_ADD, 1, 0);
+        if (threadIdx == 0 && half == 0 && !(noResGemm && res->add && res->rqSum && !res->madd && res->kind2 != 2))
+          pushAlu(vtaCmdH, idEVTA, outputSramBaseAddr, outputSramBaseAddr, 1, RES_ALU_ADD, 1, 0);
       } else
       if (!rqConv && !rqPool && rqOn && evtaRqAcc()) {
         VTARequant(vtaCmdH, 1, 0, 0, lo0, hi0);
@@ -2658,9 +2689,11 @@ void conv_kernel(uint32_t sizeOutTileH,
             VTARequant(vtaCmdH, 0, 0, 0, 0, 0);
           } else if (res->rqSum) {
             //#### JO added (2026-11-04, requantize): the residual GEMM writes round / shift / clip of the sum to out
+            if (!(noResGemm && gRqa)) {   //#### JO: EVTA_TIME_NO_RES_GEMM (2026-12-11, timing only)
             VTARequant(vtaCmdH, 1, res->rnd, res->shift, res->lo, res->hi);
             pushResGemm(vtaCmdH, idEVTA, base, resSramBaseAddr, size, pairRes);   //#### JO: pairRes (2026-12-11)
             VTARequant(vtaCmdH, 0, 0, 0, 0, 0);
+            }
           } else {
             // in acc (round 0 / 1; lowerEpilogue made round 2 into 1 where it can)
             pushResGemm(vtaCmdH, idEVTA, base, resSramBaseAddr, size, pairRes);   //#### JO: pairRes (2026-12-11)
@@ -4905,6 +4938,7 @@ static int convolution_wo_tr_impl(int8_t* input, int8_t *kernel, int32_t *bias, 
                          res ? res->shift : 0, res ? res->lo : 0, res ? res->hi : 0, res ? res->kind2 : 0, res ? res->q2 : 0,
                          res ? res->a2 : 0, res ? res->b2 : 0, res && res->add ? res->buf == output : 0,
                          res ? res->madd : 0, res ? res->mulV : 0, res ? res->mulT : 0,   //#### JO (2026-11-15)
+                         res ? res->storeRes : 0,   //#### JO (2026-12-11, "_sr")
                          pool != nullptr, stream, gEvtaClipHi,   //#### JO: + gEvtaClipHi (2026-11-06)
                          dw != nullptr, dw ? dw->lo : 0, dw ? dw->hi : 0,   //#### JO: + depthwise (2026-11-08)
                          dw && dw->winW};   //#### JO: + window mode (2026-11-24)
@@ -4945,6 +4979,22 @@ static int convolution_wo_tr_impl(int8_t* input, int8_t *kernel, int32_t *bias, 
     if (!batch)
       dumpConvOutput(dumpBuf, dumpBytes);
     return 0;
+  }
+  //#### JO added (2026-12-11, docs/resnet50_optimization.md §5.13, "_sr"): storeRes: the conv's STOREs into output add the residual in
+  //#### the store module (VTASetStoreResidual, until this call returns); the conv itself is the plain one (res nullptr from here)
+  struct StoreResScope {
+    void *cmd = nullptr;
+    ~StoreResScope() { if (cmd) VTASetStoreResidual(cmd, nullptr, nullptr, 0); }
+  } storeResScope;
+  if (res && res->storeRes) {
+    const int m2 = res->kind2 == 3, q2 = res->kind2 ? res->q2 : 0, a2 = res->kind2 ? res->a2 : -128,
+              b2 = res->kind2 ? res->b2 : 127;
+    const uint64_t cfg = 1ull | (uint64_t)res->shlV << 1 | (uint64_t)res->shlT << 4 | (uint64_t)res->rnd << 7 |
+                         (uint64_t)res->shift << 9 | (uint64_t)(res->lo & 255) << 13 | (uint64_t)(res->hi & 255) << 21 |
+                         (uint64_t)m2 << 29 | (uint64_t)q2 << 30 | (uint64_t)(a2 & 255) << 33 | (uint64_t)(b2 & 255) << 41;
+    VTASetStoreResidual(vtaCmdH, output, res->buf, cfg);
+    storeResScope.cmd = vtaCmdH;
+    res = nullptr;
   }
 
 #ifdef VTA_DEBUG_MODE
@@ -5245,6 +5295,12 @@ static int convEpilogue(int8_t *input, int8_t *kernel, int32_t *bias, int8_t *ou
   }
   ConvEpi p;
   const bool onEvta = N == 1 && lowerEpilogue(E, doRelu, idEVTA, &p);
+  //#### JO added (2026-12-11, "_sr"): the add in the store: one add without MUL after a plain conv (kind1 0, its clip the plain conv's),
+  //#### the sum's requantize and a clip, a shift + clip (kind2 1) or a rounding shift + clip (kind2 3) after it, in the store's ranges
+  if (onEvta && p.add && evtaStoreRes() && evtaRequant() && !gConvBatch && !p.madd && p.kind1 == 0 &&
+      (p.kind2 == 0 || p.kind2 == 1 || p.kind2 == 3) && p.lo0 == (doRelu ? 0 : -128) && p.hi0 == (doRelu ? gEvtaClipHi : 127) &&
+      p.shlV <= 7 && p.shlT <= 7 && p.shift >= 0 && p.shift <= 15 && p.rnd >= 0 && p.rnd <= 2 && (p.kind2 == 0 || (p.q2 >= 0 && p.q2 <= 7)))
+    p.storeRes = true;
   const size_t n = (size_t)N * KN * out_h * out_w;
   int nt = 0;
   for (int i = 0; i < E.n; i++)
@@ -5267,6 +5323,10 @@ static int convEpilogue(int8_t *input, int8_t *kernel, int32_t *bias, int8_t *ou
                                   doBias, shift, out_h, out_w, vtaCmdH, nVirtualThread, tileHSize, tileWSize, idEVTA,
                                   nullptr);
   };
+  //#### JO added (2026-12-11, measurement only, results wrong): EVTA_RES_SKIP=1 runs a conv with a residual add as the plain conv
+  //#### (its rq to out, no residual LOAD / identity GEMM / ALU): the time the residual costs (docs/resnet50_optimization.md §5.13)
+  static const int resSkip = getenv("EVTA_RES_SKIP") ? atoi(getenv("EVTA_RES_SKIP")) : 0;
+  if (resSkip && onEvta && p.add && !gConvBatch) return plain(output);
   //#### JO added (2026-11-16): the heads of one call (gConvBatch, matmul_evta_qk / _n with an output LUT): the CPU path and
   //#### the check per head output (a program without tensors only: the tensors would be per head)
   if (gConvBatch) {

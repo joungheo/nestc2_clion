@@ -3,6 +3,8 @@
 # interface names of the HLS store IP (s_axi_CONTROL_BUS, m_axi_data_port, store_queue_V_V, g2s_dep_queue_V,
 # s2g_dep_queue_V, out_mem_V_PORTA, ap_clk, ap_rst_n), so vivado.tcl connects it like store_0. AXI-Lite: the HLS
 # register map (0x00 control, 0x10 outputs: DRAM base); the module always runs.
+# #### JO changed (2026-12-11, Makefile STRES=1): parameter RES (store_dma's residual add reads on m_axi_data_port's read
+# channel; was: tied off), NUM_READ_OUTSTANDING 16
 import os
 
 busif = ['s_axi_CONTROL_BUS', 'm_axi_data_port', 'store_queue_V_V', 'g2s_dep_queue_V', 's2g_dep_queue_V', 'out_mem_V_PORTA']
@@ -14,6 +16,7 @@ p('`timescale 1ns / 1ps')
 p('module store_dma_bd #(')
 p('  parameter integer MAX_OUT = 16,')
 p('  parameter integer RD_LAT = 1,      // out_mem port B read latency')
+p('  parameter integer RES = 0,         // the residual add (store_dma.v)')
 p('  parameter integer AXI_CACHE = 3,')
 p('  parameter integer AXI_PROT = 2')
 p(') (')
@@ -40,7 +43,7 @@ for d, n, w in [('output', 'AWADDR', 32), ('output', 'AWLEN', 8), ('output', 'AW
                 ('input', 'RDATA', 128), ('input', 'RRESP', 2), ('input', 'RLAST', 1), ('input', 'RVALID', 1),
                 ('output', 'RREADY', 1)]:
     par = (' (* X_INTERFACE_PARAMETER = "PROTOCOL AXI4, DATA_WIDTH 128, ADDR_WIDTH 32, MAX_BURST_LENGTH 256, '
-           'NUM_READ_OUTSTANDING 1, NUM_WRITE_OUTSTANDING 16, READ_WRITE_MODE READ_WRITE" *)') if n == 'AWADDR' else ''
+           'NUM_READ_OUTSTANDING 16, NUM_WRITE_OUTSTANDING 16, READ_WRITE_MODE READ_WRITE" *)') if n == 'AWADDR' else ''
     p('  (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 %s %s" *)%s %s wire %s%s_%s,' %
       (m, n, par, d, '[%d:0] ' % (w - 1) if w > 1 else '', m, n))
 for nm, d, w in [('store_queue_V_V', 'in', 256), ('g2s_dep_queue_V', 'in', 8), ('s2g_dep_queue_V', 'out', 8)]:
@@ -78,11 +81,11 @@ p('        rv <= 1;')
 p('      end else if (rv && %s_RREADY) rv <= 0;' % a)
 p('    end')
 p('  end')
-p("  // read channel unused")
-p("  assign %s_ARADDR = 0; assign %s_ARLEN = 0; assign %s_ARSIZE = 3'd4; assign %s_ARBURST = 2'b01;" % (m, m, m, m))
-p("  assign %s_ARCACHE = AXI_CACHE[3:0]; assign %s_ARPROT = AXI_PROT[2:0]; assign %s_ARVALID = 0; assign %s_RREADY = 1;" % (m, m, m, m))
+p("  // read channel: the residual (RES; else ARVALID stays 0)")
+p("  assign %s_ARSIZE = 3'd4; assign %s_ARBURST = 2'b01;" % (m, m))
+p("  assign %s_ARCACHE = AXI_CACHE[3:0]; assign %s_ARPROT = AXI_PROT[2:0];" % (m, m))
 p('  wire [15:0] oa;')
-p('  store_dma #(.MAX_OUT(MAX_OUT), .RD_LAT(RD_LAT), .AXI_CACHE(AXI_CACHE[3:0]), .AXI_PROT(AXI_PROT[2:0])) core (')
+p('  store_dma #(.MAX_OUT(MAX_OUT), .RD_LAT(RD_LAT), .RES(RES), .AXI_CACHE(AXI_CACHE[3:0]), .AXI_PROT(AXI_PROT[2:0])) core (')
 p('    .clk(ap_clk), .rstn(ap_rst_n),')
 p('    .insn_tdata(store_queue_V_V_TDATA), .insn_tvalid(store_queue_V_V_TVALID), .insn_tready(store_queue_V_V_TREADY),')
 p('    .g2s_tdata(g2s_dep_queue_V_TDATA), .g2s_tvalid(g2s_dep_queue_V_TVALID), .g2s_tready(g2s_dep_queue_V_TREADY),')
@@ -91,6 +94,8 @@ p('    .out_base(r_out),')
 p('    .awaddr(%s_AWADDR), .awlen(%s_AWLEN), .awvalid(%s_AWVALID), .awready(%s_AWREADY), .awsize(%s_AWSIZE),' % (m, m, m, m, m))
 p('    .awburst(%s_AWBURST), .awcache(%s_AWCACHE), .awprot(%s_AWPROT), .wdata(%s_WDATA), .wstrb(%s_WSTRB),' % (m, m, m, m, m))
 p('    .wlast(%s_WLAST), .wvalid(%s_WVALID), .wready(%s_WREADY), .bvalid(%s_BVALID), .bready(%s_BREADY),' % (m, m, m, m, m))
+p('    .araddr(%s_ARADDR), .arlen(%s_ARLEN), .arvalid(%s_ARVALID), .arready(%s_ARREADY), .rdata(%s_RDATA),' % (m, m, m, m, m))
+p('    .rvalid(%s_RVALID), .rready(%s_RREADY),' % (m, m))
 p('    .out_addr(oa), .out_en(%s_en), .out_dout(%s_dout));' % (nm, nm))
 p("  assign %s_addr = {12'd0, oa, 4'd0}; assign %s_clk = ap_clk; assign %s_din = 128'd0; assign %s_we = 16'd0;" % (nm, nm, nm, nm))
 p("  assign %s_rst = 1'b0;" % nm)

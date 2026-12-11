@@ -328,6 +328,16 @@ TVM_DLL void VTARequant(VTACommandHandle cmd, int en, int round, int shift, int 
 //#### JO added (2026-12-10, docs/evta_alu_rqacc.md): the ALU instructions with an immediate pushed after this call (and with
 //#### VTARequant on) also write the requantized int8 into acc, sign-extended (rq_acc; only an "_rqa" bitstream does it).
 TVM_DLL void VTARequantAcc(VTACommandHandle cmd, int en);
+//#### JO added (2026-12-11, docs/resnet50_optimization.md §5.13): the STOREs into buffer out pushed from now on add the residual res at
+//#### the same element offsets in the store module (store_dma.v RES, an "_sr" bitstream; the simulator always): per byte
+//#### z = clip(m2 ? (y + 2^(q2-1)) >> q2 : y << q2, a2, b2), y = clip(((v << shlV) + (r << shlT) + round) >> shift, lo, hi);
+//#### cfg = VTAStoreResCfg(...). out null: off
+TVM_DLL void VTASetStoreResidual(VTACommandHandle cmd, void *out, void *res, uint64_t cfg);
+static inline uint64_t VTAStoreResCfg(int shlV, int shlT, int round, int shift, int lo, int hi, int m2, int q2, int a2, int b2) {
+  return 1ull | (uint64_t)(shlV & 7) << 1 | (uint64_t)(shlT & 7) << 4 | (uint64_t)(round & 3) << 7 | (uint64_t)(shift & 15) << 9 |
+         (uint64_t)(lo & 255) << 13 | (uint64_t)(hi & 255) << 21 | (uint64_t)(m2 & 1) << 29 | (uint64_t)(q2 & 7) << 30 |
+         (uint64_t)(a2 & 255) << 33 | (uint64_t)(b2 & 255) << 41;
+}
 //#### JO added (2026-11-11, ALU extension, docs/evta_isa_ext.md 8.8): the ALU instructions pushed after this call have lut_en
 //#### (out = T[out], T set by an ALU LUTSET; only an "_alux" bitstream does it). en 0 turns it off again.
 TVM_DLL void VTAAluLut(VTACommandHandle cmd, int en);

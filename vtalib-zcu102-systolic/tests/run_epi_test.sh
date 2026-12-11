@@ -31,4 +31,8 @@ echo "== requantize on, no rq_acc (EVTA_RQ_ACC=0)"
 EVTA_RQ_ACC=0 EVTA_REQUANT=1 EVTA_BIAS_RESET=0 ./epi_conv_test || rc=1
 echo "== without the extended ALU, no rq_acc (EVTA_ALUX=0 EVTA_RQ_ACC=0)"
 EVTA_ALUX=0 EVTA_RQ_ACC=0 EVTA_REQUANT=1 EVTA_BIAS_RESET=0 ./epi_conv_test || rc=1
+#### JO added (2026-12-11, "_sr"): the requantize-on runs above add a residual in the store (store_dma.v RES; on in the simulator);
+#### this one in acc as before
+echo "== requantize on, the residual add in acc (EVTA_STORE_RES=0)"
+EVTA_STORE_RES=0 EVTA_REQUANT=1 EVTA_BIAS_RESET=0 ./epi_conv_test || rc=1
 exit $rc

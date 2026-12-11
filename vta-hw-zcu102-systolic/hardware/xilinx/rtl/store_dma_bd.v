@@ -4,6 +4,7 @@
 module store_dma_bd #(
   parameter integer MAX_OUT = 16,
   parameter integer RD_LAT = 1,      // out_mem port B read latency
+  parameter integer RES = 0,         // the residual add (store_dma.v)
   parameter integer AXI_CACHE = 3,
   parameter integer AXI_PROT = 2
 ) (
@@ -28,7 +29,7 @@ module store_dma_bd #(
   (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_axi_CONTROL_BUS RRESP" *) output wire [1:0] s_axi_CONTROL_BUS_RRESP,
   (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_axi_CONTROL_BUS RVALID" *) output wire s_axi_CONTROL_BUS_RVALID,
   (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 s_axi_CONTROL_BUS RREADY" *) input wire s_axi_CONTROL_BUS_RREADY,
-  (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_axi_data_port AWADDR" *) (* X_INTERFACE_PARAMETER = "PROTOCOL AXI4, DATA_WIDTH 128, ADDR_WIDTH 32, MAX_BURST_LENGTH 256, NUM_READ_OUTSTANDING 1, NUM_WRITE_OUTSTANDING 16, READ_WRITE_MODE READ_WRITE" *) output wire [31:0] m_axi_data_port_AWADDR,
+  (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_axi_data_port AWADDR" *) (* X_INTERFACE_PARAMETER = "PROTOCOL AXI4, DATA_WIDTH 128, ADDR_WIDTH 32, MAX_BURST_LENGTH 256, NUM_READ_OUTSTANDING 16, NUM_WRITE_OUTSTANDING 16, READ_WRITE_MODE READ_WRITE" *) output wire [31:0] m_axi_data_port_AWADDR,
   (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_axi_data_port AWLEN" *) output wire [7:0] m_axi_data_port_AWLEN,
   (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_axi_data_port AWSIZE" *) output wire [2:0] m_axi_data_port_AWSIZE,
   (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 m_axi_data_port AWBURST" *) output wire [1:0] m_axi_data_port_AWBURST,
@@ -94,11 +95,11 @@ module store_dma_bd #(
       end else if (rv && s_axi_CONTROL_BUS_RREADY) rv <= 0;
     end
   end
-  // read channel unused
-  assign m_axi_data_port_ARADDR = 0; assign m_axi_data_port_ARLEN = 0; assign m_axi_data_port_ARSIZE = 3'd4; assign m_axi_data_port_ARBURST = 2'b01;
-  assign m_axi_data_port_ARCACHE = AXI_CACHE[3:0]; assign m_axi_data_port_ARPROT = AXI_PROT[2:0]; assign m_axi_data_port_ARVALID = 0; assign m_axi_data_port_RREADY = 1;
+  // read channel: the residual (RES; else ARVALID stays 0)
+  assign m_axi_data_port_ARSIZE = 3'd4; assign m_axi_data_port_ARBURST = 2'b01;
+  assign m_axi_data_port_ARCACHE = AXI_CACHE[3:0]; assign m_axi_data_port_ARPROT = AXI_PROT[2:0];
   wire [15:0] oa;
-  store_dma #(.MAX_OUT(MAX_OUT), .RD_LAT(RD_LAT), .AXI_CACHE(AXI_CACHE[3:0]), .AXI_PROT(AXI_PROT[2:0])) core (
+  store_dma #(.MAX_OUT(MAX_OUT), .RD_LAT(RD_LAT), .RES(RES), .AXI_CACHE(AXI_CACHE[3:0]), .AXI_PROT(AXI_PROT[2:0])) core (
     .clk(ap_clk), .rstn(ap_rst_n),
     .insn_tdata(store_queue_V_V_TDATA), .insn_tvalid(store_queue_V_V_TVALID), .insn_tready(store_queue_V_V_TREADY),
     .g2s_tdata(g2s_dep_queue_V_TDATA), .g2s_tvalid(g2s_dep_queue_V_TVALID), .g2s_tready(g2s_dep_queue_V_TREADY),
@@ -107,6 +108,8 @@ module store_dma_bd #(
     .awaddr(m_axi_data_port_AWADDR), .awlen(m_axi_data_port_AWLEN), .awvalid(m_axi_data_port_AWVALID), .awready(m_axi_data_port_AWREADY), .awsize(m_axi_data_port_AWSIZE),
     .awburst(m_axi_data_port_AWBURST), .awcache(m_axi_data_port_AWCACHE), .awprot(m_axi_data_port_AWPROT), .wdata(m_axi_data_port_WDATA), .wstrb(m_axi_data_port_WSTRB),
     .wlast(m_axi_data_port_WLAST), .wvalid(m_axi_data_port_WVALID), .wready(m_axi_data_port_WREADY), .bvalid(m_axi_data_port_BVALID), .bready(m_axi_data_port_BREADY),
+    .araddr(m_axi_data_port_ARADDR), .arlen(m_axi_data_port_ARLEN), .arvalid(m_axi_data_port_ARVALID), .arready(m_axi_data_port_ARREADY), .rdata(m_axi_data_port_RDATA),
+    .rvalid(m_axi_data_port_RVALID), .rready(m_axi_data_port_RREADY),
     .out_addr(oa), .out_en(out_mem_V_PORTA_en), .out_dout(out_mem_V_PORTA_dout));
   assign out_mem_V_PORTA_addr = {12'd0, oa, 4'd0}; assign out_mem_V_PORTA_clk = ap_clk; assign out_mem_V_PORTA_din = 128'd0; assign out_mem_V_PORTA_we = 16'd0;
   assign out_mem_V_PORTA_rst = 1'b0;

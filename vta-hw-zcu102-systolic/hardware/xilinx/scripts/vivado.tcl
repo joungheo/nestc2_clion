@@ -73,6 +73,10 @@ puts "RTL load over two HP ports (load_dma2p_bd) $load_2p"
 #### S_AXI_HP1_FPD (DDR port 4), not axi_smc0 / HP0 (DDR port 3, shared with the input LOADs); GRQA=1 -> gemm_2clk_bd GRQA
 set st_hp1 [expr {$rtl_store && [info exists ::env(VTA_STORE_HP1)] && $::env(VTA_STORE_HP1) eq "1"}]
 puts "RTL store through HP1 (axi_smc2) $st_hp1"
+#### JO added (2026-12-11, docs/resnet50_optimization.md §5.13): Makefile STRES=1 -> store_dma RES = 1 (the residual add; it reads on the
+#### store's m_axi_data_port, through axi_smc2 to HP1 with STHP1)
+set st_res [expr {$rtl_store && [info exists ::env(VTA_STORE_RES)] && $::env(VTA_STORE_RES) eq "1"}]
+puts "RTL store residual add (store_dma RES) $st_res"
 set grqa [expr {[info exists ::env(VTA_GRQA)] && $::env(VTA_GRQA) eq "1" ? 1 : 0}]
 #### JO added (2026-12-11): Makefile INP2P=1 -> load_dma2p_bd IP2: the inp LOAD bursts alternate over m_axi_data_port (HP0) and
 #### m_axi_wgt_port (HP3) too
@@ -340,6 +344,8 @@ set_property -dict [ list \
 if {$rtl_store} {
   set store_0 [ create_bd_cell -type module -reference store_dma_bd store_0 ]
   set_property -dict [ list CONFIG.AXI_CACHE [expr 0b$axi_cache] CONFIG.AXI_PROT [expr 0b$axi_prot] CONFIG.MAX_OUT $dma_maxout ] $store_0
+  #### JO added (2026-12-11): STRES
+  if {$st_res} { set_property CONFIG.RES 1 $store_0 }
 } else {
 set store_0 [ create_bd_cell -type ip -vlnv xilinx.com:hls:store:1.0 store_0 ]
 set_property -dict [ list \
