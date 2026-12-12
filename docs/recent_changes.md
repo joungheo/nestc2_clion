@@ -21,6 +21,10 @@
 
 ---
 
+### 2026-12-12 밤 ubuntu2 — single 기본 판 `_opg_bf`(392 MHz), weight를 GEMM과 겹쳐 받기(`EVTA_WGT_PP`, 기본 1)
+- **바뀐 것:** single `SYS_BIN`(`run_all.sh`, `collect_hw_bundles.py`) = `vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st1_sr_392mhz_g564_bn_k2_o2pkh_grqa_rq.bin`(bias를 첫 GEMM에, 392.5 / 564.3 MHz; archive `bit/evta_single_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_392MHz_g564_261212/`). RTL은 앞 commit 그대로(`tag_ra` 포함). vtalib-systolic `conv_kernel` `wgtAlt`(`EVTA_WGT_PP`, `EVTA_WGT_PP_Q`), `tests/k2_conv_test.cc`에 Resnet50 1×1 꼴 넷. 출력은 그대로(7개 모델 dump, 300장 hash). Resnet50Tv 11.76 → 11.10 ms. 문서 [resnet50_optimization.md](resnet50_optimization.md) §5.18–5.19.
+- **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir). 보드의 `_pcsysO` 7개 모델, Eval 3개, Resnet50Tv `_pcsystimed`는 이미 새로 넣음. `bitstream`: 위 판(보드 `/lib/firmware`에 있음).
+
 ### 2026-12-12 저녁 ubuntu2 — single 기본 판을 396 MHz `_opg`로, bias를 첫 GEMM에(`BFOLD=1`, `_bf`, 시험 중)
 - **바뀐 것:** single `SYS_BIN`(`run_all.sh`, `collect_hw_bundles.py`) = `vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_396mhz_g569_bn_k2_o2pkh_grqa_rq.bin`(같은 netlist를 배치 지시어 `AltSpreadLogic_high`로, 396.2 / 569.5 MHz; archive `bit/evta_single_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_396MHz_g569_261212/`). 출력은 그대로(7개 모델 dump, 300장 hash), Resnet50Tv 12.13 → 11.76 ms. bias 합치기: ISA `bias_add` / `bias_base`, HLS `VTA_BFOLD`, RTL `sa_uexp` / `sa_ctrl` / `gemm_sa` / `sa_rmw` / `gemm_2clka`(BF / NR / RAI, 기본 0이라 다른 판은 그대로), Makefile `BFOLD=1`, vtalib `VTASetBiasAdd` / `EVTA_BIAS_FOLD`(`_bf_` 판에서만), 시간 측정용 `EVTA_TIME_NO_BRESET`. `_bf` 판은 아직 timing이 맞지 않아 없음. 문서 [resnet50_optimization.md](resnet50_optimization.md) §5.17–5.18.
 - **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir). 보드의 `_pcsysO` 7개 모델, Eval 3개, Resnet50Tv `_pcsystimed`는 이미 새로 넣음. `bitstream`: 위 판(보드 `/lib/firmware`에 있음).

@@ -36,7 +36,10 @@ BIN=${BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_380mhz.bin}
 #SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_378mhz_g544_bn_k2_o2pkh_grqa_rq.bin}
 #### JO changed (2026-12-12, §5.17): the same netlist placed with AltSpreadLogic_high: 396.2 / 569.5 MHz, same bytes; Resnet50Tv
 #### 12.13 -> 11.76, Resnet18 5.14 -> 4.97, MobileNetV2Tf 5.25 -> 5.09 ms (throughput)
-SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_396mhz_g569_bn_k2_o2pkh_grqa_rq.bin}
+#SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_396mhz_g569_bn_k2_o2pkh_grqa_rq.bin}
+#### JO changed (2026-12-12, §5.18): + the bias in the first GEMM of a 1 x 1 conv (BFOLD, "_bf"; vtalib EVTA_BIAS_FOLD): 392.5 / 564.3 MHz,
+#### same bytes; Resnet50Tv 11.31 -> 11.10, MobileNetV2Tf 5.09 -> 5.03 ms (throughput, both with EVTA_WGT_PP), Resnet18 4.97 -> 5.00
+SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st1_sr_392mhz_g564_bn_k2_o2pkh_grqa_rq.bin}
 export OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}
 #### JO added (2026-11-10): -t <threads> = OMP_NUM_THREADS; other options (-s ...) belong to run_prof.sh; a Dir that is not a
 #### run line stops before any run (it ran nothing and said nothing) and names the run lines that match it ignoring case

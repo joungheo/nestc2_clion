@@ -994,14 +994,75 @@ EVTA가 97 %다. CPU에 남은 것은 avgpool과 invalidate 정도였다.
 | 첫 판 | step마다 bias 주소 12 bit + bf | −0.208 | `sa_uexp` `od` → `sa_ctrl` newrun → tready → `od` CE |
 | b2 | 주소를 옆 FIFO로, step엔 2 bit | −0.215 | `od` → newrun → tready → `sa_ctrl` FIFO WE |
 | b3 | newrun을 `sa_uexp`로(`NR`) | −0.147 | tag → `sa_rmw` 읽기 주소 3:1 → acc BRAM 주소 |
-| b4 | 읽기 주소를 tag 첫 단에서(`tag_ra`) | (빌드 중) | |
+| b4 | 읽기 주소를 tag 첫 단에서(`tag_ra`) | 배선 실패 | 기본 배치: HLS compute 쪽 혼잡으로 7 net 미배선 |
+| b4 | 같은 opt dcp, AltSpreadLogic_medium | **−0.041** | |
 
 - 첫 판과 b2는 AltSpreadLogic_high로 배치해도 −0.175 ns 아래였다. 그만큼 클럭을 낮추면 얻는 2 %보다 잃는 것이 커서 RTL을 고쳤다.
+- b4는 AltSpreadLogic_high가 배선을 끝내지 못했고(겹친 node 8만 개), ExtraPostPlacementOpt는 늦어 멈췄다.
+- AltSpreadLogic_medium 판을 `g2a_retime.tcl` MMCM 79.0으로 맞췄다: **EVTA 392.5 / GEMM 564.3 MHz**(`_opg` 396.2 / 569.5보다 0.9 % 낮음).
+- 판 `..._opg_bf_dma2_w2i_st1_sr_392mhz_g564_bn_k2_o2pkh_grqa_rq.bin`이 12-12 밤부터 single `SYS_BIN`이다. 보드 archive는 `bit/evta_single_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_392MHz_g564_261212/`다(기본 배치가 실패해 export가 없어, hwh는 BD의 hw_handoff에서, build_info는 `build_info.sh write`로 따로 만듦).
+
+**1장 ms(`THROUGHPUT 1`, 번갈아 2번 평균, 실행 파일은 §5.19의 `EVTA_WGT_PP` 포함):**
+
+| 모델 | `_opg` 판<br>396.2 / 569.5 MHz | **`_bf` 판**<br>**392.5 / 564.3 MHz** | `_bf` 판,<br>`EVTA_BIAS_FOLD=0` |
+|---|---|---|---|
+| Resnet50Tv | 11.31 | **11.10** | 11.38 |
+| Resnet50 | 11.26 | **11.06** | 11.32 |
+| MobileNetV2Tf | 5.09 | **5.03** | 5.12 |
+| Resnet18 | 4.97 | 5.00 | 5.00 |
+| VGG16 CIFAR-10 | 2.01 | 1.99 | 1.99 |
+| DeiT-tiny | 67.23 | **66.79** | 67.26 |
+
+- 같은 판에서 bias 합치기가 Resnet50Tv 2.4 %, MobileNetV2Tf 1.8 %를 줄인다. 클럭이 0.9 % 낮아도 `_opg` 판보다 1.8 % 빠르다.
+- Resnet18은 1×1 conv가 거의 없어 클럭만큼 느리다(+0.6 %).
+- 7개 모델 dump 1,267개와 4개 모델 300장 hash가 `_opg` 판과 같다.
 
 **검증**
 - **PC 시뮬레이터(`k2_conv_test`, `EVTA_REQUANT=1 EVTA_BIAS_RESET=1`):** bias 더하기 step 6,860개. 끔 / 켬, O2 / K2 끔, `EVTA_BIAS_KEEP=0`, `EVTA_ST_PP=0`이 모두 같은 hash, 남은 token 0.
 - **RTL 시험(`run_g2sys.sh OPG=1 BF=1`):** reset이 아닌 GEMM의 1/3에 무작위 bias_base. 바꿀 때마다 seed 1–6 PASS(newrun 이동 뒤 cycle 수도 같음). `BF=0`(page만) 회귀 seed도 PASS.
 - **보드(첫 판, MMCM을 354.6 / 509.7 MHz로 낮춘 시험판):** 7개 모델 dump 1,267개가 기본 판과 같다. 같은 판에서 끔 → 켬이 Resnet50Tv 12.70 → 12.42 ms(−2.2 %), MobileNetV2Tf 5.48 → 5.37 ms(−2.1 %)다.
+
+### 5.19 1×1 conv의 weight를 GEMM과 겹쳐 받기 (`EVTA_WGT_PP`, 12-12)
+
+396 MHz 판에서 GEMM 밖 시간을 다시 쟀다. weight LOAD를 1 element로 줄이면(`EVTA_MEMEXP=2`, 결과는 틀림) Resnet50Tv run 합이 11.69 → 10.44 ms다. 대역이 아니라 겹치지 않는 것이 문제였다.
+
+**원인:** 큰 1×1 conv는 group마다 thread의 weight 전부를 입력 블록 0과 함께 LOAD 하나로 받는다(`wgtAll`; layer4는 thread 칸 256 KB를 꽉 채움). 다음 group의 weight는 이번 group의 마지막 GEMM 뒤에야 그 칸에 들어간다. 그래서 LOAD와 GEMM이 줄을 선다.
+- layer4_1 conv1: run 210 µs = weight 1.05 MB(약 9 GB/s로 115 µs) + GEMM 94 µs. weight를 줄이면 110 µs.
+
+**바꾼 것(vtalib `conv_kernel`, `wgtAlt`):** group이 둘 이상인 `wgtAll` 1×1 conv(K2 짝, 입력 블록 수가 짝수)
+- weight를 입력 블록 짝마다(kernel 줄마다 2 entry) thread 칸의 ring 3칸에 받는다(`[slot][kernel][c, c + 1]`, `wgtQ` 배치).
+- 짝 j + 1의 LOAD는 짝 j의 step에 넣는다. 그 칸에 있던 짝 j − 2의 GEMM은 두 step 앞이라, `EVTA_INP2` token으로 이미 끝나 있다.
+- group 경계도 잇는다(`wChain`): 여분 inp2 token을 거두지 않고 다음 group에 넘기며, 마지막 짝 step에서 다음 group의 첫 짝을 받는다. `ahead`일 때만.
+- group이 하나인 conv는 그대로다(`wgtKeep`이 다음 tile 호출에서 weight를 다시 쓴다).
+
+**거친 길(Resnet50Tv run 합, ms):**
+
+| 방식 | run 합 | 왜 |
+|---|---|---|
+| 전(`wgtAll`) | 11.69 | LOAD와 GEMM이 줄을 섬 |
+| thread 칸 두 반쪽에 큰 묶음(32–64 블록) | 11.63 | 긴 LOAD 하나가 load queue의 입력 LOAD들을 막음 |
+| 위 + 다음 묶음을 한 step 일찍 | 11.53 | 같음 |
+| 짝 하나씩, L step 앞서(L = 1 / 2 / 4 / 8) | 11.22 / 11.24 / 11.32 / 11.45 | L이 크면 group 시작에 몰아 받는 몫이 큼 |
+| 짝 하나씩 + group 경계 잇기 | 11.22 | |
+| 묶음 4 / 8 / 16 블록(ring 3칸) | 11.35 / 11.52 / 11.63 | 묶음이 크면 입력 LOAD를 막음 |
+| weight LOAD 없음(상한, 결과 틀림) | 10.44 | |
+
+- 기본은 짝 하나(`EVTA_WGT_PP_Q=2`), 곧 한 짝 앞서 받고 ring 3칸이다.
+- 남은 0.8 ms는 대역이다. 짝마다 512 B 줄의 작은 LOAD라 weight를 약 6 GB/s로 읽는다(layer4_1 conv1 179 µs).
+
+**검증:** PC 시뮬레이터 `k2_conv_test`에 Resnet50 layer3·4 1×1 꼴 넷을 더했다. 끔 / 켬, K2 / O2 조합, 묶음 크기 4가지가 모두 같은 hash, 남은 token 0. 보드 7개 모델 dump 1,267개가 끔과 같다.
+
+**1장 ms(`_bf` 판 392.5 / 564.3 MHz, 번갈아 2번 평균):**
+
+| 모델 | `EVTA_WGT_PP=0` | **1(기본)** |
+|---|---|---|
+| Resnet50Tv | 11.62 | **11.10** |
+| Resnet50 | 11.58 | **11.06** |
+| MobileNetV2Tf | 5.03 | 5.03 |
+| DeiT-tiny | 66.95 | 66.86 |
+| Resnet18 / VGG16 | 5.00 / 1.99 | 그대로 |
+
+- Resnet50Tv 11.10 ms는 DPU S(12.51 ms, 같은 2,048 MAC)보다 11.3 % 빠르다.
 
 ## 6. EVTA 4개 처리량의 변화
 

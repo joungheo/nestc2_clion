@@ -2229,7 +2229,8 @@ void conv_kernel(uint32_t sizeOutTileH,
     //#### upper entries) when the last thread's weights end below the identity entry RES_WGT_ENTRY (MobileNetV2 7x7
     //#### 960 -> 160 on multi4: 512 + 5 x 60 <= 1023; the residual goes into inp after the tile's GEMMs as before)
     const bool resLowOk = !(res && res->add) || resUp || (wgtFitEnv && lastWgt + nWR * cBlocks <= RES_WGT_ENTRY);   //#### JO: nWR (2026-12-08)
-    const bool wgtAll = evtaConvBurst() && wgtAllFits && !dw && resLowOk && !pool;
+    //const bool wgtAll = evtaConvBurst() && wgtAllFits && !dw && resLowOk && !pool;
+    bool wgtAll = evtaConvBurst() && wgtAllFits && !dw && resLowOk && !pool;   //#### JO: not const (wgtAlt, 2026-12-12)
     //#### JO added (2026-11-30, EVTA_WGT_CHUNK, docs/evta_runsim.md): a 1x1 conv that cannot take all its weights at once
     //#### (wgtAll) LOADs them wgtQ input blocks at a time: rows of wgtQ x 256 bytes at every wgtQ-th input block (was one
     //#### 256-byte row per kernel and input block). wgtQ: the largest divisor of cBlocks whose nFilterinLoop x wgtQ entries fit
@@ -2245,6 +2246,33 @@ void conv_kernel(uint32_t sizeOutTileH,
           wgtQ = q;
           break;
         }
+    //#### JO added (2026-12-12, EVTA_WGT_PP, docs/resnet50_optimization.md §5.19): wgtAlt: a 1 x 1 conv that would LOAD all its weights
+    //#### with block 0 (wgtAll) and has more than one group LOADs them in chunks of WQ input blocks (WQ / 2 pair steps) into a ring of
+    //#### 3 chunk slots of the thread's wgt part ([slot][kernel][WQ blocks], the wgtQ layout): chunk j + 1 with the first step of
+    //#### chunk j, so the weights come in while the GEMMs run (with wgtAll every group's weights waited for the GEMMs of the group
+    //#### before: LOAD and GEMM in series; Resnet50 layer4 1 x 1: run 210 us = weights 115 + GEMM 94). Chunk j + 1's slot held chunk
+    //#### j - 2, whose GEMMs are two steps back or earlier (inp2's token). Tried first: two half-part chunks (a long LOAD held up the
+    //#### input LOADs behind it in the load queue: 210 -> 207 us) and one pair a step (rows of 512 bytes: about 6 GB/s, 180 us).
+    //#### wChain: the groups of this call follow each other without a break in the load queue: the inp2 extra token stays across
+    //#### the group boundary (not taken back at the end, not pushed again at the next start: the next group's first LOADs wait for
+    //#### the GEMMs two steps back, as inside a group; the inp halves already alternate across groups, gAhead.inpPtr), the chunk index
+    //#### runs on across the groups and the last chunk of a group LOADs the next group's first. Needs ahead (else every group closes
+    //#### its tokens). Pairs (k2), cBlocks a multiple of WQ. Not with one group (wgtKeep keeps wgtAll's weights for the next tile
+    //#### call). EVTA_WGT_PP=0: as before; EVTA_WGT_PP_Q=<blocks per chunk> (default 2: one pair; board Resnet50Tv run sum, the pair
+    //#### a step ahead 11.22 ms, chunks of 4 / 8 / 16 blocks 11.35 / 11.52 / 11.63: a longer LOAD holds up the input LOADs)
+    static const bool wgtPPEnv = !getenv("EVTA_WGT_PP") || atoi(getenv("EVTA_WGT_PP")) != 0;
+    static const uint32_t wgtPPQ = getenv("EVTA_WGT_PP_Q") ? (uint32_t)atoi(getenv("EVTA_WGT_PP_Q")) : 2u;
+    const uint32_t WQ = wgtPPQ < 2 ? 2u : wgtPPQ & ~1u, WR = 3;
+    bool wgtAlt = false;
+    if (wgtPPEnv && wgtAll && evtaK2() && nGroups > 1 && !(res && res->add) && !dw && !pool && cBlocks % WQ == 0 &&
+        cBlocks / WQ >= 2 && WR * WQ * nWR <= wgtThread && (!getenv("EVTA_INP2") || atoi(getenv("EVTA_INP2")) != 0)) {
+      wgtAll = false; wgtQ = WQ; wgtAlt = true;
+    }
+    const bool wChainNext = wgtAlt && ahead && filterIdx + 1 < nGroups;
+    const bool wChainPrev = wgtAlt && ahead && filterIdx > 0;
+    //#### the slot of group f's block c's chunk in the thread's wgt part (wgtAlt)
+    auto wSlotG = [&](uint32_t f, uint32_t c) { return ((f * (cBlocks / WQ) + c / WQ) % WR) * WQ * nWR; };
+    auto wHalf = [&](uint32_t c) { return wgtAlt ? wSlotG(filterIdx, c) : 0u; };
     //#### JO added (2026-12-07, 32 x 16 GEMM, docs/evta_gemm_2clk.md §10.8): on a "_k2" bitstream the input blocks go in pairs: block c
     //#### into the lower, c + 1 into the upper half of the same inp entries (index bit VTA_INP_HI_BIT), one GEMM with the steps
     //#### paired (pushGemm). The weights of c + 1: the next entry (wgtAll, wgtQ even: [kernel][channel]) or LOADed with c
@@ -2324,8 +2352,13 @@ void conv_kernel(uint32_t sizeOutTileH,
     //#### JO added (2026-12-12, timing only, results wrong): EVTA_TIME_INP2_ANY=1 also when the weights are LOADed per block / chunk
     //#### into the same entries (the bound of double-buffered weights)
     static const bool inp2Any = getenv("EVTA_TIME_INP2_ANY") && atoi(getenv("EVTA_TIME_INP2_ANY"));
-    const bool inp2 = inp2Env && (wgtAll || inp2Any) && !dw && !pool && !(res && res->add) && cBlocks > (k2 ? 2u : 1u);
-    if (inp2) VTADepPush(vtaCmdH, 2, 1);
+    //const bool inp2 = inp2Env && (wgtAll || inp2Any) && !dw && !pool && !(res && res->add) && cBlocks > (k2 ? 2u : 1u);
+    const bool inp2 = inp2Env && (wgtAll || wgtAlt || inp2Any) && !dw && !pool && !(res && res->add) && cBlocks > (k2 ? 2u : 1u);   //#### JO: wgtAlt (2026-12-12)
+    //if (inp2) VTADepPush(vtaCmdH, 2, 1);
+    if (inp2 && !wChainPrev) VTADepPush(vtaCmdH, 2, 1);   //#### JO: wChainPrev (2026-12-12): the token is still out
+    if (aheadLog && filterIdx == 0)   //#### JO added (2026-12-12): the weight LOAD mode
+      fprintf(stderr, "EVTA_WGT all %d q %u alt %d inp2 %d k2 %d nWR %u C %u groups %u\n", (int)wgtAll, wgtQ, (int)wgtAlt, (int)inp2,
+              (int)k2, nWR, cBlocks, nGroups);
     // Push operations for loading input and weight then gemming
     for (uint32_t channelIdx = 0; channelIdx < cBlocks;
          channelIdx++) {
@@ -2399,8 +2432,27 @@ void conv_kernel(uint32_t sizeOutTileH,
           if (channelIdx == 0 && !wgtKeep)   //#### JO: + !wgtKeep (2026-11-16)
             wLoad(filter_offset, cBlocks, cBlocks, weightSramBaseAddr);   //#### JO: wLoad (2026-12-07)
         } else if (wgtQ > 1) {   //#### JO added (2026-11-30, EVTA_WGT_CHUNK): wgtQ input blocks of the thread's kernels
-          if (channelIdx % wgtQ == 0)
-            wLoad(filter_offset, wgtQ, cBlocks, weightSramBaseAddr);   //#### JO: wLoad (2026-12-07)
+          //if (channelIdx % wgtQ == 0)
+          //  wLoad(filter_offset, wgtQ, cBlocks, weightSramBaseAddr);   //#### JO: wLoad (2026-12-07)
+          //#### JO changed (2026-12-12, wgtAlt): chunk 0 with block 0, chunk j + 1 with the second loop step of chunk j (one step
+          //#### = k2 ? 2 : 1 blocks): it waits for the GEMMs two steps back (inp2), the last of chunk j - 1 in the half it fills
+          if (!wgtAlt) {
+            if (channelIdx % wgtQ == 0)
+              wLoad(filter_offset, wgtQ, cBlocks, weightSramBaseAddr);   //#### JO: wLoad (2026-12-07)
+          } else {
+            //#### JO (2026-12-12, wgtAlt): chunk 0 with step 0 (unless the group before LOADed it), chunk j + 1 with the first step
+            //#### of chunk j (the next group's chunk 0 with the last chunk's, wChainNext)
+            const uint32_t f0 = filter_offset - channelIdx * KH * KW;
+            if (channelIdx == 0 && !wChainPrev)
+              wLoad(f0, WQ, cBlocks, weightSramBaseAddr + wHalf(0));
+            if (channelIdx % WQ == 0) {
+              const uint32_t nx = channelIdx + WQ;
+              if (nx < cBlocks) wLoad(f0 + nx * KH * KW, WQ, cBlocks, weightSramBaseAddr + wHalf(nx));
+              else if (wChainNext)
+                wLoad(f0 + nVirtualThread * nFilterinLoop * cBlocks * KH * KW, WQ, cBlocks,
+                      weightSramBaseAddr + wSlotG(filterIdx + 1, 0));
+            }
+          }
         } else if (dw && dw->winW)   //#### JO added (2026-11-24): window-mode weights, KH entries per block
           loadBuffer2D(vtaCmdH, dw->winW, filter_offset / KW, KH, nFilterinLoop, KH, 0, 0, 0, 0, weightSramBaseAddr, 1);
         else if (pr && k2Each)   //#### JO added (2026-12-07): the pair's weights, [kernel][c, c + 1][KH x KW]
@@ -2446,7 +2498,7 @@ void conv_kernel(uint32_t sizeOutTileH,
           gemm_ctx.weight_base_addr_ = weightSramBaseAddr + channelIdx;
           gemm_ctx.wgt_kernel_factor_ = cBlocks;
         } else if (wgtQ > 1) {   //#### JO added (2026-11-30, EVTA_WGT_CHUNK): [kernel][wgtQ channels]
-          gemm_ctx.weight_base_addr_ = weightSramBaseAddr + channelIdx % wgtQ;
+          gemm_ctx.weight_base_addr_ = weightSramBaseAddr + wHalf(channelIdx) + channelIdx % wgtQ;   //#### JO: wHalf (the slot, 2026-12-12)
           gemm_ctx.wgt_kernel_factor_ = wgtQ;
         }
         if (pr) {   //#### JO added (2026-12-07): paired steps
@@ -2522,7 +2574,8 @@ void conv_kernel(uint32_t sizeOutTileH,
     }
 
     //#### JO added (2026-12-12, EVTA_INP2): the extra token back (the LOAD side; it goes with the next LOAD or a NOP)
-    if (inp2) VTADepPop(vtaCmdH, 2, 1);
+    //if (inp2) VTADepPop(vtaCmdH, 2, 1);
+    if (inp2 && !wChainNext) VTADepPop(vtaCmdH, 2, 1);   //#### JO: wChainNext (2026-12-12): the next group keeps it
     //#### JO changed (2026-11-16, EVTA_LOAD_AHEAD): left to the next group's first LOADs unless closeOut
     for (uint32_t threadIdx = 0; closeOut && threadIdx < nVirtualThread; threadIdx++) {
       VTADepPop(vtaCmdH, 2, 1);

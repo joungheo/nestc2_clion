@@ -98,6 +98,12 @@ int main(int argc, char **argv) {
       {7, 7, 512, 64, 3, 1, 1, 2, 7},      // 32 blocks, weights per pair
       {16, 16, 32, 16, 3, 1, 1, 1, 8},     // one output block
       {56, 56, 64, 64, 3, 1, 1, 2, 8, 56}, // #### JO added (2026-12-08): Resnet18 layer1 (vt 2, 8 x 56): nF 1 -> 2 with O2
+      //#### JO added (2026-12-12, EVTA_WGT_PP): Resnet50 layer3 / 4 1 x 1 convs (several groups, weights LOADed in chunks into the
+      //#### two halves of the thread's wgt part in turn)
+      {7, 7, 2048, 512, 1, 0, 1, 2, 7},      // layer4 conv1
+      {7, 7, 512, 2048, 1, 0, 1, 2, 7},      // layer4 conv3
+      {14, 14, 1024, 2048, 1, 0, 2, 2, 7},   // layer4 downsample (stride 2)
+      {14, 14, 1024, 256, 1, 0, 1, 2, 14},   // layer3 conv1
   };
   const int nc = sizeof(cases) / sizeof(cases[0]);
   for (int i = 0; i < nc; i++)
