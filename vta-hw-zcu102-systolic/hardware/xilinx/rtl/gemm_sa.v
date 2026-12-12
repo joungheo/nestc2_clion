@@ -35,7 +35,11 @@ module gemm_sa #(
   parameter PK = 0,                   // #### JO added (2026-12-07, 2b): O2 by DSP packing (needs O2)
   parameter DW2 = 0,                  // #### JO added (2026-12-09): two depthwise channel blocks per step (needs DWU, O2)
   parameter GRQA = 0,                 // #### JO added (2026-12-11): rq round 3 also writes acc (sa_rmw GRQA)
-  parameter UOW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0) + O2
+  //#### JO added (2026-12-12, out pages, docs/resnet50_optimization.md §5.17): OPG = 1 (needs O2): the step's top bit is the out page;
+  //#### it goes into bit DW-1 of the half's address (always 0 before): the out halves are 2 x 2^(DW-1) deep (gemm_2clk_bd), the acc
+  //#### halves ignore that bit, sa_rmw compares without it (OPG)
+  parameter OPG = 0,
+  parameter UOW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0) + O2 + OPG
 ) (
   input  wire                 clk,
   input  wire                 rstn,
@@ -92,15 +96,16 @@ module gemm_sa #(
   wire [PW*N-1:0] arow, drow;
   wire dv, tdw, tdw_e, kp;
   wire top;                                    // #### JO added (2026-12-07, O2)
+  wire tpg;                                    // #### JO added (2026-12-12, OPG)
   wire tdw_e2;                                 // #### JO added (2026-12-07, 2b)
   wire top_e, top_e3;                          // #### JO added (2026-12-09, DW2)
   wire [PR*N-1:0] row_b;                       // #### JO added (2026-12-07, O2): the row of kernel k + 1 (half 1)
 
-  sa_ctrl #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(DWU), .K2(K2), .O2(O2), .PK(PK)) ctrl (
+  sa_ctrl #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(DWU), .K2(K2), .O2(O2), .PK(PK), .OPG(OPG)) ctrl (
     .clk(clk), .rst(rst),
     .s_uop_tdata(s_uop_tdata), .s_uop_tvalid(s_uop_tvalid), .s_uop_tready(s_uop_tready),
     .inp_en(inp_en), .inp_addr(inp_addr), .wgt_en(wgt_en), .wgt_addr(wgt_addr),
-    .arr_flag(flag), .arr_go(go), .arr_dv(dv), .arr_kp(kp), .tag_dw(tdw), .tag_dw_e(tdw_e), .tag_op(top), .tag_dw_e2(tdw_e2), .tag_op_e(top_e), .tag_op_e3(top_e3),
+    .arr_flag(flag), .arr_go(go), .arr_dv(dv), .arr_kp(kp), .tag_dw(tdw), .tag_dw_e(tdw_e), .tag_op(top), .tag_dw_e2(tdw_e2), .tag_op_e(top_e), .tag_op_e3(top_e3), .tag_pg(tpg),
     .tag_valid(tv), .tag_dst(td), .tag_reset(tz), .tag_bias(tb), .tag_src(ts), .tag_rq(trq), .tag_last(tl), .tag_tok(tk), .idle(idle));
 
   generate if (!PK) begin : g_a1   //#### JO (2026-12-07, 2b): not with the packed arrays
@@ -200,12 +205,13 @@ module gemm_sa #(
   endgenerate
 
   //#### JO changed (2026-12-07, O2): the half's address (bit DW-1 cleared) and valid; done / tokens / busy of both
-  wire [DW-1:0] tdm = O2 ? {1'b0, td[DW-2:0]} : td;
+  //wire [DW-1:0] tdm = O2 ? {1'b0, td[DW-2:0]} : td;
+  wire [DW-1:0] tdm = O2 ? {OPG ? tpg : 1'b0, td[DW-2:0]} : td;   //#### JO (2026-12-12, OPG): the out page in bit DW-1
   wire [DW-1:0] tsm = O2 ? {1'b0, ts[DW-2:0]} : ts[DW-1:0];
   wire          tv0 = tv && (!O2 || top || !td[DW-1]);
   wire          done0, rbusy0;
   wire [1:0]    dtok0;
-  sa_rmw #(.N(N), .PW(PR), .DW(DW), .OREG(O2), .GRQA(GRQA)) rmw (   //#### JO: OREG (2026-12-08)
+  sa_rmw #(.N(N), .PW(PR), .DW(DW), .OREG(O2), .GRQA(GRQA), .OPG(OPG)) rmw (   //#### JO: OREG (2026-12-08)
     .clk(clk), .rst(rst), .row(row), .tag_valid(tv0), .tag_dst(tdm), .tag_reset(tz), .tag_bias(tb), .tag_src(tsm), .tag_rq(trq), .tag_last(tl), .tag_tok(tk),
     .acc_rd_en(acc_rd_en), .acc_rd_addr(acc_rd_addr), .acc_rd_data(acc_rd_data),
     .acc_wr_en(acc_wr_en), .acc_wr_addr(acc_wr_addr), .acc_wr_data(acc_wr_data),
@@ -215,7 +221,7 @@ module gemm_sa #(
     if (O2) begin : g_rmw1
       wire done1, rbusy1;
       wire [1:0] dtok1;
-      sa_rmw #(.N(N), .PW(PR), .DW(DW), .OREG(O2), .GRQA(GRQA)) rmw1 (   //#### JO: OREG (2026-12-08)
+      sa_rmw #(.N(N), .PW(PR), .DW(DW), .OREG(O2), .GRQA(GRQA), .OPG(OPG)) rmw1 (   //#### JO: OREG (2026-12-08)
         .clk(clk), .rst(rst), .row(row_b), .tag_valid(tv && (top || td[DW-1])), .tag_dst(tdm), .tag_reset(tz), .tag_bias(tb),
         .tag_src(tsm), .tag_rq(trq), .tag_last(tl), .tag_tok(tk),
         .acc_rd_en(acc1_rd_en), .acc_rd_addr(acc1_rd_addr), .acc_rd_data(acc1_rd_data),

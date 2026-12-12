@@ -274,7 +274,7 @@ void gemm(
   bus_T acc_mem[VTA_ACC_BUFF_DEPTH][ACC_MAT_AXI_RATIO],
   bus_T inp_mem[VTA_INP_BUFF_DEPTH][INP_MAT_AXI_RATIO],
   bus_T wgt_mem[VTA_WGT_BUFF_DEPTH][WGT_MAT_AXI_RATIO],
-  bus_T out_mem[VTA_ACC_BUFF_DEPTH][OUT_MAT_AXI_RATIO]) {
+  bus_T out_mem[VTA_OUT_BUFF_DEPTH][OUT_MAT_AXI_RATIO]) {
 #pragma HLS INLINE
 
   VTAGemInsn insn = *((VTAGemInsn *) &insn_raw);
@@ -506,6 +506,9 @@ bool gemm_sa_issue(
         u[VTA_SA_DW] = insn.dw_win;
         u[VTA_SA_DW + 1] = uop[VTA_UOP_DW_EMIT];
 #endif
+#ifdef VTA_OPG
+        u[VTA_SA_PG] = insn.out_page;   //#### JO added (2026-12-12)
+#endif
         gemm_uop.write(u);
       }
       dst_offset_in += insn.dst_factor_in;
@@ -556,12 +559,21 @@ bool gemm_2clk_issue(insn_T insn_raw, hls::stream<sa_uop_T> &gemm_uop) {
 #endif
   w[B + 27] = ginsn.push_prev_dep;   // g2l, pushed by gemm_sa with the last step
   w[B + 28] = ginsn.push_next_dep;   // g2s
+#ifdef VTA_OPG
+  w[B + 29] = insn.out_page;         //#### JO added (2026-12-12): sa_uexp OPG
+#endif
   if (any) gemm_uop.write(w);
   return any;
 }
 #endif
 
 #ifndef __SYNTHESIS__
+//#### JO added (2026-12-12, VTA_OPG): the out entry of a step: dst on page u[VTA_SA_PG] (+ VTA_ACC_BUFF_DEPTH), else dst
+#ifdef VTA_OPG
+#define SA_OUT_IDX(u, d) ((int) (d) + ((u)[VTA_SA_PG] ? VTA_ACC_BUFF_DEPTH : 0))
+#else
+#define SA_OUT_IDX(u, d) ((int) (d))
+#endif
 //#### JO added: C model of gemm_sa for C simulation: the arithmetic of gemm() for each streamed step, a done per last
 void gemm_sa_csim(
   hls::stream<sa_step_T> &gemm_uop,
@@ -569,7 +581,7 @@ void gemm_sa_csim(
   bus_T acc_mem[VTA_ACC_BUFF_DEPTH][ACC_MAT_AXI_RATIO],
   bus_T inp_mem[VTA_INP_BUFF_DEPTH][INP_MAT_AXI_RATIO],
   bus_T wgt_mem[VTA_WGT_BUFF_DEPTH][WGT_MAT_AXI_RATIO],
-  bus_T out_mem[VTA_ACC_BUFF_DEPTH][OUT_MAT_AXI_RATIO],
+  bus_T out_mem[VTA_OUT_BUFF_DEPTH][OUT_MAT_AXI_RATIO],
   hls::stream<bool> &g2l_dep_queue,
   hls::stream<bool> &g2s_dep_queue) {
 #ifdef VTA_DWU
@@ -605,7 +617,8 @@ void gemm_sa_csim(
                             (ap_int<8>) u.range(VTA_SA_RQ + 15, VTA_SA_RQ + 8), (ap_int<8>) u.range(VTA_SA_RQ + 23, VTA_SA_RQ + 16));
         }
         write_tensor<bus_T, acc_T, acc_idx_T, VTA_BUS_WIDTH, VTA_ACC_WIDTH, VTA_BATCH, VTA_BLOCK_OUT>(d, a, acc_mem);
-        write_tensor<bus_T, out_T, acc_idx_T, VTA_BUS_WIDTH, VTA_OUT_WIDTH, VTA_BATCH, VTA_BLOCK_OUT>(d, o, out_mem);
+        //write_tensor<bus_T, out_T, acc_idx_T, VTA_BUS_WIDTH, VTA_OUT_WIDTH, VTA_BATCH, VTA_BLOCK_OUT>(d, o, out_mem);
+        write_tensor<bus_T, out_T, int, VTA_BUS_WIDTH, VTA_OUT_WIDTH, VTA_BATCH, VTA_BLOCK_OUT>(SA_OUT_IDX(u, d), o, out_mem);
       }
       if (u[VTA_SA_UOP_B + 3]) g2l_dep_queue.write(1);
       if (u[VTA_SA_UOP_B + 4]) g2s_dep_queue.write(1);
@@ -672,7 +685,8 @@ void gemm_sa_csim(
       }
     }
     write_tensor<bus_T, acc_T, acc_idx_T, VTA_BUS_WIDTH, VTA_ACC_WIDTH, VTA_BATCH, VTA_BLOCK_OUT>(dst_idx, a_tensor, acc_mem);
-    write_tensor<bus_T, out_T, acc_idx_T, VTA_BUS_WIDTH, VTA_OUT_WIDTH, VTA_BATCH, VTA_BLOCK_OUT>(dst_idx, o_tensor, out_mem);
+    //write_tensor<bus_T, out_T, acc_idx_T, VTA_BUS_WIDTH, VTA_OUT_WIDTH, VTA_BATCH, VTA_BLOCK_OUT>(dst_idx, o_tensor, out_mem);
+    write_tensor<bus_T, out_T, int, VTA_BUS_WIDTH, VTA_OUT_WIDTH, VTA_BATCH, VTA_BLOCK_OUT>(SA_OUT_IDX(u, dst_idx), o_tensor, out_mem);
 #ifdef VTA_SA_MX
     }
 #endif
@@ -836,7 +850,7 @@ void alu(
   bus_T acc_mem[VTA_ACC_BUFF_DEPTH][ACC_MAT_AXI_RATIO],
   bus_T inp_mem[VTA_INP_BUFF_DEPTH][INP_MAT_AXI_RATIO],
   bus_T wgt_mem[VTA_WGT_BUFF_DEPTH][WGT_MAT_AXI_RATIO],
-  bus_T out_mem[VTA_ACC_BUFF_DEPTH][OUT_MAT_AXI_RATIO]) {
+  bus_T out_mem[VTA_OUT_BUFF_DEPTH][OUT_MAT_AXI_RATIO]) {
 #pragma HLS INLINE
 
   VTAAluInsn insn = *((VTAAluInsn *) &insn_raw);
@@ -1242,7 +1256,7 @@ void compute(
   hls::stream<bool> &g2s_dep_queue,
   bus_T inp_mem[VTA_INP_BUFF_DEPTH][INP_MAT_AXI_RATIO],
   bus_T wgt_mem[VTA_WGT_BUFF_DEPTH][WGT_MAT_AXI_RATIO],
-  bus_T out_mem[VTA_ACC_BUFF_DEPTH][OUT_MAT_AXI_RATIO]
+  bus_T out_mem[VTA_OUT_BUFF_DEPTH][OUT_MAT_AXI_RATIO]
 #ifdef VTA_SYSTOLIC
   , bus_T acc_mem[VTA_ACC_BUFF_DEPTH][ACC_MAT_AXI_RATIO],
   hls::stream<sa_uop_T> &gemm_uop,
@@ -1460,6 +1474,9 @@ PRAGMA_HLS(HLS RESOURCE variable = acc_mem core = RAM_T2P_BRAM latency = VTA_ACC
         d.rq_round = w.range(B + 4, B + 3); d.rq_shift = w.range(B + 9, B + 5);
         d.rq_lo = (ap_int<8>) w.range(B + 17, B + 10); d.rq_hi = (ap_int<8>) w.range(B + 25, B + 18);
         d.dw_win = w[B + 26]; d.push_prev_dep = w[B + 27]; d.push_next_dep = w[B + 28];
+#ifdef VTA_OPG
+        d.out_page = w[B + 29];   //#### JO added (2026-12-12)
+#endif
         gemm_sa_issue(r, uop_ext, steps);
       }
       gemm_sa_csim(steps, gemm_done, acc_mem, inp_mem, wgt_mem, out_mem, g2l_dep_queue, g2s_dep_queue);
@@ -1533,7 +1550,7 @@ void store(
   hls::stream<insn_T> &store_queue,
   hls::stream<bool> &g2s_dep_queue,
   hls::stream<bool> &s2g_dep_queue,
-  bus_T out_mem[VTA_ACC_BUFF_DEPTH][OUT_MAT_AXI_RATIO]) {
+  bus_T out_mem[VTA_OUT_BUFF_DEPTH][OUT_MAT_AXI_RATIO]) {
 #pragma HLS INTERFACE m_axi port = outputs offset = slave bundle = data_port
 #pragma HLS INTERFACE axis port = store_queue
 #pragma HLS INTERFACE axis port = g2s_dep_queue
@@ -1622,7 +1639,7 @@ void vta(
   // Instantiate memories
   bus_T inp_mem[VTA_INP_BUFF_DEPTH][INP_MAT_AXI_RATIO];
   bus_T wgt_mem[VTA_WGT_BUFF_DEPTH][WGT_MAT_AXI_RATIO];
-  bus_T out_mem[VTA_ACC_BUFF_DEPTH][OUT_MAT_AXI_RATIO];
+  bus_T out_mem[VTA_OUT_BUFF_DEPTH][OUT_MAT_AXI_RATIO];
 #ifdef VTA_SYSTOLIC
   //#### JO added (systolic Phase D): acc_mem and the gemm_sa streams live outside compute
   static bus_T acc_mem[VTA_ACC_BUFF_DEPTH][ACC_MAT_AXI_RATIO];

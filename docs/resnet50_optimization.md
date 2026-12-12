@@ -753,6 +753,196 @@ EVTA가 97 %다. CPU에 남은 것은 avgpool과 invalidate 정도였다.
   - 장 끝 STORE와 다음 장 시작을 겹쳐 얻을 수 있는 것은 이 안이다.
   - 장의 마지막 STORE는 fc 출력 1,000 byte다. layer4 conv3의 STORE는 avgpool이 읽어야 해서 겹칠 수 없다.
 
+### 5.15 STORE와 weight LOAD의 상한, GEMM에 남은 것 (12-12)
+
+§5.14 뒤 Resnet50Tv의 남은 몫(STORE 2.21, weight 1.28, GEMM 7.97 대 이론 7.19 ms)을 시간만 재는 스위치로 다시 쟀다. 두 스위치 모두 결과는 틀린다.
+- `EVTA_TIME_STORE_NOWAIT=1`: group의 STORE 뒤 compute가 그 STORE를 기다리지 않는다. run의 마지막 STORE만 기다린다.
+  - 지금은 STORE 바로 뒤에 compute가 그 token을 받는다(`conv_kernel` 끝 `VTADepPush(3, 2)` / `VTADepPop(3, 2)`). 다음 group의 GEMM이 STORE가 읽는 acc / out 자리에 쓰기 때문이다.
+  - 그래서 STORE가 다음 group의 GEMM과 겹치지 않는다. 이 스위치는 acc / out을 두 벌로 번갈아 쓸 때의 상한이다.
+- `EVTA_TIME_INP2_ANY=1`: weight를 블록마다 같은 자리에 올리는 conv에도 §5.14의 token을 준다. weight를 두 벌로 번갈아 쓸 때의 상한이다.
+
+**1장 ms(`_sr` 판, `EVTA_INP2=1`, `THROUGHPUT 1`, 번갈아 2번 평균):**
+
+| 모델 | 지금 | STORE 안 기다림 | weight 두 벌 | 둘 다 |
+|---|---|---|---|---|
+| Resnet50Tv | 13.48 | **11.89** | 13.48 | 11.84 |
+| Resnet50 | 13.44 | **11.80** | 13.44 | 11.81 |
+| MobileNetV2Tf | 5.72 | **4.87** | 5.71 | 4.88 |
+| Resnet18 | 5.23 | **4.99** | 5.24 | 4.99 |
+
+**Resnet50Tv 층별 run 합(ms):**
+
+| 층 | 지금 | STORE 안 기다림 | weight 두 벌 |
+|---|---|---|---|
+| conv0 + maxpool | 1.24 | 1.20 | 1.24 |
+| conv1(1×1 축소) | 2.81 | 2.56 | 2.81 |
+| conv2(3×3) | 3.94 | 3.80 | 3.94 |
+| conv3(1×1 확장) | 3.59 | **2.61** | 3.59 |
+| downsample | 1.43 | 1.20 | 1.43 |
+| avgpool + fc | 0.40 | 0.40 | 0.40 |
+| 합 | 13.40 | **11.76** | 13.40 |
+
+- **STORE의 상한은 −1.6 ms다.** 가장 큰 것은 layer1 conv3 / downsample(출력 0.8 MB, `_sr`이면 residual 0.8 MB도 읽음)로, 하나에 0.31–0.34 → 0.17–0.22 ms다. 다 얻으면 DPU S(12.51 ms)보다 빠르다.
+- **weight는 두 벌로 해도 그대로다.** weight가 드러나는 것은 기다림이 아니라 대역 때문이다. layer4의 1×1 / 3×3 conv는 run마다 1–2.4 MB를 읽고, GEMM은 0.09–0.2 ms다.
+- **fc는 run 0.32 ms 가운데 GEMM이 0.014 ms다.** 나머지는 weight 2 MB LOAD다. `EVTA_MEMEXP`가 fc의 LOAD는 줄이지 않아 §5.14 표의 weight 몫에는 들지 않았다.
+
+**GEMM 7.97 ms(이론 7.19)와 GEMM 밖 고정 시간:**
+
+| 층 | 이론 | GEMM step | 차이 | 고정<br>(전송을 뺀 run − GEMM − ALU) |
+|---|---|---|---|---|
+| conv0 + maxpool | 0.27 | 0.45 | 0.18 | 0.44 |
+| conv1 | 1.63 | 1.74 | 0.11 | 0.20 |
+| conv2 | 3.22 | 3.30 | 0.08 | 0.19 |
+| conv3 | 1.43 | 1.74 | **0.31** | 0.28 |
+| downsample | 0.63 | 0.71 | 0.08 | 0.09 |
+| avgpool + fc | 0 | 0.04 | 0.03 | 0.32(fc weight) |
+
+- 이론 = MAC / (1,024 MAC × GEMM 560.5 MHz). GEMM step은 하드웨어가 센 GEMM 반복(reset 포함)이다.
+- **차이의 대부분은 bias reset step이다.** 출력 픽셀 × 출력 블록 짝마다 한 step이다. 입력 블록 짝 수가 적은 conv일수록 비율이 크다.
+  - conv3의 입력이 64 / 128 / 256 / 512채널이면 GEMM의 1/2, 1/4, 1/8, 1/16이다.
+  - 모델 전체로 약 0.5 ms다.
+- conv0은 48채널(블록 3개)이라 K2 짝이 하나 남는다. 짝 하나 + 홑 하나가 되어 step이 1.5배 든다.
+
+### 5.16 STORE와 다음 group의 GEMM 겹치기: acc ping-pong (`EVTA_ST_PP`, 12-12)
+
+§5.15의 STORE 상한(−1.6 ms)을 vtalib만으로 얻는다. 하드웨어와 bitstream(`_sr` 판)은 그대로다.
+
+**무엇을 바꿨나(`conv_kernel`)**
+- **전:** group(출력 채널 묶음)의 STORE가 끝나야 다음 group의 첫 compute 명령이 시작한다.
+  - 다음 group의 reset / GEMM은 STORE가 읽는 acc / out 자리에 쓴다.
+  - 그래서 STORE 바로 뒤에서 store → compute token을 받았다.
+- **후:** 각 thread의 acc 몫을 반으로 나누고, 이어지는 group이 두 반쪽을 번갈아 쓴다(`accBase`).
+  - group 하나는 자기 반쪽만 쓴다. 따라서 바로 앞 group의 STORE와 겹쳐 돌 수 있다.
+  - token은 같은 반쪽을 다시 쓰는 group, 곧 두 group 뒤의 시작에서 받는다(`gAhead.st`: 아직 받지 않은 token의 수와 반쪽).
+  - run 끝에서는 남은 token을 모두 받는다. 그래서 run 경계(`EVTA_CHAIN`)는 전과 같다.
+  - bias를 tile 사이에 남겨 두는 기록(`EVTA_BIAS_KEEP`)은 반쪽마다 따로 둔다.
+- **대가:** 반쪽에 들어가는 kernel 수(nF)가 줄 수 있다. 그러면 group이 늘어 입력 tile을 더 자주 LOAD한다.
+
+**어느 conv에 켜나(`EVTA_ST_PP`, 기본 1)**
+
+| 값 | 켜는 conv |
+|---|---|
+| 0 | 없음(전과 같음) |
+| 1 | 1×1 conv 가운데<br>반쪽에서도 nF가 그대로인 것(공짜)<br>또는 KN ≥ 4 C(nF가 줄어도) |
+| 2 | 1과 같은 규칙, 3×3 conv도 |
+| 3 | 모든 일반 conv, 늘 |
+
+- 모든 값에서 depthwise, conv + pool, residual을 inp에 둔 epilogue, 출력 표(LUT)는 빼고, `EVTA_LOAD_AHEAD`가 꺼져도 끈다.
+- 처음에는 "1×1, KN ≥ 2 C"로 시작했다. 층별로 재 보니 규칙을 바꿔야 했다.
+  - layer3 downsample(512 → 1024)은 nF가 반이 되어 0.35 → 0.39 ms로 느려졌다.
+  - layer1·2 conv1(KN < C)은 nF가 그대로여서 0.20 → 0.17 ms로 빨라졌다.
+- 그래서 지금 규칙("공짜 또는 KN ≥ 4 C")이 되었다.
+
+**1장 ms(`_sr` 판, `THROUGHPUT 1`, 번갈아 2번 평균):**
+
+| 모델 | 끔(0) | **1(기본)** | 2 | 3 | §5.15 상한 |
+|---|---|---|---|---|---|
+| Resnet50Tv | 13.49 | **12.27** | 12.27 | 12.42 | 11.89 |
+| Resnet50 | 13.46 | **12.21** | 12.21 | 12.34 | 11.80 |
+| MobileNetV2Tf | 5.71 | **5.35** | 5.34 | 5.34 | 4.87 |
+| Resnet18 | 5.23 | 5.22 | 5.22 | 5.25 | 4.99 |
+| VGG16 CIFAR-10 | 2.01 | 2.01 | 2.01 | 2.00 | – |
+| DeiT-tiny | 68.25 | 67.83 | 67.52 | 67.58 | – |
+
+- Resnet50Tv 12.27 ms는 DPU S(12.51 ms, 같은 2,048 MAC)보다 빠르다. 상한 −1.6 ms 가운데 −1.22 ms를 얻었다.
+- 출력은 그대로다. 7개 모델의 conv dump가 1과 2 모두 0과 같았고, Resnet50Tv / Resnet18 / Resnet50 / MobileNetV2Tf 300장 출력 hash도 같았다.
+  - 그래서 정확도 표는 §5.14와 같다.
+  - PC 시뮬레이터 `k2_conv_test`(O2 끔 / 켬)도 결과가 같고, 남은 token은 0이다.
+
+**Resnet50Tv 층별 run 합(ms, `EVTA_REPLAY_LOG=2`):**
+
+| 층 | 끔 | 1(기본) | 3 | STORE 안 기다림<br>(§5.15 상한) |
+|---|---|---|---|---|
+| conv0 + maxpool | 1.24 | 1.24 | 1.24 | 1.20 |
+| conv1(1×1 축소) | 2.81 | **2.62** | 2.68 | 2.56 |
+| conv2(3×3) | 3.94 | 3.94 | 3.99 | 3.80 |
+| conv3(1×1 확장) | 3.59 | **2.76** | 2.76 | 2.61 |
+| downsample | 1.43 | **1.24** | 1.28 | 1.20 |
+| avgpool + fc | 0.40 | 0.40 | 0.40 | 0.40 |
+| 합 | 13.41 | **12.19** | 12.34 | 11.76 |
+
+- **가장 큰 몫은 layer1·2 conv3 / downsample이다.** 하나에 0.31–0.34 → 0.17–0.22, 0.21 → 0.14 ms다.
+- **3으로 3×3 conv까지 켜면 느려진다.** layer3 conv2가 0.234 → 0.243 ms가 된다. nF가 반이 되어 입력을 두 번 LOAD하는데, 이 conv는 GEMM에 묶여 있어 STORE를 겹쳐도 얻는 것이 적다.
+- **상한까지 남은 것은 0.43 ms다.** conv2가 0.14, conv3가 0.15, conv1이 0.06이다.
+  - conv2와 layer3·4는 nF를 줄이지 않고 겹쳐야 한다.
+  - 그러려면 하드웨어 쪽이 필요하다. 하나는 out 버퍼를 두 벌로 하거나 STORE가 읽을 out 주소에 offset을 주는 것이다.
+  - 다른 하나는 §5.15의 bias reset을 첫 GEMM에 합쳐 acc를 덜 쓰는 것이다.
+
+### 5.17 out 버퍼를 두 page로: 3×3 conv도 STORE와 겹치기 (`OPG=1`, `_opg`, `EVTA_OUT_PAGE`, 12-12)
+
+§5.16의 acc ping-pong은 nF(group 하나의 kernel 수)를 반으로 줄여야 해서 3×3 conv와 layer3·4에서는 쓰지 못했다. out 버퍼를 두 배로 키워, acc는 그대로 두고 out만 두 page로 번갈아 쓴다.
+
+**왜 나누기가 아니라 두 배인가**
+- 지금 하드웨어는 out 주소가 acc 주소와 같다(`out_mem[VTA_ACC_BUFF_DEPTH]`, GEMM이 acc[dst]에 쓸 때 int8을 out[dst]에도 씀).
+- 지금 out을 둘로 나누면 group 하나가 쓰는 acc도 반이 된다. §5.16과 같아 얻는 것이 없다.
+- STORE는 out만 읽고 acc는 읽지 않는다. 그래서 out만 두 벌이면, 다음 group이 acc 전체를 써도 앞 group의 STORE와 부딪치지 않는다.
+- 판 이름의 버퍼 크기(`16_16_19_18` = uop / inp / wgt / acc)에는 out이 없다. out 깊이는 acc 깊이를 따른다. 그래서 두 배는 `_opg`로 표시한다.
+
+**바꾼 것**
+
+| 자리 | 내용 |
+|---|---|
+| ISA | `VTAGemInsn.out_page`(pad 비트 하나): 이 명령의 int8을 out entry dst + page × 4096에 씀 |
+| HLS compute(`vta.cc`, `VTA_OPG`) | GEMM 명령 word에 out_page를 실어 `gemm_2clka`로 보냄. ALU는 그대로 page 0에 씀 |
+| RTL | `sa_uexp`(명령 → step 맨 위 비트) → `sa_ctrl`(FIFO, tag) → `gemm_sa`: O2에서 늘 0이던 반쪽 주소 비트 DW-1에 page. `sa_rmw`의 forwarding 비교는 그 비트를 뺌 |
+| out 메모리(`gemm_2clk_bd`) | 반쪽마다 2048 → 4096 entry, 쓰기는 {page, row}, STORE 읽기는 entry 주소 비트 12(byte 주소 비트 16)로 page. BRAM 287 → 303 |
+| 빌드 | Makefile `OPG=1`(O2 필요), HLS IP 이름 `_2clka9_opg` |
+| vtalib(`conv_kernel`) | `evtaOutPage()`(판 이름 `_opg`, 시뮬레이터는 늘, `EVTA_OUT_PAGE=0|1`). group마다 `VTASetOutPage(par)`, STORE는 `+ par × 4096`. acc와 `EVTA_BIAS_KEEP` 기록은 나누지 않음 |
+
+- **어느 conv에:** `EVTA_ST_PP`가 켜는 조건(depthwise, conv + pool, residual을 inp에 둔 epilogue, 출력 표가 아님)에 더해, group 안에서 ALU가 out을 쓰지 않는 conv다.
+  - requantize를 GEMM이 하고(rq), bias를 bias reset으로 넣고, epilogue(`res`)가 없어야 한다.
+  - 그러면 1×1과 3×3을 가리지 않고 모든 plain conv에 쓴다. `_sr` 판의 residual conv(STORE가 더함)도 들어간다.
+  - 다른 conv는 §5.16의 acc ping-pong 규칙을 그대로 쓴다.
+- **token:** §5.16과 같다. group 시작에서 같은 page를 쓰는 STORE까지의 token을 받는다. 남은 STORE가 다른 방식(acc 반쪽)이면 부딪친다고 보고 받는다(`StPend.opg`).
+- **막는 장치:** page 1이 켜진 채 ALU 명령을 넣으면 vtalib이 멈춘다(abort). ALU는 page 0에만 쓰기 때문이다.
+
+**검증**
+- **RTL 시험(`rtl/tb/run_g2sys.sh`, `OPG=1`):** HLS compute RTL + `gemm_2clk_bd`를 C 모델과 견준다.
+  - GEMM마다 page를 무작위로 주고, STORE 포트로 두 page 8192 entry를 모두 읽는다.
+  - 4 seed가 PASS다. page 1에도 entry 1,900–2,150개가 0이 아니다.
+  - `OPG=0`(기존 IP) 2 seed도 PASS다.
+- **PC 시뮬레이터(`k2_conv_test`, `EVTA_REQUANT=1 EVTA_BIAS_RESET=1`):** page 방식 run 45개. `EVTA_ST_PP=0`, page 끔 / 켬, O2 / K2 끔, `EVTA_BIAS_KEEP=0`이 모두 같은 hash이고 남은 token은 0이다.
+- **보드:**
+  - 7개 모델 conv dump 1,267개가 `_sr` 판과 같다. 같은 판에서 page 끔 / 켬도 같다.
+  - Resnet50Tv / Resnet18 / Resnet50 / MobileNetV2Tf 300장 출력 hash가 `_sr` 판과 같다.
+  - 출력이 같아 top-1은 그대로다(Resnet50Tv val 10,000장 75.50 %).
+
+**빌드:**
+- `_sr` 판과 같은 옵션 + `OPG=1`로 전체 배치했다. EVTA 클럭은 맞았고, GEMM 클럭은 WNS −0.101 ns였다.
+- `g2a_retime.tcl`로 MMCM 81.125 → 76.125(EVTA 378.2 / GEMM 543.8 MHz)로 낮췄다. `_sr` 판(390.0 / 560.5)보다 3.0 % 낮다.
+- gsr 배선에서 incremental로도 배치했다(cell 83 % 재사용). 배선 중 WNS가 −0.397 ns에서 멈춰 버렸다.
+- 판: `..._2clka9_opg_dma2_w2i_st1_sr_378mhz_g544_bn_k2_o2pkh_grqa_rq.bin`(12-12부터 single `SYS_BIN`). 보드 archive는 `bit/evta_single_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_378MHz_g544_261212/`다.
+
+**1장 ms(`THROUGHPUT 1`, 번갈아 2번 평균):**
+
+| 모델 | `_sr` 판<br>390.0 / 560.5 MHz<br>acc ping-pong | `_opg` 판<br>378.2 / 543.8 MHz<br>page 끔 | `_opg` 판<br>378.2 / 543.8 MHz<br>**page 켬** | `_sr` 판 대비<br>% |
+|---|---|---|---|---|
+| Resnet50Tv | 12.27 | 12.52 | **12.13** | −1.1 |
+| Resnet50 | 12.21 | 12.46 | **12.09** | −1.0 |
+| Resnet18 | 5.22 | 5.33 | **5.14** | −1.5 |
+| MobileNetV2Tf | 5.35 | 5.46 | **5.24** | −2.0 |
+| VGG16 CIFAR-10 | 2.01 | 2.02 | 2.01 | +0.2 |
+| DeiT-tiny | 67.66 | 67.77 | 67.46 | −0.3 |
+
+- 같은 판에서 page를 켜면 Resnet50Tv가 3.1 %, MobileNetV2Tf가 3.9 % 빨라진다. 클럭이 3 % 낮아진 것을 빼면 `_sr` 판보다 1–2 % 빠르다.
+- Resnet50Tv 12.13 ms는 DPU S(12.51 ms, 같은 2,048 MAC)보다 0.38 ms 빠르다.
+
+**Resnet50Tv 층별 run 합(ms, `_opg` 판, `EVTA_REPLAY_LOG=2`):**
+
+| 층 | page 끔 | page 켬 | STORE 안 기다림<br>(상한) |
+|---|---|---|---|
+| conv0 + maxpool | 1.27 | 1.27 | 1.23 |
+| conv1(1×1 축소) | 2.68 | 2.62 | 2.62 |
+| conv2(3×3) | 4.03 | **3.89** | 3.89 |
+| conv3(1×1 확장) | 2.80 | 2.65 | 2.65 |
+| downsample | 1.26 | 1.22 | 1.22 |
+| avgpool + fc | 0.41 | 0.41 | 0.41 |
+| 합 | 12.44 | **12.05** | 12.01 |
+
+- **STORE 상한을 거의 다 얻었다.** 상한과의 차이는 0.04 ms(conv0 + maxpool, pool이 있어 빠짐)다.
+- §5.16에서 얻지 못한 conv2(3×3)도 상한에 닿았다. layer1의 conv2가 하나에 0.269 → 0.240 ms다.
+- **남은 것은 클럭이다.** 같은 클럭이었다면 약 11.77 ms다. 배치를 다시 해서 390 / 560 MHz를 되찾는 것이 다음 일이다.
+
 ## 6. EVTA 4개 처리량의 변화
 
 EVTA 4개에 bundle copy 4개를 동시에 돌린다(OMP 1, copy마다 CPU 1코어). multi4에는 32 × 16 / 32 × 32 GEMM을 넣지 못했다. K2 / 2b EVTA 하나가 DSP 589개인데, 이 보드는 고장 난 row Y219 아래에 DSP 1,044개, 위에 1,440개뿐이다.

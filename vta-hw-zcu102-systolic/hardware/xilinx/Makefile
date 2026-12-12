@@ -175,7 +175,9 @@ endif
 endif
 #IP_NAME := $(CONF)$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(MEM_OREG)),_oreg)$(if $(filter 1,$(SYSTOLIC)),_sa)$(if $(filter 1,$(ALUX)),_alux$(if $(filter 1,$(ALUX_STEP1)),1))$(if $(filter 1,$(ALUX_NOIMM)),_ni)$(if $(filter 1,$(ALUMUL)),_amul)$(if $(filter 1,$(ALUBC)),_bc)$(if $(filter 1,$(DWU)),_dw)
 #IP_NAME := $(CONF)$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(MEM_OREG)),_oreg)$(if $(filter 1,$(SYSTOLIC)),_sa)$(if $(filter 1,$(ALUX)),_alux$(if $(filter 1,$(ALUX_STEP1)),1))$(if $(filter 1,$(ALUX_NOIMM)),_ni)$(if $(filter 1,$(ALUMUL)),_amul)$(if $(filter 1,$(ALUBC)),_bc)$(if $(filter 1,$(DWU)),_dw)$(if $(filter p2c2,$(GEMM)),_p2c2)$(if $(filter 2clk,$(GEMM)),_2clk)$(if $(filter 2clka,$(GEMM)),_2clka$(ACCLAT))
-IP_NAME := $(CONF)$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(MEM_OREG)),_oreg)$(if $(filter 1,$(SYSTOLIC)),_sa)$(if $(filter 1,$(ALUX)),_alux$(if $(filter 1,$(ALUX_STEP1)),1))$(if $(filter 1,$(ALUX_NOIMM)),_ni)$(if $(filter 1,$(ALUMUL)),_amul)$(if $(filter 1,$(ALUBC)),_bc)$(if $(filter 1,$(DWU)),_dw)$(if $(filter 1,$(RQACC)),_rqa)$(if $(filter p2c2,$(GEMM)),_p2c2)$(if $(filter 2clk,$(GEMM)),_2clk)$(if $(filter 2clka,$(GEMM)),_2clka$(ACCLAT))
+#IP_NAME := $(CONF)$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(MEM_OREG)),_oreg)$(if $(filter 1,$(SYSTOLIC)),_sa)$(if $(filter 1,$(ALUX)),_alux$(if $(filter 1,$(ALUX_STEP1)),1))$(if $(filter 1,$(ALUX_NOIMM)),_ni)$(if $(filter 1,$(ALUMUL)),_amul)$(if $(filter 1,$(ALUBC)),_bc)$(if $(filter 1,$(DWU)),_dw)$(if $(filter 1,$(RQACC)),_rqa)$(if $(filter p2c2,$(GEMM)),_p2c2)$(if $(filter 2clk,$(GEMM)),_2clk)$(if $(filter 2clka,$(GEMM)),_2clka$(ACCLAT))
+#### JO changed (2026-12-12): + _opg (OPG, the HLS IP sends out_page) after _2clka<LH>
+IP_NAME := $(CONF)$(if $(filter 1,$(PROFILE)),_prof)$(if $(filter 1,$(MEM_OREG)),_oreg)$(if $(filter 1,$(SYSTOLIC)),_sa)$(if $(filter 1,$(ALUX)),_alux$(if $(filter 1,$(ALUX_STEP1)),1))$(if $(filter 1,$(ALUX_NOIMM)),_ni)$(if $(filter 1,$(ALUMUL)),_amul)$(if $(filter 1,$(ALUBC)),_bc)$(if $(filter 1,$(DWU)),_dw)$(if $(filter 1,$(RQACC)),_rqa)$(if $(filter p2c2,$(GEMM)),_p2c2)$(if $(filter 2clk,$(GEMM)),_2clk)$(if $(filter 2clka,$(GEMM)),_2clka$(ACCLAT))$(if $(filter 1,$(OPG)),_opg)
 #### JO changed (2026-10-28, systolic D8): IMPL_STRATEGY=<Vivado impl strategy>, BUILD_TAG=<suffix of the vivado dir>
 #BUILD_NAME := $(IP_NAME)$(if $(FREQ),_$(FREQ)mhz)
 IMPL_STRATEGY ?=
@@ -236,6 +238,15 @@ else ifeq ($(STRES),1)
 $(error STRES=1 needs DMA=2)
 endif
 export VTA_STORE_RES := $(if $(filter 1,$(STRES)),1,0)
+#### JO added (2026-12-12, docs/resnet50_optimization.md §5.17): OPG=1 -> two out pages: VTAGemInsn out_page (the HLS IP sends it,
+#### vta.cc VTA_OPG) -> sa_uexp / sa_ctrl / gemm_sa: the GEMM's out writes at entry + page x 2^DW, the out halves of gemm_2clk_bd
+#### twice as deep (vtalib-systolic evtaOutPage: the STOREs of a group read its page while the next group writes the other one),
+#### "_opg" after "_2clka<LH>"; needs O2=1
+OPG ?= 0
+ifeq ($(OPG)$(O2),10)
+$(error OPG=1 needs O2=1)
+endif
+export VTA_OPG := $(if $(filter 1,$(OPG)),1,0)
 export VTA_SA_MX := $(if $(filter p2c2,$(GEMM)),1,0)
 export VTA_GEMM_2CLK := $(if $(filter 2clk 2clka,$(GEMM)),1,0)
 export VTA_GEMM_ASYNC := $(if $(filter 2clka,$(GEMM)),1,0)

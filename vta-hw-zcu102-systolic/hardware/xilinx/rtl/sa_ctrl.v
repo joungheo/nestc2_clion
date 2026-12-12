@@ -35,7 +35,10 @@ module sa_ctrl #(
   parameter K2 = 0,                     // #### JO added (2026-12-07): 32 x 16 (input block pairs)
   parameter O2 = 0,                     // #### JO added (2026-12-07): 32 x 32 (output block pairs; needs K2)
   parameter PK = 0,                     // #### JO added (2026-12-07, 2b): O2 by DSP packing (gemm_sa: the row one cycle later)
-  parameter UOW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0) + O2
+  //#### JO added (2026-12-12, out pages, docs/resnet50_optimization.md §5.17): OPG = 1: the step's top bit = the out page, carried
+  //#### to tag_pg (gemm_sa: out write address bit DW-1)
+  parameter OPG = 0,
+  parameter UOW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0) + O2 + OPG
 ) (
   input  wire                 clk,
   input  wire                 rst,
@@ -69,6 +72,7 @@ module sa_ctrl #(
   output wire                 tag_dw_e2,      // #### JO added (2026-12-07, 2b): tag_dw two cycles early (a replicated select register)
   output wire                 tag_op_e,       // #### JO added (2026-12-09, DW2): tag_op one cycle early (O2 without PK: the half-1 dw row)
   output wire                 tag_op_e3,      // #### JO added (2026-12-09, DW2): tag_op three cycles early (2b: a replicated select register)
+  output wire                 tag_pg,         // #### JO added (2026-12-12, OPG): the out page of the step (0 without OPG)
   output wire                 idle           // nothing queued or in the array
 );
   //#### JO changed (2026-11-04): + bias
@@ -77,7 +81,9 @@ module sa_ctrl #(
   //#### JO changed (2026-11-04): + rq on top; UB0 = the entry without it
   localparam UB0 = DW + SW + WW + 5;
   //localparam UW = UB0 + 24;                  // FIFO entry: {rq, bias, g2s, g2l, last, reset, wgt, src, dst}
-  localparam UW = UB0 + 26;                  // #### JO (2026-11-24): {emit, dw, rq, bias, g2s, g2l, last, reset, wgt, src, dst}
+  //localparam UW = UB0 + 26;                  // #### JO (2026-11-24): {emit, dw, rq, bias, g2s, g2l, last, reset, wgt, src, dst}
+  localparam UW = UB0 + 26 + OPG;            // #### JO (2026-12-12): {[pg,] emit, dw, rq, bias, g2s, g2l, last, reset, wgt, src, dst}
+  localparam UOB = UOW - OPG;                // #### JO (2026-12-12): the step without the page bit
   //localparam TD = L_RD + 33;                 // issue presented -> RMW
   //localparam TD = L_RD + 33 + K2;            // issue presented -> RMW (#### JO 2026-12-07: + the K2 row adder)
   localparam TD = L_RD + 33 + K2 + PK;       // #### JO (2026-12-07, 2b): + the packed arrays' lane split
@@ -113,7 +119,8 @@ module sa_ctrl #(
   wire [1:0]    in_dwe   = DWU ? s_uop_tdata[DW+SW+WW+31:DW+SW+WW+30] : 2'b00;   // {emit, dw}
   //wire          in_newrun = !have_prev || in_wgt != prev_wgt || in_first;
   wire [WW-1:0] in_wgt2  = K2 ? s_uop_tdata[(DW+SW+WW+32) % UOW +: WW] : {WW{1'b0}};   // #### JO added (2026-12-07)
-  wire          in_op    = O2 ? s_uop_tdata[UOW-1] : 1'b0;                                  // #### JO added (2026-12-07)
+  wire          in_op    = O2 ? s_uop_tdata[UOB-1] : 1'b0;                                  // #### JO added (2026-12-07) (UOB: 2026-12-12)
+  wire          in_pg    = OPG ? s_uop_tdata[UOW-1] : 1'b0;                                 // #### JO added (2026-12-12, OPG)
   //wire          in_newrun = !have_prev || in_wgt != prev_wgt || in_first || (K2 && in_wgt2 != prev_wgt2);
   wire          in_newrun = !have_prev || in_wgt != prev_wgt || in_first || (K2 && in_wgt2 != prev_wgt2) || (O2 && in_op != prev_op);
   //assign s_uop_tready = !rst && !f_full && !(in_newrun && q_full);
@@ -136,6 +143,7 @@ module sa_ctrl #(
   wire [23:0]   h_rq     = head[UB0+23:UB0];
   wire          h_dw     = head[UB0+24];
   wire          h_emit   = head[UB0+25];
+  wire          h_pg     = OPG ? head[UB0+26] : 1'b0;   // #### JO added (2026-12-12, OPG)
   wire          h_wr     = !h_dw || h_emit;   // the step writes acc
   wire          h_bias   = head[UB0-1];
   wire [1:0]    h_tok    = head[UB0-2:UB0-3];
@@ -167,7 +175,9 @@ module sa_ctrl #(
     end else begin
       if (enq) begin
         //fifo[wp[FD-1:0]] <= {in_newrun, in_dwe, in_rq, in_bias, in_tok, s_uop_tdata[DW+SW+WW+1:0]};
-        fifo[wp[FD-1:0]] <= {in_newrun, s_uop_tdata[UOW-1 -: KX], in_dwe, in_rq, in_bias, in_tok, s_uop_tdata[DW+SW+WW+1:0]};
+        //fifo[wp[FD-1:0]] <= {in_newrun, s_uop_tdata[UOW-1 -: KX], in_dwe, in_rq, in_bias, in_tok, s_uop_tdata[DW+SW+WW+1:0]};
+        if (OPG) fifo[wp[FD-1:0]] <= {in_newrun, s_uop_tdata[UOB-1 -: KX], in_pg, in_dwe, in_rq, in_bias, in_tok, s_uop_tdata[DW+SW+WW+1:0]};
+        else     fifo[wp[FD-1:0]] <= {in_newrun, s_uop_tdata[UOB-1 -: KX], in_dwe, in_rq, in_bias, in_tok, s_uop_tdata[DW+SW+WW+1:0]};
         wp <= wp + 1'b1;
         prev_wgt <= in_wgt; prev_wgt2 <= in_wgt2; prev_op <= in_op; have_prev <= 1'b1;
         if (in_newrun) begin runq[qw[RD-1:0]] <= in_wgt; runq2[qw[RD-1:0]] <= in_wgt2; runqo[qw[RD-1:0]] <= in_op; qw <= qw + 1'b1; end
@@ -232,12 +242,15 @@ module sa_ctrl #(
   //#### JO changed (2026-11-24): + dw on top; valid only for steps that write (not the window-filling dw steps)
   //reg [DW+SW+30:0] tagp [0:TD];                // {dw, rq, src, bias, tok[1:0], valid, last, reset, dst}; [0] = presented cycle
   //#### JO changed (2026-12-07, O2): + op on top
-  reg [DW+SW+31:0] tagp [0:TD];                // {op, dw, rq, src, bias, tok[1:0], valid, last, reset, dst}; [0] = presented cycle
+  //reg [DW+SW+31:0] tagp [0:TD];                // {op, dw, rq, src, bias, tok[1:0], valid, last, reset, dst}; [0] = presented cycle
+  //#### JO changed (2026-12-12, OPG): + pg on top
+  reg [DW+SW+32:0] tagp [0:TD];                // {pg, op, dw, rq, src, bias, tok[1:0], valid, last, reset, dst}; [0] = presented cycle
   integer t;
   always @(posedge clk) begin
-    tagp[0] <= rst ? {(DW+SW+32){1'b0}} : {h_op, h_dw, h_rq, h_src, h_bias, h_tok, issue && h_wr, h_last, h_reset, h_dst};
-    for (t = 1; t <= TD; t = t + 1) tagp[t] <= rst ? {(DW+SW+32){1'b0}} : tagp[t-1];
+    tagp[0] <= rst ? {(DW+SW+33){1'b0}} : {h_pg, h_op, h_dw, h_rq, h_src, h_bias, h_tok, issue && h_wr, h_last, h_reset, h_dst};
+    for (t = 1; t <= TD; t = t + 1) tagp[t] <= rst ? {(DW+SW+33){1'b0}} : tagp[t-1];
   end
+  assign tag_pg    = tagp[TD][DW+SW+32];
   assign tag_op    = tagp[TD][DW+SW+31];
   assign tag_op_e  = tagp[TD-1][DW+SW+31];
   assign tag_op_e3 = tagp[TD-3][DW+SW+31];

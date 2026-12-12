@@ -387,7 +387,11 @@ typedef struct {
   //#### win = {win1, win2, inp[src]}; a step whose uop has bit VTA_UOP_DW_EMIT adds sum_k w[wgt][j][k] * win_k[j] to acc[dst][j]
   //uint64_t pad_0          : 6;
   uint64_t dw_win         : 1;
-  uint64_t pad_0          : 5;
+  //#### JO changed (2026-12-12, docs/resnet50_optimization.md §5.17): out_page: the int8 of every step goes to out entry dst + out_page
+  //#### x VTA_ACC_BUFF_DEPTH (bitstreams "_opg": the out halves have two pages; the STORE reads them at that entry); acc unchanged
+  //uint64_t pad_0          : 5;
+  uint64_t out_page       : 1;
+  uint64_t pad_0          : 4;
   uint64_t pad_1          : 64;
 } VTAGemInsn;
 

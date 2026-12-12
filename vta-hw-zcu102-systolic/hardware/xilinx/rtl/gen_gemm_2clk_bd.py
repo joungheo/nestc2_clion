@@ -48,7 +48,8 @@ module gemm_2clk_bd #(
   parameter O2 = 0,                      // ASYNC, K2: 32 x 32 GEMM, acc / out inside (2026-12-07)
   parameter PK = 0,                      // O2 by DSP packing (2026-12-07, 2b; weights -127..127)
   parameter DW2 = 0,                     // two depthwise channel blocks per step (2026-12-09)
-  parameter GRQA = 0                     // rq round 3 also writes acc (gemm_2clka / sa_rmw GRQA, 2026-12-11)
+  parameter GRQA = 0,                    // rq round 3 also writes acc (gemm_2clka / sa_rmw GRQA, 2026-12-11)
+  parameter OPG = 0                      // O2: two out pages (2026-12-12): out halves 2 x 2^(DW-1) deep, gemm_sa's page in address bit DW-1
 ) (
   (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_uop:m_done:s_g2l:m_g2l:s_g2s:m_g2s:hls_acc_a:hls_acc_b:hls_out:hls_uop:ld_inp:st_out, ASSOCIATED_RESET rstn" *)
   input  wire                 clk,
@@ -83,7 +84,7 @@ L[-1] = L[-1].rstrip(',')
 L.append(');')
 body = '''
   localparam N = 16;
-  localparam IW = UA + (UA + 1) + 2 * IT + 2 * DW + 2 * SW + 2 * WW + 29;
+  localparam IW = UA + (UA + 1) + 2 * IT + 2 * DW + 2 * SW + 2 * WW + 29 + OPG;   // #### JO (2026-12-12): + OPG
   wire [SW-1:0]    inp_addr;
   wire [255:0]     inp_d;            // #### JO added (2026-12-07): K2: {upper, lower} half of the inp entry
   wire [WW*N-1:0]  wgt_addr;
@@ -107,7 +108,7 @@ body = '''
   // tokens: compute's go through gemm_2clka's request ring (after its acc / out writes) and come back merged with gemm_sa's
   assign m_g2l_tvalid = g_l_vv;
   assign m_g2s_tvalid = g_s_vv;
-  gemm_2clka #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(2), .DWU(DWU), .UA(UA), .IT(IT), .LH(LH), .BN(BN), .K2(K2), .O2(O2), .PK(PK), .DW2(DW2), .GRQA(GRQA)) g (
+  gemm_2clka #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(2), .DWU(DWU), .UA(UA), .IT(IT), .LH(LH), .BN(BN), .K2(K2), .O2(O2), .PK(PK), .DW2(DW2), .GRQA(GRQA), .OPG(OPG)) g (
     .clk_f(clk_f), .clk_s(clk), .rstn(rstn),
     .s_insn_tdata(s_uop_tdata[IW-1:0]), .s_insn_tvalid(s_uop_tvalid), .s_insn_tready(s_uop_tready),
     .s_g2l_tvalid(s_g2l_tvalid), .s_g2l_tready(s_g2l_tready), .s_g2s_tvalid(s_g2s_tvalid), .s_g2s_tready(s_g2s_tready),
@@ -130,10 +131,14 @@ body = '''
   //#### JO added (2026-12-07, O2): acc / out halves inside; else the BD's acc_mem / out_mem
   if (O2) begin : go2
     localparam HD = 1 << (DW - 1);
+    //#### JO changed (2026-12-12, OPG, docs/resnet50_optimization.md §5.17): the out halves have two pages (2 x HD entries): the write
+    //#### takes the page from gemm_sa's address bit DW-1 (the HLS compute's writes have it cleared: page 0), the store from its
+    //#### entry address bit DW+1 (entry + 2^DW: VTA_ACC_BUFF_DEPTH, above the half bit DW)
+    localparam OD = HD << OPG, OA = DW - 1 + OPG;
     (* ram_style = "block" *) reg [511:0] am0 [0:HD-1];
     (* ram_style = "block" *) reg [511:0] am1 [0:HD-1];
-    (* ram_style = "block" *) reg [127:0] om0 [0:HD-1];
-    (* ram_style = "block" *) reg [127:0] om1 [0:HD-1];
+    (* ram_style = "block" *) reg [127:0] om0 [0:OD-1];
+    (* ram_style = "block" *) reg [127:0] om1 [0:OD-1];
     reg [511:0] a0r, a0q, b0r, b0q, a1r, a1q, b1r, b1q;
     integer y;
     // acc halves: true dual port, read first, byte writes, output register (latency 2), always enabled
@@ -158,11 +163,11 @@ body = '''
     //#### JO changed (2026-12-08, docs/evta_gemm_2clk.md §10.10, 580 MHz: sa_rmw o -> om BRAM was -0.156 ns): the writes one cycle
     //#### later through registers (the store reads out only after the g2s token, which crosses to clk in two or more cycles)
     reg [15:0] ow0, ow1;
-    reg [DW-2:0] oad0, oad1;
+    reg [OA-1:0] oad0, oad1;
     reg [127:0] od0, od1;
     always @(posedge clk_f) begin
-      ow0 <= oa_en ? oa_we : 16'd0; oad0 <= oa_addr[DW-2:0]; od0 <= oa_din;
-      ow1 <= o1a_en ? o1a_we : 16'd0; oad1 <= o1a_addr[DW-2:0]; od1 <= o1a_din;
+      ow0 <= oa_en ? oa_we : 16'd0; oad0 <= oa_addr[OA-1:0]; od0 <= oa_din;   // OPG: {page, row}; else row
+      ow1 <= o1a_en ? o1a_we : 16'd0; oad1 <= o1a_addr[OA-1:0]; od1 <= o1a_din;
       for (y = 0; y < 16; y = y + 1) begin
         if (ow0[y]) om0[oad0][8*y +: 8] <= od0[8*y +: 8];
         if (ow1[y]) om1[oad1][8*y +: 8] <= od1[8*y +: 8];
@@ -170,9 +175,10 @@ body = '''
     end
     reg [127:0] s0r, s0q, s1r, s1q;
     reg sh1, sh2;
+    wire [OA-1:0] sra = OPG ? {st_out_addr[DW+4], st_out_addr[DW+2:4]} : st_out_addr[DW+2:4];   // #### JO (2026-12-12, OPG)
     always @(posedge clk) begin
-      s0r <= om0[st_out_addr[DW+2:4]]; s0q <= s0r;
-      s1r <= om1[st_out_addr[DW+2:4]]; s1q <= s1r;
+      s0r <= om0[sra]; s0q <= s0r;
+      s1r <= om1[sra]; s1q <= s1r;
       sh1 <= st_out_addr[DW+3]; sh2 <= sh1;
     end
     assign st_out_dout = sh2 ? s1q : s0q;

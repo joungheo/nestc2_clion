@@ -1201,6 +1201,9 @@ class CommandQueue {
   bool alu_lut_ = false, rq_en_ = false;
   int rq_round_ = 0, rq_shift_ = 0, rq_lo_ = 0, rq_hi_ = 0;
   void SetAluLut(int en) { alu_lut_ = en != 0; }
+  //#### JO added (2026-12-12, "_opg"): out_page of the GEMM instructions pushed from now on (VTASetOutPage)
+  int out_page_ = 0;
+  void SetOutPage(int p) { out_page_ = p & 1; }
   void SetRequant(int en, int round, int shift, int lo, int hi) {
     rq_en_ = en != 0; rq_round_ = round; rq_shift_ = shift; rq_lo_ = lo; rq_hi_ = hi;
   }
@@ -1517,6 +1520,7 @@ class CommandQueue {
     insn->reset_reg = kernel->reset_out_ == 2 ? 1 : kernel->reset_out_;
     insn->bias_reset = kernel->reset_out_ == 2;
     insn->dw_win = kernel->dw_;   //#### JO added (2026-11-24)
+    insn->out_page = out_page_;   //#### JO added (2026-12-12)
     //#### JO added (2026-11-14): rq_* (VTARequant) on the GEMM too, as the zcu102 queue
     insn->rq_en = rq_en_;
     insn->rq_round = rq_en_ ? rq_round_ : 0;
@@ -1607,6 +1611,8 @@ class CommandQueue {
     insn->alu_op_ext = kernel->opcode_ >> VTA_ALU_OPCODE_BIT_WIDTH;
     insn->alu_op_ext2 = (kernel->opcode_ >> 4) & 1;   //#### JO (2026-11-15): operations 16-31
     insn->lut_en = alu_lut_;
+    //#### JO added (2026-12-12): the ALU writes out on page 0 only: no ALU instruction while out page 1 is set
+    if (out_page_) { fprintf(stderr, "vtalib: ALU instruction with out page 1 (VTASetOutPage)\n"); abort(); }
     insn->rq_en = rq_en_;
     insn->rq_round = rq_en_ ? rq_round_ : 0;
     insn->rq_shift = rq_en_ ? rq_shift_ : 0;
@@ -1901,6 +1907,7 @@ void VTARequant(VTACommandHandle cmd, int en, int round, int shift, int lo, int 
 }
 void VTAAluLut(VTACommandHandle cmd, int en) { static_cast<vta::CommandQueue*>(cmd)->SetAluLut(en); }
 void VTARequantAcc(VTACommandHandle cmd, int en) { static_cast<vta::CommandQueue*>(cmd)->SetRequantAcc(en); }   //#### JO (2026-12-10)
+void VTASetOutPage(VTACommandHandle cmd, int page) { static_cast<vta::CommandQueue*>(cmd)->SetOutPage(page); }   //#### JO (2026-12-12, "_opg")
 void VTASetStoreResidual(VTACommandHandle cmd, void *out, void *res, uint64_t cfg) {   //#### JO (2026-12-11, "_sr")
   static_cast<vta::CommandQueue*>(cmd)->SetStoreResidual(out, res, cfg);
 }

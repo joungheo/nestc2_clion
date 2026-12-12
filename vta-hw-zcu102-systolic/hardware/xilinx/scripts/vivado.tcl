@@ -83,6 +83,9 @@ set grqa [expr {[info exists ::env(VTA_GRQA)] && $::env(VTA_GRQA) eq "1" ? 1 : 0
 set inp_2p [expr {$load_2p && [info exists ::env(VTA_INP_2P)] && $::env(VTA_INP_2P) eq "1" ? 1 : 0}]
 puts "RTL load inp over two HP ports (IP2) $inp_2p"
 puts "GEMM rq round 3 into acc (GRQA) $grqa"
+#### JO added (2026-12-12, docs/resnet50_optimization.md §5.17): Makefile OPG=1 -> gemm_2clk_bd OPG (two out pages; needs O2)
+set opg [expr {[info exists ::env(VTA_OPG)] && $::env(VTA_OPG) eq "1" ? 1 : 0}]
+puts "two out pages (OPG) $opg"
 if {$load_2p && !$rtl_load} { puts "ERROR: LOAD2P=1 needs DMA=1/2"; exit 1 }
 #### JO added (2026-12-01, docs/evta_fusion_gemm_design.md §10): Makefile GEMM=p2c2 (env VTA_SA_MX) -> gemm_sa_mx_bd (two pixels per
 #### DSP x two arrays) with the inp / acc / out SRAMs inside it as banks; the load / store modules must be the RTL ones (DMA=2)
@@ -379,7 +382,7 @@ if {$systolic} {
   #### JO added (2026-12-03): gemm_2clk_bd; the instruction (vta.h VTA_SA_INSN_WIDTH) in whole bytes
   set sa_dwu [expr {[info exists ::env(VTA_DWU)] && $::env(VTA_DWU) eq "1" ? 1 : 0}]
   puts "gemm_2clk depthwise window unit (DWU) $sa_dwu"
-  set sa_iw [expr {2 * 13 + 1 + 2 * 14 + 2 * ($sa_dw + $sa_sw + $sa_ww) + 29}]
+  set sa_iw [expr {2 * 13 + 1 + 2 * 14 + 2 * ($sa_dw + $sa_sw + $sa_ww) + 29 + $opg}]
   set_property -dict [ list CONFIG.DW $sa_dw CONFIG.SW $sa_sw CONFIG.WW $sa_ww CONFIG.DWU $sa_dwu \
     CONFIG.UB [expr {(($sa_iw + 7) / 8) * 8}] ] [ create_bd_cell -type module -reference gemm_2clk_bd gemm_sa_0 ]
   if {$g2async} { set_property -dict [ list CONFIG.ASYNC 1 CONFIG.LH $acclat CONFIG.BN $g2abn ] [get_bd_cells gemm_sa_0] }
@@ -393,6 +396,7 @@ if {$systolic} {
     set_property CONFIG.O2 1 $gemm_sa_0
     if {$o2pk} { set_property CONFIG.PK 1 $gemm_sa_0 }
     if {$grqa} { set_property CONFIG.GRQA 1 $gemm_sa_0 }   ;#### JO added (2026-12-11)
+    if {$opg} { set_property CONFIG.OPG 1 $gemm_sa_0 }     ;#### JO added (2026-12-12)
     if {$dw2} { set_property CONFIG.DW2 1 $gemm_sa_0 }
     connect_bd_intf_net [get_bd_intf_pins store_0/out_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/st_out]
     set_property CONFIG.RD_LAT 2 $store_0

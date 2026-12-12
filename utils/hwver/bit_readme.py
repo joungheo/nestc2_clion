@@ -23,6 +23,7 @@ PIECES = [
     (r'rqa', lambda m: 'ALU가 rq 결과(int8)를 acc에도 씀 (`RQACC=1`, ALU `rq_acc`; vtalib `evtaRqAcc`, `EVTA_RQ_ACC`: conv requantize SHR / MAX / MIN을 명령 하나로; docs/evta_alu_rqacc.md)'),
     (r'p2c2', lambda m: 'GEMM 4배 `gemm_sa_mx` (`GEMM=p2c2`; vtalib `_p2c2`, `EVTA_P2C2`)'),
     (r'2clka(\d+)', lambda m: 'GEMM을 자기 클럭에서, EVTA 클럭과 비동기 (`GEMM=2clka`, `gemm_2clka` 다리, acc 읽기 지연 %s; docs/evta_gemm_2clk.md §10.1)' % m.group(1)),
+    (r'opg', lambda m: 'out 버퍼 두 page (`OPG=1`: GEMM 명령 `out_page`, out 반쪽마다 2 x 2048 entry; vtalib `evtaOutPage`, `EVTA_OUT_PAGE`: 이어지는 conv group이 out page를 번갈아 써 STORE와 다음 group의 GEMM이 겹침; docs/resnet50_optimization.md §5.17)'),
     (r'2clk', lambda m: 'GEMM을 EVTA 클럭 2배에서 (`GEMM=2clk`, `gemm_2clk`; docs/evta_gemm_2clk.md)'),
     (r'dma2', lambda m: 'RTL load + store DMA (`DMA=2`)'),
     (r'w2i', lambda m: 'wgt와 inp LOAD를 HP 포트 2개로 (`LOAD2P=1 INP2P=1`, HP0 + HP3, inp는 burst마다 번갈아; docs/resnet50_optimization.md §5.10)'),

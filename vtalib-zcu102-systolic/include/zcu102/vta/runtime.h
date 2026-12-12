@@ -332,6 +332,10 @@ TVM_DLL void VTARequantAcc(VTACommandHandle cmd, int en);
 //#### the same element offsets in the store module (store_dma.v RES, an "_sr" bitstream; the simulator always): per byte
 //#### z = clip(m2 ? (y + 2^(q2-1)) >> q2 : y << q2, a2, b2), y = clip(((v << shlV) + (r << shlT) + round) >> shift, lo, hi);
 //#### cfg = VTAStoreResCfg(...). out null: off
+//#### JO added (2026-12-12, docs/resnet50_optimization.md §5.17): the GEMM instructions pushed from now on write their int8 to out page
+//#### `page` (0 / 1): out entry dst + page x VTA_ACC_BUFF_DEPTH, where a STORE reads it ("_opg" bitstreams; the simulator always).
+//#### The ALU writes page 0 only: no ALU instruction may be pushed while page 1 is set (abort).
+TVM_DLL void VTASetOutPage(VTACommandHandle cmd, int page);
 TVM_DLL void VTASetStoreResidual(VTACommandHandle cmd, void *out, void *res, uint64_t cfg);
 static inline uint64_t VTAStoreResCfg(int shlV, int shlT, int round, int shift, int lo, int hi, int m2, int q2, int a2, int b2) {
   return 1ull | (uint64_t)(shlV & 7) << 1 | (uint64_t)(shlT & 7) << 4 | (uint64_t)(round & 3) << 7 | (uint64_t)(shift & 15) << 9 |

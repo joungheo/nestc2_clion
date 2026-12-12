@@ -344,6 +344,8 @@ void VTARequant(VTACommandHandle cmd, int en, int round, int shift, int lo, int 
 
 //#### JO added (2026-12-10, "_rqa")
 void VTARequantAcc(VTACommandHandle cmd, int en) { static_cast<vta::CommandQueue*>(cmd)->SetRequantAcc(en); }
+//#### JO added (2026-12-12, "_opg")
+void VTASetOutPage(VTACommandHandle cmd, int page) { static_cast<vta::CommandQueue*>(cmd)->SetOutPage(page); }
 //#### JO added (2026-12-11, "_sr")
 void VTASetStoreResidual(VTACommandHandle cmd, void *out, void *res, uint64_t cfg) {
   static_cast<vta::CommandQueue*>(cmd)->SetStoreResidual(out, res, cfg);

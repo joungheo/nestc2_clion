@@ -397,6 +397,8 @@ class Device {
   }
 
   void RunGEMM(const VTAGemInsn* op) {
+    //#### JO added (2026-12-12, docs/resnet50_optimization.md §5.17, "_opg"): out_page: the out writes at entry + VTA_ACC_BUFF_DEPTH
+    const uint32_t opg = op->out_page ? VTA_ACC_BUFF_DEPTH : 0;
     //#### JO added (2026-11-24, docs/evta_dw_unit.md 3): depthwise window mode (bitstreams "_dw"): every step shifts the
     //#### window {win1, win2, inp[src]}; an emit step (uop bit VTA_UOP_DW_EMIT) adds sum_k w[wgt][j][k] * win_k[j] to acc[dst][j]
     if (op->dw_win && !op->reset_reg) {
@@ -439,7 +441,7 @@ class Device {
                 int32_t sum = acc.GetSigned(j);
                 for (uint32_t k = 0; k < 3; ++k) sum += win[h][k][j] * wgt.GetSigned(j * VTA_BLOCK_IN + k);
                 acc.SetSigned(j, sum);
-                out_[ai][j] = vta_alu_ref::requant(sum, (int8_t)(sum & 255), op->rq_en, (int)op->rq_round,
+                out_[ai + opg][j] = vta_alu_ref::requant(sum, (int8_t)(sum & 255), op->rq_en, (int)op->rq_round,
                                                    (int)op->rq_shift, (int)op->rq_lo, (int)op->rq_hi);
               }
             }
@@ -509,10 +511,10 @@ class Device {
                     sum += inp2.GetSigned(i * VTA_BLOCK_IN + k) * wgt2.GetSigned(j * VTA_BLOCK_IN + k);
                 acc.SetSigned(acc_offset, sum);
                 //#### JO added (2026-11-14): out = the low 8 bits, or the requantize (rq_*)
-                out_[acc_idx][acc_offset] = vta_alu_ref::requant(sum, (int8_t)(sum & 255), op->rq_en, (int)op->rq_round,
+                out_[acc_idx + opg][acc_offset] = vta_alu_ref::requant(sum, (int8_t)(sum & 255), op->rq_en, (int)op->rq_round,
                                                                   (int)op->rq_shift, (int)op->rq_lo, (int)op->rq_hi);
                 //#### JO added (2026-12-11, "_grqa", sa_rmw GRQA): rq round 3 also puts the requantized int8 into acc
-                if (op->rq_en && op->rq_round == 3) acc.SetSigned(acc_offset, out_[acc_idx][acc_offset]);
+                if (op->rq_en && op->rq_round == 3) acc.SetSigned(acc_offset, out_[acc_idx + opg][acc_offset]);
               }
             }
             }   //#### JO: half (2026-12-07)
@@ -549,7 +551,7 @@ class Device {
               const int32_t v = op->bias_reset ? (int32_t)bsrc.GetSigned(i) : 0;
               acc.SetSigned(i, v);
               //out_[acc_idx][i] = 0;   //#### JO added (2026-11-14)
-              out_[acc_idx][i] = op->bias_reset ? vta_alu_ref::requant(v, (int8_t)(v & 255), op->rq_en, (int)op->rq_round,
+              out_[acc_idx + opg][i] = op->bias_reset ? vta_alu_ref::requant(v, (int8_t)(v & 255), op->rq_en, (int)op->rq_round,
                                                                        (int)op->rq_shift, (int)op->rq_lo, (int)op->rq_hi) : 0;
             }
             }   //#### JO: half (2026-12-09)
@@ -607,9 +609,10 @@ class Device {
     int8_t (*out)[vta_alu_ref::kLanes] = reinterpret_cast<int8_t (*)[vta_alu_ref::kLanes]>(outv.data());
     //#### JO changed (2026-11-14): the out values into out_ (the STORE reads it), acc keeps the 32-bit result as the hardware
     //#### (was: with rq_en / lut_en the out value written into acc)
-    memcpy(outv.data(), out_, sizeof(out_));
+    //#### JO changed (2026-12-12): page 0 only (the ALU writes out there; out_ has two pages)
+    memcpy(outv.data(), out_, outv.size());
     vta_alu_ref::run(*op, static_cast<VTAUop*>(uop_.BeginPtr(0)), acc, out, lut_);
-    memcpy(out_, outv.data(), sizeof(out_));
+    memcpy(out_, outv.data(), outv.size());
   }
 
   void RunALU(const VTAAluInsn* op) {
@@ -702,7 +705,8 @@ class Device {
   //#### JO added (2026-11-14): the out buffer (int8, at the acc entries): GEMM / ALU write it (the low 8 bits, or rq_* /
   //#### lut_en), STORE reads it; an acc LOAD does not touch it (as the hardware)
   static const int kOutLanes = VTA_BATCH * VTA_BLOCK_OUT;
-  int8_t out_[VTA_ACC_BUFF_DEPTH][VTA_BATCH * VTA_BLOCK_OUT] = {};
+  //#### JO changed (2026-12-12, "_opg"): two pages (GEMM out_page; the STORE reads entry + VTA_ACC_BUFF_DEPTH for page 1)
+  int8_t out_[2 * VTA_ACC_BUFF_DEPTH][VTA_BATCH * VTA_BLOCK_OUT] = {};
 };
 
   /* //yikwon

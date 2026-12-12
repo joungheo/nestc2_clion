@@ -257,6 +257,9 @@ class CommandQueue {
     sres_cfg_ = cfg;
     if (!sres_buf_) sres_out_ = nullptr;
   }
+  //#### JO added (2026-12-12, "_opg"): out_page of the GEMM instructions pushed from now on (VTASetOutPage)
+  int out_page_ = 0;
+  void SetOutPage(int p) { out_page_ = p & 1; }
   void SetRequant(int en, int round, int shift, int lo, int hi) {
     rq_.en = en != 0; rq_.round = round; rq_.shift = shift; rq_.lo = lo; rq_.hi = hi;
   }
@@ -1265,6 +1268,7 @@ class CommandQueue {
     insn->reset_reg = kernel->reset_out_ == 2 ? 1 : kernel->reset_out_;
     insn->bias_reset = kernel->reset_out_ == 2;
     insn->dw_win = kernel->dw_;   //#### JO added (2026-11-24, docs/evta_dw_unit.md)
+    insn->out_page = out_page_;   //#### JO added (2026-12-12, "_opg")
     ApplyRequant(insn);   //#### JO added (2026-11-04)
     insn->uop_bgn = kernel->sram_begin_;
     insn->uop_end = kernel->sram_end_;
@@ -1343,6 +1347,8 @@ class CommandQueue {
     insn->alu_op_ext = kernel->opcode_ >> VTA_ALU_OPCODE_BIT_WIDTH;
     insn->alu_op_ext2 = (kernel->opcode_ >> 4) & 1;   //#### JO (2026-11-15): operations 16-31
     insn->lut_en = alu_lut_;
+    //#### JO added (2026-12-12): the ALU writes out on page 0 only: no ALU instruction while out page 1 is set
+    if (out_page_) { fprintf(stderr, "vtalib: ALU instruction with out page 1 (VTASetOutPage)\n"); abort(); }
     insn->use_imm = kernel->use_imm_;
     insn->imm = kernel->imm_val_;
     ApplyRequant(insn);   //#### JO added (2026-11-04)

@@ -88,6 +88,10 @@ if {[info exists ::env(VTA_GEMM_2CLK)] && $::env(VTA_GEMM_2CLK) eq "1"} {
     append cflags " -DVTA_GEMM_2CLK"
 }
 #### JO added (2026-12-05, docs/evta_gemm_2clk.md §10): Makefile GEMM=2clka -> acc read latency VTA_ACC_LAT (gemm_2clka's bridge)
+#### JO added (2026-12-12): Makefile OPG=1 -> the GEMM instruction word to gemm_2clk with out_page on top (vta.cc VTA_OPG)
+if {[info exists ::env(VTA_OPG)] && $::env(VTA_OPG) eq "1"} {
+    append cflags " -DVTA_OPG"
+}
 if {[info exists ::env(VTA_ACC_LAT)] && $::env(VTA_ACC_LAT) ne ""} {
     append cflags " -DVTA_ACC_LAT=$::env(VTA_ACC_LAT)"
 }

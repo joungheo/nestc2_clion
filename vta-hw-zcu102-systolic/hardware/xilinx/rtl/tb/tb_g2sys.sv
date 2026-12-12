@@ -55,6 +55,8 @@ endmodule
 module tb_g2sys;
   parameter ASYNC = 0, LH = 9, BN = 0;   // BN: gemm_2clka narrow acc B (2026-12-07)
   parameter K2 = 0, O2 = 0, PK = 0;      // #### JO added (2026-12-07; PK: 2b)
+  parameter OPG = 0;                     // #### JO added (2026-12-12): two out pages (O2): out_exp has 8192 entries, st_out reads both
+  localparam NO = OPG ? 8192 : 4096, NH = OPG ? 4096 : 2048;
   localparam NWG = 16;
   reg clk_f = 0, clk_s = 0;
   real tf = 1.798, ts = 2.5, ph = 0.37;
@@ -151,7 +153,7 @@ module tb_g2sys;
   wire [511:0] aa_din, ab_din, aa_dout, ab_dout; wire [127:0] o_din, i_din, i_dout;
   wire [31:0] w_addr [0:NWG-1]; wire w_en [0:NWG-1]; wire [127:0] w_dout [0:NWG-1];
   reg [31:0] so_addr = 0; reg so_en = 0; wire [127:0] so_dout;   // #### JO added (2026-12-07, O2): the store's read port
-  gemm_2clk_bd #(.DW(12), .SW(12), .WW(11), .UB(160), .DWU(1), .ASYNC(ASYNC), .LH(LH), .BN(BN), .K2(K2), .O2(O2), .PK(PK)) g (
+  gemm_2clk_bd #(.DW(12), .SW(12), .WW(11), .UB(160), .DWU(1), .ASYNC(ASYNC), .LH(LH), .BN(BN), .K2(K2), .O2(O2), .PK(PK), .OPG(OPG)) g (
     .clk(clk_s), .clk_f(clk_f), .rstn(rstn),
     .s_uop_tdata(c_uop_d), .s_uop_tvalid(c_uop_v), .s_uop_tready(c_uop_r),
     .m_done_tdata(c_done_d), .m_done_tvalid(c_done_v), .m_done_tready(c_done_r),
@@ -197,8 +199,9 @@ module tb_g2sys;
       end
     end
     if (ASYNC && K2 && O2) begin : gi_o2
-      initial for (kk = 0; kk < 2048; kk = kk + 1) begin
-        g.ga.go2.am0[kk] = 0; g.ga.go2.am1[kk] = 0; g.ga.go2.om0[kk] = 0; g.ga.go2.om1[kk] = 0;
+      initial begin
+        for (kk = 0; kk < 2048; kk = kk + 1) begin g.ga.go2.am0[kk] = 0; g.ga.go2.am1[kk] = 0; end
+        for (kk = 0; kk < NH; kk = kk + 1) begin g.ga.go2.om0[kk] = 0; g.ga.go2.om1[kk] = 0; end   //#### JO: NH (2026-12-12, OPG)
       end
       always @(snap)
         for (kk = 0; kk < 4096; kk = kk + 1) begin
@@ -211,7 +214,7 @@ module tb_g2sys;
   // ---------------- program ----------------
   reg [255:0] prog [0:4095];
   reg [511:0] acc_exp [0:4095];
-  reg [127:0] out_exp [0:4095];
+  reg [127:0] out_exp [0:NO-1];   //#### JO: NO (2026-12-12, OPG)
   integer ea = 0, eo = 0, es = 0;   //#### JO added (2026-12-07): errors per kind
   integer np, ntl, nts, fd, k, errs = 0, sent = 0, dl = 0, ds = 0, idle;
   always @(posedge clk_s) begin if (m_g2l_v) dl = dl + 1; if (m_g2s_v) ds = ds + 1; end
@@ -276,8 +279,8 @@ module tb_g2sys;
     //#### register), the BRAM takes it on the next edge and its output register on the one after (RD_LAT 2): after the edge
     //#### that ends iteration k the data of address k - 1 is out
     if (O2) begin
-      for (k = 0; k < 4096 + 1; k = k + 1) begin
-        so_addr <= (k % 4096) * 16; so_en <= 1;
+      for (k = 0; k < NO + 1; k = k + 1) begin   //#### JO: NO (2026-12-12, OPG: both pages, entry + 4096 = page 1)
+        so_addr <= (k % NO) * 16; so_en <= 1;
         @(posedge clk_s); #0.01;
         if (k >= 1 && so_dout !== out_exp[k-1]) begin if (errs < 8) $display("ERR st_out[%0d] dut %h exp %h", k-1, so_dout, out_exp[k-1]); errs = errs + 1; es = es + 1; end
       end

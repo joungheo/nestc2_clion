@@ -36,7 +36,10 @@ module sa_rmw #(
   //#### with the out write (S9 / S7), not in S4: every dst at most once in such an instruction (a 1x1 conv's last input block,
   //#### vtalib), and the next acc access only after the instruction's done (vtalib puts an ALU instruction after it: the HLS
   //#### compute waits for every GEMM's done before an ALU instruction), so no forwarding and no write port clash are needed.
-  parameter GRQA = 0
+  parameter GRQA = 0,
+  //#### JO added (2026-12-12, out pages, docs/resnet50_optimization.md §5.17): OPG = 1: address bit DW-1 is the out page (gemm_sa O2 +
+  //#### OPG; the acc halves ignore it): the forwarding compares leave it out, so an acc entry is forwarded whatever the page
+  parameter OPG = 0
 ) (
   input  wire              clk,
   input  wire              rst,
@@ -191,11 +194,13 @@ module sa_rmw #(
     else begin v8 <= v7; v9 <= v8; end
   end
 
+  //#### JO changed (2026-12-12, OPG): the compares through CM (bit DW-1 left out with OPG)
+  localparam [DW-1:0] CM = OPG ? {1'b0, {(DW-1){1'b1}}} : {DW{1'b1}};
   always @(posedge clk) begin
-    g2 <= v3  && d3  == a1 && (BFWD || !b1);   g2z <= z3;
-    g3 <= v4  && d4  == a1 && (BFWD || !b1);   g3z <= z4;
-    g4 <= vw1 && dw1 == a1 && (BFWD || !b1);   g4z <= zw1;
-    f1 <= v3  && d3  == a2 && (BFWD || !b2);   f1z <= z3;
+    g2 <= v3  && (d3 & CM)  == (a1 & CM) && (BFWD || !b1);   g2z <= z3;
+    g3 <= v4  && (d4 & CM)  == (a1 & CM) && (BFWD || !b1);   g3z <= z4;
+    g4 <= vw1 && (dw1 & CM) == (a1 & CM) && (BFWD || !b1);   g4z <= zw1;
+    f1 <= v3  && (d3 & CM)  == (a2 & CM) && (BFWD || !b2);   f1z <= z3;
     b1 <= tag_bias; b2 <= b1;
     p3 <= pre;
     bz <= tag_bias;

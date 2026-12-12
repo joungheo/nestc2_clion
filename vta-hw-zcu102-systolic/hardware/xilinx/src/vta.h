@@ -79,14 +79,26 @@ typedef ap_uint<VTA_BUS_WIDTH> bus_T;
 //#### sends on gemm_uop: a step, or with VTA_GEMM_2CLK (Makefile GEMM=2clk) one GEMM instruction for rtl/sa_uexp.v (the uop
 //#### loops are expanded in RTL on the GEMM clock): the fields (vta.cc gemm_2clk_issue) {wfi, wfo, sfi, sfo, dfi, dfo, iter_in,
 //#### iter_out, uop_end, uop_bgn} (uop_bgn in the low bits), then {g2s, g2l, dw, rq[23:0], bias_reset, reset}.
+//#### JO changed (2026-12-12, docs/resnet50_optimization.md §5.17): VTA_OPG (Makefile OPG=1): + bit VTA_SA_PG = insn.out_page (the C
+//#### model's out write at dst + VTA_ACC_BUFF_DEPTH); the out buffer is VTA_OUT_BUFF_DEPTH = 2 x VTA_ACC_BUFF_DEPTH entries
+#ifdef VTA_OPG
+#define VTA_SA_PG VTA_SA_UOP_WIDTH
+#define VTA_OUT_BUFF_DEPTH (2 * VTA_ACC_BUFF_DEPTH)
+#define VTA_OPG_BIT 1
+typedef ap_uint<VTA_SA_UOP_WIDTH + 1> sa_step_T;
+#else
+#define VTA_OUT_BUFF_DEPTH VTA_ACC_BUFF_DEPTH
+#define VTA_OPG_BIT 0
 typedef ap_uint<VTA_SA_UOP_WIDTH> sa_step_T;
+#endif
 #ifdef VTA_GEMM_2CLK
 #ifdef VTA_SA_MX
 #error "VTA_GEMM_2CLK (GEMM=2clk) is for gemm_sa, not gemm_sa_mx"
 #endif
 #define VTA_SA_INSN_LOOPS (2 * VTA_LOG_UOP_BUFF_DEPTH + 1 + 2 * VTA_LOOP_ITER_WIDTH + 2 * VTA_LOG_ACC_BUFF_DEPTH + \
                            2 * VTA_LOG_INP_BUFF_DEPTH + 2 * VTA_LOG_WGT_BUFF_DEPTH)
-#define VTA_SA_INSN_WIDTH (VTA_SA_INSN_LOOPS + 29)
+//#define VTA_SA_INSN_WIDTH (VTA_SA_INSN_LOOPS + 29)
+#define VTA_SA_INSN_WIDTH (VTA_SA_INSN_LOOPS + 29 + VTA_OPG_BIT)   //#### JO (2026-12-12): + out_page on top (VTA_OPG)
 typedef ap_uint<VTA_SA_INSN_WIDTH> sa_uop_T;
 #else
 typedef sa_step_T sa_uop_T;
@@ -240,7 +252,7 @@ void compute(
   hls::stream<bool> &g2s_dep_queue,
   bus_T inp_mem[VTA_INP_BUFF_DEPTH][INP_MAT_AXI_RATIO],
   bus_T wgt_mem[VTA_WGT_BUFF_DEPTH][WGT_MAT_AXI_RATIO],
-  bus_T out_mem[VTA_ACC_BUFF_DEPTH][OUT_MAT_AXI_RATIO]
+  bus_T out_mem[VTA_OUT_BUFF_DEPTH][OUT_MAT_AXI_RATIO]
 //#### JO added (2026-10-27, systolic Phase D): acc_mem outside compute (BD BRAM shared with gemm_sa), uop / done streams
 #ifdef VTA_SYSTOLIC
   , bus_T acc_mem[VTA_ACC_BUFF_DEPTH][ACC_MAT_AXI_RATIO],
@@ -277,7 +289,7 @@ void store(
   hls::stream<insn_T> &store_queue,
   hls::stream<bool> &g2s_dep_queue,
   hls::stream<bool> &s2g_dep_queue,
-  bus_T out_mem[VTA_ACC_BUFF_DEPTH][OUT_MAT_AXI_RATIO]);
+  bus_T out_mem[VTA_OUT_BUFF_DEPTH][OUT_MAT_AXI_RATIO]);
 
 /*!
 * \brief VTA wrapper for simulation purpose only.

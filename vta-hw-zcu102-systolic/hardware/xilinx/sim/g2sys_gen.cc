@@ -15,7 +15,7 @@ static unsigned rnd() { rs = rs * 1103515245u + 12345u; return (rs >> 8) & 0xfff
 
 static bus_T inp_mem[VTA_INP_BUFF_DEPTH][INP_MAT_AXI_RATIO];
 static bus_T wgt_mem[VTA_WGT_BUFF_DEPTH][WGT_MAT_AXI_RATIO];
-static bus_T out_mem[VTA_ACC_BUFF_DEPTH][OUT_MAT_AXI_RATIO];
+static bus_T out_mem[VTA_OUT_BUFF_DEPTH][OUT_MAT_AXI_RATIO];   //#### JO (2026-12-12): VTA_OUT_BUFF_DEPTH (VTA_OPG: two pages)
 static bus_T acc_mem[VTA_ACC_BUFF_DEPTH][ACC_MAT_AXI_RATIO];
 static uop_T uop_ext[VTA_UOP_BUFF_DEPTH];
 
@@ -142,6 +142,9 @@ int main(int argc, char **argv) {
     i.rq_lo = (int) (rnd() % 256) - 128; i.rq_hi = (int) (rnd() % 256) - 128;
     if (i.rq_hi < i.rq_lo) { int t = i.rq_hi; i.rq_hi = i.rq_lo; i.rq_lo = t; }
     i.dw_win = 0;   // dw window steps need emit on the last uop of the run (vtalib); tested by tb_gemm_2clk
+#ifdef VTA_OPG
+    i.out_page = rnd() & 1;   //#### JO added (2026-12-12): the out page of each GEMM at random
+#endif
     i.push_prev_dep = rnd() % 3 == 0; i.push_next_dep = rnd() % 3 == 0;
     g2l += i.push_prev_dep; g2s += i.push_next_dep;
     prog.push_back(q);
@@ -183,7 +186,7 @@ int main(int argc, char **argv) {
   }
   fclose(f);
   f = fopen((dir + "/out_exp.hex").c_str(), "w");
-  for (int i = 0; i < VTA_ACC_BUFF_DEPTH; i++) hexw<VTA_BUS_WIDTH>(f, out_mem[i][0]);
+  for (int i = 0; i < VTA_OUT_BUFF_DEPTH; i++) hexw<VTA_BUS_WIDTH>(f, out_mem[i][0]);   //#### JO: both pages with VTA_OPG (2026-12-12)
   fclose(f);
   f = fopen((dir + "/tok.txt").c_str(), "w"); fprintf(f, "%d %d %zu\n", cl, cs, prog.size()); fclose(f);
   printf("g2sys_gen: %zu instructions (%d GEMM), tokens g2l %d g2s %d\n", prog.size(), ng, cl, cs);

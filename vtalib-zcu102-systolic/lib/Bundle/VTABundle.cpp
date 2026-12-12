@@ -1032,6 +1032,7 @@ extern "C" void VTARequant(VTACommandHandle cmd, int en, int round, int shift, i
 extern "C" void VTAAluLut(VTACommandHandle cmd, int en);   //#### JO added (2026-11-11, ALU extension)
 extern "C" void VTARequantAcc(VTACommandHandle cmd, int en);   //#### JO added (2026-12-10, "_rqa")
 extern "C" void VTASetStoreResidual(VTACommandHandle cmd, void *out, void *res, uint64_t cfg);   //#### JO added (2026-12-11, "_sr")
+extern "C" void VTASetOutPage(VTACommandHandle cmd, int page);   //#### JO added (2026-12-12, "_opg")
 //#### JO added (2026-11-04, requantize): the requantize of conv / fc outputs on the write to out (VTARequant, GEMM / ALU rq_*)
 //#### instead of the ALU SHR / MAX / MIN (+ the rounding ADD); only on a bitstream that has it (gemm_sa sa_rmw.v, vta.cc
 //#### alu(), 2026-11-04): "_rq" in the name of the bitstream the run scripts loaded (/tmp/evta_bitstream); EVTA_REQUANT=0|1
@@ -1078,6 +1079,26 @@ static bool evtaGemmRqAcc() {
 }
 //#### JO added (2026-12-11, docs/resnet50_optimization.md §5.13): the store adds a residual (store_dma.v RES, Makefile STRES=1, "_sr_" in
 //#### the bitstream name; always in the simulator); EVTA_STORE_RES=0|1 overrides
+//#### JO added (2026-12-12, docs/resnet50_optimization.md §5.17): two out pages (Makefile OPG=1, "_opg" in the bitstream name; always in
+//#### the simulator): a GEMM's int8 goes to out entry dst + page x VTA_ACC_BUFF_DEPTH (VTASetOutPage); EVTA_OUT_PAGE=0|1 overrides
+static bool evtaOutPage() {
+  static int on = -1;
+  if (on < 0) {
+    const char *e = getenv("EVTA_OUT_PAGE");
+    if (e && *e) on = atoi(e) > 0;
+    else {
+#if (NESTC_USE_VTASIM)
+      on = 1;
+#else
+      char name[256] = {0};
+      FILE *f = fopen("/tmp/evta_bitstream", "r");
+      on = f && fgets(name, sizeof(name), f) && strstr(name, "_opg") && strncmp(name, "FAILED", 6);
+      if (f) fclose(f);
+#endif
+    }
+  }
+  return on > 0;
+}
 static bool evtaStoreRes() {
   static int on = -1;
   if (on < 0) {
@@ -1276,6 +1297,11 @@ struct ConvAhead {
   const void *wgt = nullptr;                     // weights resident from the group before (level 2)
   uint32_t wgtKey = 0;
   uint32_t inpPtr = 0;                           // inp half of the last input LOAD (conv_kernel inputSramPtr)
+  //#### JO added (2026-12-12, EVTA_ST_PP): the store -> compute tokens not popped yet (oldest first: count, acc part, ping-pong)
+  //#### and the acc part of the next ping-pong group
+  //struct StPend { uint32_t n; uint32_t par; bool pp; } st[3];
+  struct StPend { uint32_t n; uint32_t par; bool pp; bool opg; } st[3];   //#### JO: + opg (out page mode, 2026-12-12)
+  uint32_t nSt = 0, par = 0;
 };
 static thread_local ConvAhead gAhead;
 static int evtaLoadAhead() {
@@ -1769,17 +1795,46 @@ void conv_kernel(uint32_t sizeOutTileH,
   const uint32_t poolP = pool ? pool->pth * pool->ptw : 0;
   //#### JO changed (2026-12-02): biasRep4: 4 bias entries per block in the thread's part, + up to 3 to align them to 4
   const bool rep4 = bias && evtaBiasRep4();
+  //#### JO added (2026-12-12, EVTA_ST_PP, docs/resnet50_optimization.md §5.16): STORE ping-pong. The compute of the next group waited
+  //#### for this group's STOREs (its resets / GEMMs write the acc / out entries the STOREs read). ppWant: each thread's acc part
+  //#### is halved and the groups of a run alternate between the halves (accPart), so a group's compute waits only for the STOREs
+  //#### of the group two back (the s2g pops are taken at a group's start for the stores of the same half, gAhead.st). When the
+  //#### half part holds fewer kernels per group (nF), the groups double and the input tile is LOADed twice as often: then only
+  //#### where the input is small against the output (KN >= 4 C: Resnet50 conv3); where nF stays (ppFree) it costs nothing.
+  //#### Board (Resnet50Tv, docs/resnet50_optimization.md §5.16): conv3 / layer1-2 conv1 / downsample faster, layer3-4 conv1 and
+  //#### the layer3 downsample (nF halved, 1024 / 512 input channels) and the 3 x 3 convs slower. EVTA_ST_PP=0 off, 1 (default)
+  //#### 1 x 1 convs (free or KN >= 4 C), 2 every plain conv (the same rule), 3 every plain conv always. Not with depthwise, a
+  //#### fused pool, an epilogue add / table (the residual in inp, the LUT in acc 0..15) or without EVTA_LOAD_AHEAD
+  static const int stPpEnv = getenv("EVTA_ST_PP") ? atoi(getenv("EVTA_ST_PP")) : 1;
+  const bool ppOk = stPpEnv > 0 && gAhead.on && !dw && !pool && !(res && (res->add || res->madd || res->T));
+  //#### JO added (2026-12-12, docs/resnet50_optimization.md §5.17): opgOn: two out pages ("_opg"): the groups alternate between the
+  //#### out pages instead of the acc halves (the STOREs read out only), so the acc part and nF stay whole and every plain conv
+  //#### takes it. Only where no ALU instruction writes out in the group (the ALU writes page 0): the requantize in the GEMMs (rq),
+  //#### the bias by the bias reset, no epilogue (res). EVTA_OUT_PAGE=0: the acc halves as before
+  const bool opgOn = ppOk && evtaOutPage() && evtaRequant() && !res && (!bias || evtaBiasReset());
+  //const bool ppWant = ppOk && (stPpEnv >= 2 || (KH == 1 && KW == 1));
+  const bool ppWant = !opgOn && ppOk && (stPpEnv >= 2 || (KH == 1 && KW == 1));
+  const bool ppRule = stPpEnv >= 3 || (KH == 1 && KW == 1 && KN >= 4 * numInputChannel);   // even with nF halved
+  uint32_t ppDiv = ppWant ? 2 : 1;
+  auto accPart = [&]() { return ACC_MEM_ENTRY / nVirtualThread / ppDiv; };
   auto pickNF = [&](uint32_t rows) {
-    uint32_t n = min(KN / nVirtualThread / 16, (ACC_MEM_ENTRY / nVirtualThread - (rep4 ? 3 : 0)) / (padT + yT + rows + poolP));
+    uint32_t n = min(KN / nVirtualThread / 16, (accPart() - (rep4 ? 3 : 0)) / (padT + yT + rows + poolP));
     for (; n > 0; n--)
       if ((KN / 16) % (n * nVirtualThread) == 0) break;
     return n;
   };
+  //#### JO changed (2026-12-12, EVTA_ST_PP): as a function of ppDiv (baseNF); + the upper ping-pong part in the bias check
+  auto baseNF = [&]() {
   uint32_t biasRows = bias && !evtaBiasReset() ? 1 : rep4 ? 4 : 0;
   uint32_t nFilterinLoop = pickNF(biasRows);
   if (bias && !biasRows &&
-      (nVirtualThread - 1) * (ACC_MEM_ENTRY / nVirtualThread) + (padT + yT) * nFilterinLoop + nFilterinLoop > ACC_BUFF_DEPTH)
+      (nVirtualThread - 1) * (ACC_MEM_ENTRY / nVirtualThread) + (ppDiv - 1) * accPart() + (padT + yT) * nFilterinLoop +
+              nFilterinLoop > ACC_BUFF_DEPTH)
     nFilterinLoop = pickNF(biasRows = 1);
+  return nFilterinLoop;
+  };
+  uint32_t nFilterinLoop = baseNF();
+  if (!nFilterinLoop && ppDiv == 2) ppDiv = 1, nFilterinLoop = baseNF();   //#### JO: EVTA_ST_PP: the tile needs the whole part
   //#### JO added (2026-11-08, depthwise): per thread nF blocks: acc nF x (tile + bias + shift entry), inp nF input tiles,
   //#### wgt nF x KH x KW entries (dw_convolution_evta checked that one block fits)
   const uint32_t cBlocks = dw ? 1 : numInputChannel / 16;
@@ -1834,6 +1889,12 @@ void conv_kernel(uint32_t sizeOutTileH,
   //#### 10 x 60 = 600 > 512 entries, 5 blocks in 2 groups (the input, 49 entries per block, is LOADed twice).
   //#### EVTA_WGT_FIT=0: as before.
   static const bool wgtFitEnv = !getenv("EVTA_WGT_FIT") || atoi(getenv("EVTA_WGT_FIT")) != 0;
+  static const bool poolPairEnv = !getenv("EVTA_POOL_PAIR") || atoi(getenv("EVTA_POOL_PAIR")) != 0;
+  const bool o2ok = dw2 || (evtaO2() && !dw && (!pool || poolPairEnv) && !(res && res->madd) && !rep4 && ACC_BUFF_DEPTH >= 2 * ACC_MEM_ENTRY);
+  static const bool o2EvenEnv = !getenv("EVTA_O2_EVEN") || atoi(getenv("EVTA_O2_EVEN")) != 0;
+  static const bool o2Nf2Env = !getenv("EVTA_O2_NF2") || atoi(getenv("EVTA_O2_NF2")) != 0;
+  //#### JO changed (2026-12-12, EVTA_ST_PP): the weight fit and the O2 kernel count as a function of ppDiv (adjNF)
+  auto adjNF = [&](uint32_t nFilterinLoop) {
   if (wgtFitEnv && evtaConvBurst() && !dw && !pool && KH == 1 && KW == 1 && cBlocks > 1 &&
       nFilterinLoop * cBlocks > WGT_MEM_ENTRY / nVirtualThread) {
     uint32_t n = min(nFilterinLoop, WGT_MEM_ENTRY / nVirtualThread / cBlocks);
@@ -1859,9 +1920,6 @@ void conv_kernel(uint32_t sizeOutTileH,
   //#### JO changed (2026-12-11): also with a fused max pool (EVTA_POOL_PAIR=0: not): each half's pooled area after its bias entries,
   //#### the pool passes per half (or both in one instruction, PoolMax2Context hs_); Resnet conv0 + pool ran on a quarter of the
   //#### 32 x 32 GEMM (Resnet50Tv conv0 2.27 of 17.21 ms, GEMM steps 1.33 ms)
-  static const bool poolPairEnv = !getenv("EVTA_POOL_PAIR") || atoi(getenv("EVTA_POOL_PAIR")) != 0;
-  const bool o2ok = dw2 || (evtaO2() && !dw && (!pool || poolPairEnv) && !(res && res->madd) && !rep4 && ACC_BUFF_DEPTH >= 2 * ACC_MEM_ENTRY);
-  static const bool o2EvenEnv = !getenv("EVTA_O2_EVEN") || atoi(getenv("EVTA_O2_EVEN")) != 0;
   //#### JO changed (2026-12-08): nF + 1 only when a residual add's tiles (nF x the padded tile, in inp from the thread's base or
   //#### above INP_MEM_ENTRY) still fit the thread's inp part (Resnet18 layer1, 28 x 28 tiles, 2 threads: 2 x 784 > 1024 wrote
   //#### past inp entry 4095: wrong on the board, heap corruption in the simulator)
@@ -1869,9 +1927,8 @@ void conv_kernel(uint32_t sizeOutTileH,
   //#### kernels per group fit (fewer groups: the input tiles are LOADed fewer times). The largest n <= 2 x the one-half capacity
   //#### (tile + yT + a bias entry + pooled area per slot) that divides the kernel blocks, keeps a 1 x 1 conv's weights of a half
   //#### in the thread's wgt part and a residual add's n tiles in its inp part. EVTA_O2_NF2=0: as before.
-  static const bool o2Nf2Env = !getenv("EVTA_O2_NF2") || atoi(getenv("EVTA_O2_NF2")) != 0;
   if (o2ok && o2Nf2Env && !dw) {
-    const uint32_t cap = (ACC_MEM_ENTRY / nVirtualThread - (rep4 ? 3 : 0)) / (padT + yT + 1 + poolP);
+    const uint32_t cap = (accPart() - (rep4 ? 3 : 0)) / (padT + yT + 1 + poolP);   //#### JO: accPart (EVTA_ST_PP, 2026-12-12)
     const uint32_t nMax = min(KN / nVirtualThread / 16, 2 * cap);
     for (uint32_t n = nMax; n > nFilterinLoop; n--) {
       if ((KN / 16) % (n * nVirtualThread) != 0) continue;
@@ -1886,6 +1943,16 @@ void conv_kernel(uint32_t sizeOutTileH,
   if (o2ok && o2EvenEnv && nFilterinLoop % 2 && !dw) {
     if (o2Up && (KN / 16) % ((nFilterinLoop + 1) * nVirtualThread) == 0) nFilterinLoop++;
     else if (nFilterinLoop > 1 && (KN / 16) % ((nFilterinLoop - 1) * nVirtualThread) == 0) nFilterinLoop--;
+  }
+  return nFilterinLoop;
+  };
+  nFilterinLoop = adjNF(nFilterinLoop);
+  //#### JO added (2026-12-12, EVTA_ST_PP): ping-pong only when the half part keeps nF (ppFree) or ppRule
+  if (ppDiv == 2 && !ppRule) {
+    ppDiv = 1;
+    const uint32_t nFull = adjNF(baseNF());
+    ppDiv = 2;
+    if (nFull > nFilterinLoop) ppDiv = 1, nFilterinLoop = nFull;
   }
   const bool o2 = o2ok && nFilterinLoop >= 2;
   const uint32_t nP = o2 ? (nFilterinLoop + 1) / 2 : nFilterinLoop;   // kernel slots per half
@@ -1931,12 +1998,37 @@ void conv_kernel(uint32_t sizeOutTileH,
   const bool resAhead = ahead && res && res->add;
   static const bool aheadLog = getenv("EVTA_AHEAD_LOG") && atoi(getenv("EVTA_AHEAD_LOG"));
   if (aheadLog)
-    fprintf(stderr, "EVTA_AHEAD %s ahead %d res %d open %d last %d groups %u nF %u C %u nvt %u\n",
+    fprintf(stderr, "EVTA_AHEAD %s ahead %d res %d open %d last %d groups %u nF %u C %u nvt %u pp %u par %u\n",
             gAhead.on ? "on" : "off", ahead, resAhead, gAhead.open, gAhead.last, nGroups, nFilterinLoop, cBlocks,
-            nVirtualThread);
+            nVirtualThread, (ppDiv == 2 || opgOn) && ahead ? (opgOn ? 2u : 1u) : 0u, gAhead.par);   //#### JO: pp (2: out pages), par (EVTA_ST_PP, 2026-12-12)
   for (uint32_t filterIdx = 0; filterIdx < nGroups; filterIdx++) {
     const bool tokIn = !(ahead && gAhead.open);                      // the resets give the first LOADs their tokens
     const bool closeOut = !ahead || (gAhead.last && filterIdx + 1 == nGroups);   // end this group as before
+    //#### JO added (2026-12-12, EVTA_ST_PP): pp: this group's acc part (par) is the upper half of each thread's part when par is 1;
+    //#### accBase: thread t's base. The s2g pops of the stores that read the entries this group writes (and of all before
+    //#### them: the tokens are counted in order) go with this group's first compute instruction (was: right after each STORE)
+    //#### JO changed (2026-12-12, opgOn): pp with out pages: the group's GEMMs write out page par (VTASetOutPage) and its STOREs read
+    //#### there (outOff); acc and the bias records stay whole (ppAcc 0). A pending STORE is no conflict only if it is of the same
+    //#### mode and the other par
+    //const bool pp = ppDiv == 2 && ahead;
+    const bool pp = (ppDiv == 2 || opgOn) && ahead;
+    const uint32_t par = pp ? gAhead.par : 0;
+    const uint32_t ppAcc = ppDiv == 2 ? par : 0;
+    const uint32_t outOff = pp && opgOn ? par * ACC_BUFF_DEPTH : 0;
+    auto accBase = [&](uint32_t t) { return t * ACC_MEM_ENTRY / nVirtualThread + ppAcc * accPart(); };
+    auto keepT = [&](uint32_t t) { return t + ppAcc * nVirtualThread; };   // EVTA_BIAS_KEEP record of the part
+    {
+      int lastHit = -1;
+      for (uint32_t i = 0; i < gAhead.nSt; i++)
+        //if (!pp || !gAhead.st[i].pp || gAhead.st[i].par == par) lastHit = (int)i;
+        if (!pp || !gAhead.st[i].pp || gAhead.st[i].opg != opgOn || gAhead.st[i].par == par) lastHit = (int)i;
+      for (int i = 0; i <= lastHit; i++)
+        for (uint32_t k = 0; k < gAhead.st[i].n; k++) VTADepPop(vtaCmdH, 3, 2);
+      const uint32_t nPop = (uint32_t)(lastHit + 1);
+      for (uint32_t i = nPop; i < gAhead.nSt; i++) gAhead.st[i - nPop] = gAhead.st[i];
+      gAhead.nSt -= nPop;
+    }
+    if (outOff) VTASetOutPage(vtaCmdH, 1);   //#### JO added (2026-12-12, opgOn): back to 0 before the STOREs
 
     //#### JO changed (2026-11-16, EVTA_LOAD_AHEAD): the inp half alternates across the groups of a run (was: channel 0
     //#### always in the upper half). The next group's first input LOAD waits only for thread 0's last GEMM; with an odd
@@ -2010,7 +2102,7 @@ void conv_kernel(uint32_t sizeOutTileH,
     // Push operations for resetting Acc memory
     for (uint32_t threadIdx = 0; threadIdx < nVirtualThread; threadIdx++) {
       // acc buffer reset
-      uint32_t outputSramBaseAddr = threadIdx * ACC_MEM_ENTRY / nVirtualThread;
+      uint32_t outputSramBaseAddr = accBase(threadIdx);   //#### JO: accBase (EVTA_ST_PP, 2026-12-12)
       if (biasReset) {
         uint32_t T = KS;   //#### JO: KS (2026-11-29)
         //#### JO changed (2026-12-02): biasRep4: the 4 copies of each block (biasAt, biasRep4)
@@ -2022,7 +2114,7 @@ void conv_kernel(uint32_t sizeOutTileH,
         if (o2) {
           for (uint32_t h = 0; h < 2; h++) {
             //#### JO changed (2026-12-08): the half's kernels are consecutive (bOff + h nP, one row), kept across tiles (kind 2 = half 1)
-            if (!accKeepHit(idEVTA, threadIdx, h ? 2 : 0, vta_bias_buf, bOff + h * nP, nInHalf(h), sram_offset + h * ACC_MEM_ENTRY))
+            if (!accKeepHit(idEVTA, keepT(threadIdx), h ? 2 : 0, vta_bias_buf, bOff + h * nP, nInHalf(h), sram_offset + h * ACC_MEM_ENTRY))
               VTALoadBuffer2D(vtaCmdH, (int32_t *)vta_bias_buf, bOff + h * nP, nInHalf(h), 1, 16 * nInHalf(h), 0, 0, 0, 0,
                               sram_offset + h * ACC_MEM_ENTRY, 3);
             if (!o2m)
@@ -2035,7 +2127,7 @@ void conv_kernel(uint32_t sizeOutTileH,
             gHalf = HalfSpec();
           }
         } else {
-        if (!accKeepHit(idEVTA, threadIdx, 0, vta_bias_buf, bOff, R * nFilterinLoop, sram_offset))
+        if (!accKeepHit(idEVTA, keepT(threadIdx), 0, vta_bias_buf, bOff, R * nFilterinLoop, sram_offset))
           VTALoadBuffer2D(vtaCmdH, (int32_t *)vta_bias_buf, bOff,
                           R * nFilterinLoop, 1, 16 * R * nFilterinLoop, 0, 0, 0, 0, sram_offset, 3);
         pushBiasReset(vtaCmdH, idEVTA, outputSramBaseAddr, sram_offset, T, nFilterinLoop, R);
@@ -2198,7 +2290,10 @@ void conv_kernel(uint32_t sizeOutTileH,
     //#### of the group: the weights all with block 0 (wgtAll), no residual LOAD, no pool / depthwise. Resnet50 1 x 1 reduce convs
     //#### (input 0.8 MB, GEMM 0.1 ms). EVTA_INP2=0: as before
     static const bool inp2Env = !getenv("EVTA_INP2") || atoi(getenv("EVTA_INP2")) != 0;
-    const bool inp2 = inp2Env && wgtAll && !dw && !pool && !(res && res->add) && cBlocks > (k2 ? 2u : 1u);
+    //#### JO added (2026-12-12, timing only, results wrong): EVTA_TIME_INP2_ANY=1 also when the weights are LOADed per block / chunk
+    //#### into the same entries (the bound of double-buffered weights)
+    static const bool inp2Any = getenv("EVTA_TIME_INP2_ANY") && atoi(getenv("EVTA_TIME_INP2_ANY"));
+    const bool inp2 = inp2Env && (wgtAll || inp2Any) && !dw && !pool && !(res && res->add) && cBlocks > (k2 ? 2u : 1u);
     if (inp2) VTADepPush(vtaCmdH, 2, 1);
     // Push operations for loading input and weight then gemming
     for (uint32_t channelIdx = 0; channelIdx < cBlocks;
@@ -2296,8 +2391,7 @@ void conv_kernel(uint32_t sizeOutTileH,
       if (rqaNow) VTARequant(vtaCmdH, 1, 3, shift, lo0, hi0);
       for (uint32_t threadIdx = 0; threadIdx < nVirtualThread; threadIdx++) {
 
-        uint32_t outputSramBaseAddr =
-            threadIdx * ACC_MEM_ENTRY / nVirtualThread;
+        uint32_t outputSramBaseAddr = accBase(threadIdx);   //#### JO: accBase (EVTA_ST_PP, 2026-12-12)
         uint32_t weightSramBaseAddr =
             threadIdx * (WGT_MEM_ENTRY / nVirtualThread);
         VTADepPop(vtaCmdH, 1, 2);
@@ -2440,7 +2534,7 @@ void conv_kernel(uint32_t sizeOutTileH,
       for (uint32_t half = 0; half < (o2 && !o2m ? 2u : 1u); half++) {
       const uint32_t nFh = nInHalf(half);
       //uint32_t outputSramBaseAddr = threadIdx * ACC_MEM_ENTRY / nVirtualThread;
-      uint32_t outputSramBaseAddr = threadIdx * ACC_MEM_ENTRY / nVirtualThread + half * ACC_MEM_ENTRY;
+      uint32_t outputSramBaseAddr = accBase(threadIdx) + half * ACC_MEM_ENTRY;   //#### JO: accBase (EVTA_ST_PP, 2026-12-12)
       uint32_t inputSramBaseAddr = threadIdx * (INP_MEM_ENTRY / nVirtualThread);
       uint32_t weightSramBaseAddr =
           threadIdx * (WGT_MEM_ENTRY / nVirtualThread);
@@ -2782,11 +2876,13 @@ void conv_kernel(uint32_t sizeOutTileH,
       VTADepPush(vtaCmdH, 2, 3);
     }
     if (rqConv) VTARequant(vtaCmdH, 0, 0, 0, 0, 0);   //#### JO added (2026-11-04)
+    if (outOff) VTASetOutPage(vtaCmdH, 0);   //#### JO added (2026-12-12, opgOn)
 
     // Push operations for storing the results
     for (uint32_t threadIdx = 0; threadIdx < nVirtualThread; threadIdx++) {
 
-      uint32_t outputSramBaseAddr = threadIdx * ACC_MEM_ENTRY / nVirtualThread;
+      //uint32_t outputSramBaseAddr = accBase(threadIdx);   //#### JO: accBase (EVTA_ST_PP, 2026-12-12)
+      uint32_t outputSramBaseAddr = accBase(threadIdx) + outOff;   //#### JO: + outOff (the out page, 2026-12-12)
       VTADepPop(vtaCmdH, 2, 3);
 
       //#### JO added (2026-11-02): fused max pool: the pooled area, not the conv tile
@@ -2843,9 +2939,25 @@ void conv_kernel(uint32_t sizeOutTileH,
           }
         }
       }
+      //#### JO added (2026-12-12, timing only, results wrong): EVTA_TIME_STORE_NOWAIT=1: the next compute does not wait for this STORE
+      //#### (but the run's last one; the bound of STOREs overlapped with the next group's GEMMs)
+      static const bool stNoWait = getenv("EVTA_TIME_STORE_NOWAIT") && atoi(getenv("EVTA_TIME_STORE_NOWAIT"));
+      if (!(stNoWait && !closeOut)) {
       VTADepPush(vtaCmdH, 3, 2);
-      VTADepPop(vtaCmdH, 3, 2);
+      //#### JO changed (2026-12-12, EVTA_ST_PP): the pop at the start of the next group that writes these entries (gAhead.st),
+      //#### or below when closeOut (was: here, so the next group's first compute instruction took it)
+      // VTADepPop(vtaCmdH, 3, 2);
+      if (threadIdx > 0) gAhead.st[gAhead.nSt - 1].n++;
+      else gAhead.st[gAhead.nSt++] = {1, par, pp, opgOn};
+      }
     }
+    //#### JO added (2026-12-12, EVTA_ST_PP): the run's end (or a closed group): every store token back as before
+    if (closeOut) {
+      for (uint32_t i = 0; i < gAhead.nSt; i++)
+        for (uint32_t k = 0; k < gAhead.st[i].n; k++) VTADepPop(vtaCmdH, 3, 2);
+      gAhead.nSt = 0;
+    }
+    if (pp) gAhead.par ^= 1;
     //#### JO added (2026-11-16, EVTA_LOAD_AHEAD): the next group's first LOADs take this group's last tokens
     gAhead.open = ahead && !closeOut;
     gAhead.inpPtr = inputSramPtr;

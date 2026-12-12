@@ -21,6 +21,14 @@
 
 ---
 
+### 2026-12-12 낮 ubuntu2 — out 버퍼 두 page(`OPG=1`, `_opg` 판, `EVTA_OUT_PAGE`)
+- **바뀐 것:** ISA `VTAGemInsn.out_page`(pad 비트, hw_spec.h 세 벌). HLS `vta.cc` / `vta.h`(`VTA_OPG`), RTL `sa_uexp` / `sa_ctrl` / `gemm_sa` / `sa_rmw` / `gemm_2clka` / `gen_gemm_2clk_bd.py`(+ 다시 만든 `gemm_2clk_bd.v`), Makefile `OPG=1`, `hls.tcl`, `vivado.tcl`, tb `run_g2sys.sh` `OPG=1`. vtalib-systolic `VTASetOutPage`(보드 / 시뮬레이터 queue, 시뮬레이터 out 두 page), `conv_kernel` `evtaOutPage`. `utils/hwver/bit_readme.py`에 `_opg`. 출력은 그대로(7개 모델 dump, 300장 hash). 새 판에서 Resnet50Tv 12.13 ms(`_sr` 판 12.27). 문서 [resnet50_optimization.md](resnet50_optimization.md) §5.17.
+- **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir; 이름에 `_opg`가 없는 판에서는 동작이 같음). 보드의 `_pcsysO` 7개 모델, Eval 3개, Resnet50Tv `_pcsystimed`는 이미 새로 넣음. `bitstream`: `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_378mhz_g544_bn_k2_o2pkh_grqa_rq.bin`, archive `bit/evta_single_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_378MHz_g544_261212/`(single `SYS_BIN`도 이 판으로: `run_all.sh`, `collect_hw_bundles.py`).
+
+### 2026-12-12 아침 ubuntu2 — STORE ping-pong(`EVTA_ST_PP`, 기본 1)
+- **바뀐 것:** vtalib-systolic `VTABundle.cpp` `conv_kernel`(`accBase`: 각 thread의 acc 몫을 반으로 나눠 group이 번갈아 씀, store token을 두 group 뒤에 받음 `gAhead.st`; nF 고르기를 `baseNF` / `adjNF`로 묶음). 시간만 재는 `EVTA_TIME_STORE_NOWAIT` / `EVTA_TIME_INP2_ANY`도 같이 들어감. 하드웨어는 그대로. 출력은 그대로(7개 모델 dump, 300장 hash). `_sr` 판 Resnet50Tv 13.49 → 12.27, Resnet50 13.46 → 12.21, MobileNetV2Tf 5.71 → 5.35 ms. `EVTA_ST_PP=0`이면 전처럼. 문서 [resnet50_optimization.md](resnet50_optimization.md) §5.15–5.16.
+- **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir; PC `build_pcsysO` 등). 보드의 7개 모델 `_pcsysO`, Eval 3개, Resnet50Tv `_pcsystimed`는 이미 새로 넣음.
+
 ### 2026-12-12 새벽 ubuntu2 — 입력 LOAD를 한 블록 더 앞서(`EVTA_INP2`, 기본 켬)
 - **바뀐 것:** vtalib-systolic `VTABundle.cpp` `conv_kernel`(`inp2`: group reset 뒤 compute token 하나 더, 마지막 블록 뒤 LOAD 쪽이 거둠). 하드웨어는 그대로. 출력은 그대로(7개 모델 dump, 300장 hash). `_sr` 판 Resnet50Tv 14.24 → 13.48, MobileNetV2Tf 5.86 → 5.71 ms. `EVTA_INP2=0`이면 전처럼. 문서 [resnet50_optimization.md](resnet50_optimization.md) §5.14.
 - **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir; PC `build_pcsysO` 등). 보드의 `_pcsysO` / `_pcsystimed`(Resnet50Tv)는 이미 새로 넣음.

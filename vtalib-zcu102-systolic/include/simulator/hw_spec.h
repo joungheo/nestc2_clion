@@ -389,7 +389,10 @@ typedef struct {
   //#### JO added (2026-12-09, docs/evta_gemm_32x32.md §7): bias reset (with reset_reg, acc[dst] = acc[src]) in the simulator too
   //uint64_t pad_0          : 7;
   uint64_t bias_reset     : 1;
-  uint64_t pad_0          : 6;
+  //#### JO added (2026-12-12, docs/resnet50_optimization.md §5.17): out_page (sim_driver.cc: out entry dst + out_page x VTA_ACC_BUFF_DEPTH)
+  //uint64_t pad_0          : 6;
+  uint64_t out_page       : 1;
+  uint64_t pad_0          : 5;
   uint64_t pad_1          : 64;
 } VTAGemInsn;
 

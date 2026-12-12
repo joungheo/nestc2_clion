@@ -17,14 +17,17 @@ module sa_uexp #(
   parameter UA = 13,                    // uop memory address bits (8,192 uops)
   parameter IT = 14,                    // loop iteration bits
   parameter U_RD = 2,                   // uop memory read latency
-  parameter IW = UA + (UA + 1) + 2 * IT + 2 * DW + 2 * SW + 2 * WW + 29,
+  //#### JO added (2026-12-12, out pages, docs/resnet50_optimization.md §5.17): OPG = 1: instruction bit 29 of the bits = out_page
+  //#### (VTAGemInsn), the top bit of the step (gemm_sa: the out write address bit DW-1, the out page; O2 only)
+  parameter OPG = 0,
+  parameter IW = UA + (UA + 1) + 2 * IT + 2 * DW + 2 * SW + 2 * WW + 29 + OPG,
   //#### JO added (2026-12-07, 32 x 16 GEMM, docs/evta_gemm_2clk.md §10.8): K2 = 1 adds {kp, wgt2 + wgt offset} on top of the step
   //#### (uop memory bit 61 = kp, bits DW + SW + WW .. + WW - 1 = wgt2)
   parameter K2 = 0,
   //#### JO added (2026-12-07, 32 x 32 GEMM, docs/evta_gemm_2clk.md §10.9): O2 = 1 (needs K2) adds op (uop memory bit 60, the
   //#### output pair k, k + 1) on top
   parameter O2 = 0,
-  parameter OW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0) + O2
+  parameter OW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0) + O2 + OPG
 ) (
   input  wire          clk,
   input  wire          rst,
@@ -48,7 +51,8 @@ module sa_uexp #(
   reg [DW-1:0]   n_dfo, n_dfi;
   reg [SW-1:0]   n_sfo, n_sfi;
   reg [WW-1:0]   n_wfo, n_wfi;
-  reg [28:0]     n_bits;                // {g2s, g2l, dw, rq, bias, reset}
+  localparam NBT = 29 + OPG;            // #### JO (2026-12-12, OPG): + out_page on top
+  reg [NBT-1:0]  n_bits;                // {[pg,] g2s, g2l, dw, rq, bias, reset}
   wire           take;                  // active state loads the next instruction
   assign s_insn_tready = !nv || take;
 
@@ -64,7 +68,7 @@ module sa_uexp #(
   wire [SW-1:0]  i_sfi  = s_insn_tdata[P_F + 2 * DW + SW +: SW];
   wire [WW-1:0]  i_wfo  = s_insn_tdata[P_F + 2 * DW + 2 * SW +: WW];
   wire [WW-1:0]  i_wfi  = s_insn_tdata[P_F + 2 * DW + 2 * SW + WW +: WW];
-  wire [28:0]    i_bits = s_insn_tdata[P_F + 2 * DW + 2 * SW + 2 * WW +: 29];
+  wire [NBT-1:0] i_bits = s_insn_tdata[P_F + 2 * DW + 2 * SW + 2 * WW +: NBT];
   wire [UA:0]    i_ul1  = i_end - {1'b0, i_bgn} - 1'b1;
 
   always @(posedge clk) begin
@@ -87,7 +91,7 @@ module sa_uexp #(
   reg [DW-1:0]   d_in, d_out, a_dfo, a_dfi;
   reg [SW-1:0]   s_in, s_out, a_sfo, a_sfi;
   reg [WW-1:0]   w_in, w_out, a_wfo, a_wfi;
-  reg [28:0]     a_bits;
+  reg [NBT-1:0]  a_bits;
 
   // FIFO room: issue only when every step in flight (U_RD + 2 stages) still fits
   localparam FD = 16, FA = 4, PIPE = U_RD + 2;
@@ -128,7 +132,7 @@ module sa_uexp #(
   assign uop_en = iss;
 
   // ---------------- side information along the uop read (U_RD cycles) ----------------
-  localparam SB = DW + SW + WW + 3 + 29;       // offsets, last, first, valid, bits
+  localparam SB = DW + SW + WW + 3 + NBT;      // offsets, last, first, valid, bits
   reg [SB-1:0] sp [0:U_RD-1];
   integer k;
   always @(posedge clk) begin
@@ -143,7 +147,7 @@ module sa_uexp #(
   wire          p_last = sd[DW + SW + WW];
   wire          p_first = sd[DW + SW + WW + 1];
   wire          p_v = sd[DW + SW + WW + 2];
-  wire [28:0]   o_bits = sd[DW + SW + WW + 3 +: 29];   // {g2s, g2l, dw, rq[23:0], bias, reset}
+  wire [NBT-1:0] o_bits = sd[DW + SW + WW + 3 +: NBT];   // {[pg,] g2s, g2l, dw, rq[23:0], bias, reset}
 
   // ---------------- add the offsets, form the step ----------------
   reg          sv;
@@ -159,8 +163,12 @@ module sa_uexp #(
     //always @(posedge clk) st[OW-1:DW+SW+WW+32] <= {uop_data[61], uop_data[DW + SW + WW +: WW] + o_w};
     always @(posedge clk) st[DW+SW+WW+32 +: WW+1] <= {uop_data[61], uop_data[DW + SW + WW +: WW] + o_w};
     if (O2) begin : g_o2   //#### JO added (2026-12-07, O2)
-      always @(posedge clk) st[OW-1] <= uop_data[60];
+      //always @(posedge clk) st[OW-1] <= uop_data[60];
+      always @(posedge clk) st[OW-1-OPG] <= uop_data[60];
     end
+  end endgenerate
+  generate if (OPG) begin : g_pg   //#### JO added (2026-12-12, OPG): the out page on top
+    always @(posedge clk) st[OW-1] <= o_bits[29];
   end endgenerate
 
   // ---------------- step FIFO (distributed RAM) with a registered output ----------------

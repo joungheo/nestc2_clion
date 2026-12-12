@@ -26,7 +26,11 @@
 module gemm_2clka #(
   parameter N = 16, DW = 12, SW = 12, WW = 11, L_RD = 2, DWU = 1,
   parameter UA = 13, IT = 14,
-  parameter IW = UA + (UA + 1) + 2 * IT + 2 * DW + 2 * SW + 2 * WW + 29,
+  //#### JO added (2026-12-12, out pages, docs/resnet50_optimization.md §5.17): OPG = 1 (needs O2): + out_page on top of the
+  //#### instruction (sa_uexp OPG) -> the step -> gemm_sa: the out writes of gemm_sa at address bit DW-1 = the page (the out halves
+  //#### of gemm_2clk_bd are twice as deep). The HLS compute's out accesses stay on page 0 (bit DW-1 cleared, as before).
+  parameter OPG = 0,
+  parameter IW = UA + (UA + 1) + 2 * IT + 2 * DW + 2 * SW + 2 * WW + 29 + OPG,
   parameter LH = 9,                       // read latency the HLS compute is built with (vta.cc VTA_ACC_LAT)
   parameter FA = 5,                       // request / response ring: 2^FA entries
   //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.7): BN 1 = the acc B write data in the request ring as one 128-bit lane
@@ -207,10 +211,11 @@ module gemm_2clka #(
 
   //localparam OW = DW + SW + WW + 32;
   //localparam OW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0);
-  localparam OW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0) + O2;
+  //localparam OW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0) + O2;
+  localparam OW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0) + O2 + OPG;   //#### JO (2026-12-12): + OPG
   localparam [OW-1:0] DWM = ~({{(OW-2){1'b0}}, 2'b11} << (DW + SW + WW + 30));   // DWU = 0: emit / dw cleared
   wire [OW-1:0] su_d; wire su_v, su_r, x_busy, g_busy;
-  sa_uexp #(.DW(DW), .SW(SW), .WW(WW), .UA(UA), .IT(IT), .U_RD(2), .K2(K2), .O2(O2)) uexp (
+  sa_uexp #(.DW(DW), .SW(SW), .WW(WW), .UA(UA), .IT(IT), .U_RD(2), .K2(K2), .O2(O2), .OPG(OPG)) uexp (
     .clk(clk_f), .rst(rst), .s_insn_tdata(ib), .s_insn_tvalid(ibv), .s_insn_tready(ix_ready),
     .uop_addr(ur_addr), .uop_en(ur_en), .uop_data(ur2),
     .m_uop_tdata(su_d), .m_uop_tvalid(su_v), .m_uop_tready(su_r), .busy(x_busy));
@@ -225,7 +230,7 @@ module gemm_2clka #(
   wire [DW-1:0] acc1_rd_addr, acc1_wr_addr, out1_wr_addr;
   wire [32*N-1:0] acc1_wr_data;
   wire [8*N-1:0] out1_wr_data;
-  gemm_sa #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(DWU), .K2(K2), .O2(O2), .PK(PK), .DW2(DW2), .GRQA(GRQA)) sa (
+  gemm_sa #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(DWU), .K2(K2), .O2(O2), .PK(PK), .DW2(DW2), .GRQA(GRQA), .OPG(OPG)) sa (
     .clk(clk_f), .rstn(!rst), .s_uop_tdata(DWU ? su_d : su_d & DWM), .s_uop_tvalid(su_v), .s_uop_tready(su_r),
     .m_done_tdata(), .m_done_tvalid(d_v), .m_done_tready(1'b1),
     .m_g2l_tvalid(l_v), .m_g2l_tready(1'b1), .m_g2s_tvalid(s_v), .m_g2s_tready(1'b1),

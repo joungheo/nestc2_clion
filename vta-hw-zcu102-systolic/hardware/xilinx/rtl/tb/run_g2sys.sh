@@ -8,7 +8,11 @@
 set -e
 T=$(cd "$(dirname "$0")" && pwd); R=$(cd $T/.. && pwd); X=$(cd $R/.. && pwd); B=$(cd $X/../.. && pwd)/build
 A=${ASYNC:-0}; LH=${LH:-9}; O2V=${O2:-0}   # O2=1: NOBIAS=1 by default (bias rows read src in the dst half)
-if [ "$A" = 1 ]; then W=$B/g2sysa; IP=${IP:-zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clka$LH}; else W=$B/g2sys; fi
+#### JO added (2026-12-12, docs/resnet50_optimization.md §5.17): OPG=1 (with O2=1): two out pages; the IP zcu102_..._sa_amul_dw_rqa_2clka<LH>_opg,
+#### the generator picks each GEMM's page at random (-DVTA_OPG), the store port reads both pages; work dir build/g2sysa_opg
+OPGD=; [ "${OPG:-0}" = 1 ] && OPGD=-DVTA_OPG
+if [ "${OPG:-0}" = 1 ]; then W=$B/g2sysa_opg; IP=${IP:-zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka${LH}_opg};
+elif [ "$A" = 1 ]; then W=$B/g2sysa; IP=${IP:-zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clka$LH}; else W=$B/g2sys; fi
 mkdir -p $W
 IP=${IP:-zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_2clk}
 HV=$B/hardware/xilinx/hls/$IP/vta_compute/soln/impl/verilog
@@ -17,10 +21,10 @@ export PATH=$HOME/bin_sudo_docker:$PATH
 CF=$(cd $X && python3 ../../config/vta_config.py --cflags)
 S="source /tools/Xilinx/v2020.1/Vivado/2020.1/settings64.sh >/dev/null"
 docker exec -u ubuntu -w $W vivado2020-build bash -c "$S; cd $X && g++ -std=c++11 -O1 -w -I/tools/Xilinx/v2020.1/Vivado/2020.1/include $CF \
-    -DVTA_SYSTOLIC -DVTA_ALU_MUL -DVTA_DWU -DVTA_GEMM_2CLK src/vta.cc sim/g2sys_gen.cc -o $W/gen && cd $W && cp $HV/*.dat . && \
+    -DVTA_SYSTOLIC -DVTA_ALU_MUL -DVTA_DWU -DVTA_GEMM_2CLK ${OPGD} src/vta.cc sim/g2sys_gen.cc -o $W/gen && cd $W && cp $HV/*.dat . && \
   xvlog -sv $HV/*.v $R/sa_pe.v $R/sa_array.v $R/sa_ctrl.v $R/sa_rmw.v $R/sa_dw.v $R/sa_pe_pk.v $R/sa_array_pk.v $R/gemm_sa.v $R/sa_uexp.v $R/gemm_2clk.v $R/gemm_2clka.v $R/gemm_2clk_bd.v \
     $T/tb_g2sys.sv \$XILINX_VIVADO/data/verilog/src/glbl.v > xvlog.log 2>&1 || { grep -E 'ERROR' xvlog.log | head -20; exit 1; }; \
-  xelab -L unisims_ver -timescale 1ns/1ps -generic_top ASYNC=$A -generic_top LH=$LH -generic_top BN=${BN:-0} -generic_top K2=${K2:-0} -generic_top O2=${O2:-0} -generic_top PK=${PK:-0} tb_g2sys glbl -s tb > xelab.log 2>&1 || { grep -E 'ERROR' xelab.log | head -20; exit 1; }"
+  xelab -L unisims_ver -timescale 1ns/1ps -generic_top ASYNC=$A -generic_top LH=$LH -generic_top BN=${BN:-0} -generic_top K2=${K2:-0} -generic_top O2=${O2:-0} -generic_top PK=${PK:-0} -generic_top OPG=${OPG:-0} tb_g2sys glbl -s tb > xelab.log 2>&1 || { grep -E 'ERROR' xelab.log | head -20; exit 1; }"
 for s in $SEEDS; do
   mkdir -p $W/s$s
   docker exec -e UHALF=${UHALF:-0} -e NOBIAS=${NOBIAS:-$O2V} -e WCLIP=${PK:-0} -u ubuntu -w $W vivado2020-build bash -c "$S; ./gen s$s $s ${NG:-60} && xsim tb -R -testplusarg dir=s$s -testplusarg tf=${TF:-1.798} -testplusarg ts=${TS:-2.5} -testplusarg ph=${PH:-0.$((s * 37 % 100))} > xsim_s$s.log 2>&1"
