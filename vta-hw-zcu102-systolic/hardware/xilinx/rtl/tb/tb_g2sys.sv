@@ -56,6 +56,8 @@ module tb_g2sys;
   parameter ASYNC = 0, LH = 9, BN = 0;   // BN: gemm_2clka narrow acc B (2026-12-07)
   parameter K2 = 0, O2 = 0, PK = 0;      // #### JO added (2026-12-07; PK: 2b)
   parameter OPG = 0;                     // #### JO added (2026-12-12): two out pages (O2): out_exp has 8192 entries, st_out reads both
+  parameter BF = 0;                      // #### JO added (2026-12-12): bias fold (O2): the instruction word is 168 bits (UB)
+  localparam UB = BF ? 168 : 160;
   localparam NO = OPG ? 8192 : 4096, NH = OPG ? 4096 : 2048;
   localparam NWG = 16;
   reg clk_f = 0, clk_s = 0;
@@ -86,7 +88,7 @@ module tb_g2sys;
   wire        c_acc_a_en, c_acc_b_en, c_out_en, c_uop_en;
   wire [63:0] c_acc_a_we, c_acc_b_we; wire [15:0] c_out_we; wire [7:0] c_uop_we;
   wire [511:0] c_acc_a_din, c_acc_b_din, c_acc_a_dout, c_acc_b_dout; wire [127:0] c_out_din, c_out_dout; wire [63:0] c_uop_din;
-  wire [159:0] c_uop_d; wire c_uop_v, c_uop_r; wire [7:0] c_done_d; wire c_done_v, c_done_r;
+  wire [UB-1:0] c_uop_d; wire c_uop_v, c_uop_r; wire [7:0] c_done_d; wire c_done_v, c_done_r;
   reg  [5:0]  s_awaddr = 0, s_araddr = 0; reg s_awvalid = 0, s_wvalid = 0, s_arvalid = 0; reg [31:0] s_wdata = 0;
   wire        s_awready, s_wready, s_arready, s_rvalid, s_bvalid; wire [31:0] s_rdata;
 
@@ -153,7 +155,7 @@ module tb_g2sys;
   wire [511:0] aa_din, ab_din, aa_dout, ab_dout; wire [127:0] o_din, i_din, i_dout;
   wire [31:0] w_addr [0:NWG-1]; wire w_en [0:NWG-1]; wire [127:0] w_dout [0:NWG-1];
   reg [31:0] so_addr = 0; reg so_en = 0; wire [127:0] so_dout;   // #### JO added (2026-12-07, O2): the store's read port
-  gemm_2clk_bd #(.DW(12), .SW(12), .WW(11), .UB(160), .DWU(1), .ASYNC(ASYNC), .LH(LH), .BN(BN), .K2(K2), .O2(O2), .PK(PK), .OPG(OPG)) g (
+  gemm_2clk_bd #(.DW(12), .SW(12), .WW(11), .UB(UB), .DWU(1), .ASYNC(ASYNC), .LH(LH), .BN(BN), .K2(K2), .O2(O2), .PK(PK), .OPG(OPG), .BF(BF)) g (
     .clk(clk_s), .clk_f(clk_f), .rstn(rstn),
     .s_uop_tdata(c_uop_d), .s_uop_tvalid(c_uop_v), .s_uop_tready(c_uop_r),
     .m_done_tdata(c_done_d), .m_done_tvalid(c_done_v), .m_done_tready(c_done_r),

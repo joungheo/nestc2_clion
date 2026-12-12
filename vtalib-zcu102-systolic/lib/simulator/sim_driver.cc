@@ -478,6 +478,16 @@ class Device {
             if (op2) acc_idx = (acc_idx & ~VTA_ACC_HALF) | (half ? VTA_ACC_HALF : 0);
             const uint32_t wx = half ? VTA_WGT_HALF : 0;
             BitPacker<VTA_ACC_WIDTH> acc(acc_.BeginPtr(acc_idx));
+            //#### JO added (2026-12-12, "_bf", docs/resnet50_optimization.md §5.18): bias_add: the sum starts from acc[bias_base + y] in the
+            //#### half of dst (gemm_sa: separate half memories) instead of acc[dst]
+            const uint32_t rd_idx = op->bias_add ? (((op->bias_base + y) & (VTA_ACC_HALF - 1)) | (acc_idx & VTA_ACC_HALF)) : acc_idx;
+            BitPacker<VTA_ACC_WIDTH> accr(acc_.BeginPtr(rd_idx));
+            if (op->bias_add) {   // the bias-add steps, printed at exit
+              static uint64_t nb = 0;
+              static bool reg = [] { atexit([] { fprintf(stderr, "EVTA sim: bias-add steps %llu\n", (unsigned long long)nb); }); return true; }();
+              (void)reg;
+              nb++;
+            }
             BitPacker<VTA_INP_WIDTH> inp(inp_.BeginPtr(inp_idx));
             BitPacker<VTA_WGT_WIDTH> wgt(wgt_.BeginPtr(wgt_idx ^ wx));
             //#### JO added (2026-12-07, docs/evta_gemm_2clk.md §10.8): a paired step (uop bit VTA_UOP_K2) adds the upper half of the
@@ -500,7 +510,8 @@ class Device {
             for (uint32_t i = 0; i < VTA_BATCH; ++i) {
               for (uint32_t j = 0; j < VTA_BLOCK_OUT; ++j) {
                 uint32_t acc_offset = i * VTA_BLOCK_OUT + j;
-                int32_t sum = acc.GetSigned(acc_offset);
+                //int32_t sum = acc.GetSigned(acc_offset);
+                int32_t sum = accr.GetSigned(acc_offset);   //#### JO: accr (bias_add, 2026-12-12)
                 for (uint32_t k = 0; k < VTA_BLOCK_IN; ++k) {
                   sum +=
                       inp.GetSigned(i * VTA_BLOCK_IN + k) *

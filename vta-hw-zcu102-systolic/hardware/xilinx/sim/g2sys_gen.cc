@@ -145,6 +145,10 @@ int main(int argc, char **argv) {
 #ifdef VTA_OPG
     i.out_page = rnd() & 1;   //#### JO added (2026-12-12): the out page of each GEMM at random
 #endif
+#ifdef VTA_BFOLD
+    //#### JO added (2026-12-12): a third of the GEMMs that are not resets start from bias rows at a random base
+    if (!i.reset_reg && rnd() % 3 == 0) { i.bias_add = 1; i.bias_base = rnd() % VTA_ACC_BUFF_DEPTH; }
+#endif
     i.push_prev_dep = rnd() % 3 == 0; i.push_next_dep = rnd() % 3 == 0;
     g2l += i.push_prev_dep; g2s += i.push_next_dep;
     prog.push_back(q);

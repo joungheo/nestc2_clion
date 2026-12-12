@@ -311,6 +311,10 @@ TVM_DLL void VTARequantAcc(VTACommandHandle cmd, int en);
 //#### `page` (0 / 1): out entry dst + page x VTA_ACC_BUFF_DEPTH, where a STORE reads it ("_opg" bitstreams; the simulator always).
 //#### The ALU writes page 0 only: no ALU instruction may be pushed while page 1 is set (abort).
 TVM_DLL void VTASetOutPage(VTACommandHandle cmd, int page);
+//#### JO added (2026-12-12, docs/resnet50_optimization.md §5.18): the GEMM instructions pushed from now on (en 1) start each step from
+//#### acc[base + it_out] in the acc half of dst instead of acc[dst] (bias_add; "_bf" bitstreams, the simulator always): the bias row of
+//#### the kernel when it_out counts the kernels. en 0 turns it off again.
+TVM_DLL void VTASetBiasAdd(VTACommandHandle cmd, int en, uint32_t base);
 TVM_DLL void VTASetStoreResidual(VTACommandHandle cmd, void *out, void *res, uint64_t cfg);
 static inline uint64_t VTAStoreResCfg(int shlV, int shlT, int round, int shift, int lo, int hi, int m2, int q2, int a2, int b2) {
   return 1ull | (uint64_t)(shlV & 7) << 1 | (uint64_t)(shlT & 7) << 4 | (uint64_t)(round & 3) << 7 | (uint64_t)(shift & 15) << 9 |

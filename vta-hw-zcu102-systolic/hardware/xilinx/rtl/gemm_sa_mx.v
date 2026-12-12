@@ -209,7 +209,7 @@ module gemm_sa_mx #(
       assign vbr[b] = vb_r;
       sa_rmw #(.N(N), .PW(PW), .DW(DW-LB), .BFWD(0)) rmw (
         .clk(clk), .rst(rst), .row(row_r), .tag_valid(vb_r), .tag_dst(eb_r[DW-1:LB]), .tag_reset(tz_r), .tag_bias(tb_r),
-        .tag_src(sb_r[DW-1:LB]), .tag_rq(trq_r), .tag_last(tl_r), .tag_tok(tk_r),
+        .tag_src(sb_r[DW-1:LB]), .tag_rq(trq_r), .tag_last(tl_r), .tag_tok(tk_r), .tag_bf(1'b0), .tag_baddr({(DW-LB){1'b0}}), .tag_ra({(DW-LB){1'b0}}),   //#### JO: BF unused (2026-12-12)
         .acc_rd_en(acc_rd_en[b]), .acc_rd_addr(acc_rd_addr[(DW-LB)*b +: DW-LB]), .acc_rd_data(acc_rd_data[32*N*b +: 32*N]),
         .acc_wr_en(acc_wr_en[b]), .acc_wr_addr(acc_wr_addr[(DW-LB)*b +: DW-LB]), .acc_wr_data(acc_wr_data[32*N*b +: 32*N]),
         .out_wr_en(out_wr_en[b]), .out_wr_addr(out_wr_addr[(DW-LB)*b +: DW-LB]), .out_wr_data(out_wr_data[8*N*b +: 8*N]),

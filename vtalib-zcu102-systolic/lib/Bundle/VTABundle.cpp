@@ -1033,6 +1033,7 @@ extern "C" void VTAAluLut(VTACommandHandle cmd, int en);   //#### JO added (2026
 extern "C" void VTARequantAcc(VTACommandHandle cmd, int en);   //#### JO added (2026-12-10, "_rqa")
 extern "C" void VTASetStoreResidual(VTACommandHandle cmd, void *out, void *res, uint64_t cfg);   //#### JO added (2026-12-11, "_sr")
 extern "C" void VTASetOutPage(VTACommandHandle cmd, int page);   //#### JO added (2026-12-12, "_opg")
+extern "C" void VTASetBiasAdd(VTACommandHandle cmd, int en, uint32_t base);   //#### JO added (2026-12-12, "_bf")
 //#### JO added (2026-11-04, requantize): the requantize of conv / fc outputs on the write to out (VTARequant, GEMM / ALU rq_*)
 //#### instead of the ALU SHR / MAX / MIN (+ the rounding ADD); only on a bitstream that has it (gemm_sa sa_rmw.v, vta.cc
 //#### alu(), 2026-11-04): "_rq" in the name of the bitstream the run scripts loaded (/tmp/evta_bitstream); EVTA_REQUANT=0|1
@@ -1081,6 +1082,26 @@ static bool evtaGemmRqAcc() {
 //#### the bitstream name; always in the simulator); EVTA_STORE_RES=0|1 overrides
 //#### JO added (2026-12-12, docs/resnet50_optimization.md §5.17): two out pages (Makefile OPG=1, "_opg" in the bitstream name; always in
 //#### the simulator): a GEMM's int8 goes to out entry dst + page x VTA_ACC_BUFF_DEPTH (VTASetOutPage); EVTA_OUT_PAGE=0|1 overrides
+//#### JO added (2026-12-12, docs/resnet50_optimization.md §5.18): the bias in the first GEMM (Makefile BFOLD=1, "_bf" in the bitstream name;
+//#### always in the simulator): VTASetBiasAdd; EVTA_BIAS_FOLD=0|1 overrides
+static bool evtaBiasFold() {
+  static int on = -1;
+  if (on < 0) {
+    const char *e = getenv("EVTA_BIAS_FOLD");
+    if (e && *e) on = atoi(e) > 0;
+    else {
+#if (NESTC_USE_VTASIM)
+      on = 1;
+#else
+      char name[256] = {0};
+      FILE *f = fopen("/tmp/evta_bitstream", "r");
+      on = f && fgets(name, sizeof(name), f) && strstr(name, "_bf_") && strncmp(name, "FAILED", 6);
+      if (f) fclose(f);
+#endif
+    }
+  }
+  return on > 0;
+}
 static bool evtaOutPage() {
   static int on = -1;
   if (on < 0) {
@@ -2079,6 +2100,10 @@ void conv_kernel(uint32_t sizeOutTileH,
 #endif
     //#### JO added (2026-11-04): bias reset (evtaBiasReset): the bias LOAD of the bias / shift / relu part below comes here
     const bool biasReset = bias && evtaBiasReset();
+    //#### JO added (2026-12-12, docs/resnet50_optimization.md §5.18): bfold: a 1 x 1 conv's first input block's GEMM (gemmop_1x1 with x
+    //#### innermost: it_out = the kernel, every tile entry once) starts each step from the kernel's bias row (bias_add, bias_base =
+    //#### the thread's bias rows + it_out, in the acc half written) instead of a bias reset pass before it. Not with biasRep4 (p2c2)
+    const bool bfold = biasReset && evtaBiasFold() && KH == 1 && KW == 1 && !dw && !pool && !rep4 && Gemm1x1XInner();
     //#### JO added (2026-11-04, requantize, evtaRequant): rqConv: the GEMMs of this tile (and the bias ADD without the bias
     //#### reset) write the requantized int8 (out = clip(acc >> shift, relu ? 0 : -128, 127), what SHR / MAX / MIN did);
     //#### rqPool: the column MAX passes of the fused pool write it (pool on the raw acc: max and requantize commute, the
@@ -2104,6 +2129,12 @@ void conv_kernel(uint32_t sizeOutTileH,
       // acc buffer reset
       uint32_t outputSramBaseAddr = accBase(threadIdx);   //#### JO: accBase (EVTA_ST_PP, 2026-12-12)
       if (biasReset) {
+        //#### JO added (2026-12-12, timing only, results wrong): EVTA_TIME_NO_BRESET=1: a 1 x 1 conv's bias reset GEMM is left out
+        //#### (the bias rows are still LOADed): the bound of the bias added by the first input block's GEMM instead of a reset pass
+        static const bool noBReset = getenv("EVTA_TIME_NO_BRESET") && atoi(getenv("EVTA_TIME_NO_BRESET"));
+        //#### JO changed (2026-12-12, docs/resnet50_optimization.md §5.18): bfold: no reset either, the first input block's GEMM starts
+        //#### from the bias rows (VTASetBiasAdd below)
+        const bool skipBR = (noBReset || bfold) && KH == 1 && KW == 1;
         uint32_t T = KS;   //#### JO: KS (2026-11-29)
         //#### JO changed (2026-12-02): biasRep4: the 4 copies of each block (biasAt, biasRep4)
         const uint32_t R = rep4 ? 4 : 1;
@@ -2117,11 +2148,11 @@ void conv_kernel(uint32_t sizeOutTileH,
             if (!accKeepHit(idEVTA, keepT(threadIdx), h ? 2 : 0, vta_bias_buf, bOff + h * nP, nInHalf(h), sram_offset + h * ACC_MEM_ENTRY))
               VTALoadBuffer2D(vtaCmdH, (int32_t *)vta_bias_buf, bOff + h * nP, nInHalf(h), 1, 16 * nInHalf(h), 0, 0, 0, 0,
                               sram_offset + h * ACC_MEM_ENTRY, 3);
-            if (!o2m)
+            if (!o2m && !skipBR)
               pushBiasReset(vtaCmdH, idEVTA, outputSramBaseAddr + h * ACC_MEM_ENTRY, sram_offset + h * ACC_MEM_ENTRY, T,
                             nInHalf(h), 1);
           }
-          if (o2m) {   //#### JO added (2026-12-08): one bias reset for both halves
+          if (o2m && !skipBR) {   //#### JO added (2026-12-08): one bias reset for both halves
             gHalf = resetHalf;   //#### JO: resetHalf (2026-12-09)
             pushBiasReset(vtaCmdH, idEVTA, outputSramBaseAddr, sram_offset, T, nP, 1);
             gHalf = HalfSpec();
@@ -2130,7 +2161,7 @@ void conv_kernel(uint32_t sizeOutTileH,
         if (!accKeepHit(idEVTA, keepT(threadIdx), 0, vta_bias_buf, bOff, R * nFilterinLoop, sram_offset))
           VTALoadBuffer2D(vtaCmdH, (int32_t *)vta_bias_buf, bOff,
                           R * nFilterinLoop, 1, 16 * R * nFilterinLoop, 0, 0, 0, 0, sram_offset, 3);
-        pushBiasReset(vtaCmdH, idEVTA, outputSramBaseAddr, sram_offset, T, nFilterinLoop, R);
+        if (!skipBR) pushBiasReset(vtaCmdH, idEVTA, outputSramBaseAddr, sram_offset, T, nFilterinLoop, R);
         }
         if (tokIn) VTADepPush(vtaCmdH, 2, 1);   //#### JO: tokIn (2026-11-16, EVTA_LOAD_AHEAD)
         continue;
@@ -2456,6 +2487,9 @@ void conv_kernel(uint32_t sizeOutTileH,
         else
           VTAPushGEMMOp(vtaCmdH, uopHandle_gemm, &gemmop_1x1, &gemm_ctx, 0);
         };
+        //#### JO added (2026-12-12, bfold): the first input block's GEMMs start from the bias rows (slot k: row biasAt + k of the half)
+        const bool bfNow = bfold && channelIdx == 0;
+        if (bfNow) VTASetBiasAdd(vtaCmdH, 1, outputSramBaseAddr + biasAt);
         pushG(gemm_ctx);
         //#### JO added (2026-12-07, O2): the odd last kernel (slot nF / 2 of the lower half) with plain steps
         if (o2 && nFilterinLoop % 2) {
@@ -2470,8 +2504,10 @@ void conv_kernel(uint32_t sizeOutTileH,
             g1.wgt_pair_ = 0;
           } else
           g1.weight_base_addr_ += slot * (KH > 1 ? g1.mxnWKF() : g1.wgt_kernel_factor_);
+          if (bfNow) VTASetBiasAdd(vtaCmdH, 1, outputSramBaseAddr + biasAt + slot);   //#### JO (2026-12-12): slot's bias row
           pushG(g1);
         }
+        if (bfNow) VTASetBiasAdd(vtaCmdH, 0, 0);   //#### JO added (2026-12-12, bfold)
 #ifdef NESTC_EVTA_PROFILE_AUTOTUNE
         f16 ++;
 #endif

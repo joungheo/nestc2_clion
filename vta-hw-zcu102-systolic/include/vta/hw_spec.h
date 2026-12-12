@@ -391,8 +391,15 @@ typedef struct {
   //#### x VTA_ACC_BUFF_DEPTH (bitstreams "_opg": the out halves have two pages; the STORE reads them at that entry); acc unchanged
   //uint64_t pad_0          : 5;
   uint64_t out_page       : 1;
-  uint64_t pad_0          : 4;
-  uint64_t pad_1          : 64;
+  //#### JO changed (2026-12-12, docs/resnet50_optimization.md §5.18): bias_add: every step of this (not reset) instruction adds its
+  //#### row to acc[bias_base + it_out] (in the acc half it writes) instead of acc[dst], i.e. starts from the bias (bitstreams "_bf");
+  //#### the first input block's GEMM of a 1 x 1 conv takes the bias reset's place
+  //uint64_t pad_0          : 4;
+  //uint64_t pad_1          : 64;
+  uint64_t bias_add       : 1;
+  uint64_t pad_0          : 3;
+  uint64_t bias_base      : VTA_LOG_ACC_BUFF_DEPTH;
+  uint64_t pad_1          : 64 - VTA_LOG_ACC_BUFF_DEPTH;
 } VTAGemInsn;
 
 typedef struct {

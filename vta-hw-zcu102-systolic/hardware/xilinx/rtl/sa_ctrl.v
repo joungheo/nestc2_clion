@@ -38,7 +38,14 @@ module sa_ctrl #(
   //#### JO added (2026-12-12, out pages, docs/resnet50_optimization.md §5.17): OPG = 1: the step's top bit = the out page, carried
   //#### to tag_pg (gemm_sa: out write address bit DW-1)
   parameter OPG = 0,
-  parameter UOW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0) + O2 + OPG
+  //#### JO added (2026-12-12, bias fold, docs/resnet50_optimization.md §5.18): BF = 1: {bf, of} on top of the step (above the page;
+  //#### of = the first step of an outer iteration), bias_base of each bias_add instruction on s_bb (sa_uexp, when it takes it):
+  //#### baddr = bias_base at the instruction's first step, + 1 at each later outer iteration -> tag_bf / tag_baddr
+  parameter BF = 0,
+  //#### JO added (2026-12-12, docs/resnet50_optimization.md §5.18): NR = 1: newrun is the step's top bit (sa_uexp NR computes it), not
+  //#### compared here (the compare -> tready path was the GEMM clock's worst)
+  parameter NR = 0,
+  parameter UOW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0) + O2 + OPG + BF * 2 + NR
 ) (
   input  wire                 clk,
   input  wire                 rst,
@@ -46,6 +53,8 @@ module sa_ctrl #(
   input  wire [UOW-1:0]       s_uop_tdata,   // {[op,] [kp, wgt2,] emit, dw, rq, bias, g2s, g2l, first, last, reset, wgt, src, dst}
   input  wire                 s_uop_tvalid,
   output wire                 s_uop_tready,
+  input  wire [DW-1:0]        s_bb_tdata,     // #### JO added (2026-12-12, BF): bias_base of a bias_add instruction (sa_uexp m_bb)
+  input  wire                 s_bb_tvalid,
   // inp_mem read
   output reg                  inp_en,
   output reg  [SW-1:0]        inp_addr,
@@ -73,6 +82,9 @@ module sa_ctrl #(
   output wire                 tag_op_e,       // #### JO added (2026-12-09, DW2): tag_op one cycle early (O2 without PK: the half-1 dw row)
   output wire                 tag_op_e3,      // #### JO added (2026-12-09, DW2): tag_op three cycles early (2b: a replicated select register)
   output wire                 tag_pg,         // #### JO added (2026-12-12, OPG): the out page of the step (0 without OPG)
+  output wire                 tag_bf,         // #### JO added (2026-12-12, BF): the step adds to acc[tag_baddr] instead of acc[dst]
+  output wire [DW-1:0]        tag_baddr,
+  output wire [DW-1:0]        tag_ra,         // #### JO added (2026-12-12, BF): the acc read address (bias ? src : bf ? baddr : dst), chosen at stage 1
   output wire                 idle           // nothing queued or in the array
 );
   //#### JO changed (2026-11-04): + bias
@@ -82,8 +94,10 @@ module sa_ctrl #(
   localparam UB0 = DW + SW + WW + 5;
   //localparam UW = UB0 + 24;                  // FIFO entry: {rq, bias, g2s, g2l, last, reset, wgt, src, dst}
   //localparam UW = UB0 + 26;                  // #### JO (2026-11-24): {emit, dw, rq, bias, g2s, g2l, last, reset, wgt, src, dst}
-  localparam UW = UB0 + 26 + OPG;            // #### JO (2026-12-12): {[pg,] emit, dw, rq, bias, g2s, g2l, last, reset, wgt, src, dst}
-  localparam UOB = UOW - OPG;                // #### JO (2026-12-12): the step without the page bit
+  localparam XB = BF * 2;                    // #### JO (2026-12-12, BF): the step's {bf, of}
+  localparam XF = BF * 3;                    // #### JO (2026-12-12, BF): the FIFO entry's {bf, of, if} (if: the instruction's first step)
+  localparam UW = UB0 + 26 + OPG + XF;       // #### JO (2026-12-12): {[bf, of, if,] [pg,] emit, dw, rq, bias, g2s, g2l, last, reset, wgt, src, dst}
+  localparam UOB = UOW - OPG - XB - NR;      // #### JO (2026-12-12): the step without the page / bias fold / newrun bits
   //localparam TD = L_RD + 33;                 // issue presented -> RMW
   //localparam TD = L_RD + 33 + K2;            // issue presented -> RMW (#### JO 2026-12-07: + the K2 row adder)
   localparam TD = L_RD + 33 + K2 + PK;       // #### JO (2026-12-07, 2b): + the packed arrays' lane split
@@ -120,9 +134,12 @@ module sa_ctrl #(
   //wire          in_newrun = !have_prev || in_wgt != prev_wgt || in_first;
   wire [WW-1:0] in_wgt2  = K2 ? s_uop_tdata[(DW+SW+WW+32) % UOW +: WW] : {WW{1'b0}};   // #### JO added (2026-12-07)
   wire          in_op    = O2 ? s_uop_tdata[UOB-1] : 1'b0;                                  // #### JO added (2026-12-07) (UOB: 2026-12-12)
-  wire          in_pg    = OPG ? s_uop_tdata[UOW-1] : 1'b0;                                 // #### JO added (2026-12-12, OPG)
+  wire          in_pg    = OPG ? s_uop_tdata[UOW-1-NR-XB] : 1'b0;                           // #### JO added (2026-12-12, OPG)
+  wire [2:0]    in_bfa   = BF ? {s_uop_tdata[UOW-1-NR -: 2], s_uop_tdata[DW+SW+WW+2]} : 3'b000;   // #### JO added (2026-12-12, BF): {bf, of, if}
   //wire          in_newrun = !have_prev || in_wgt != prev_wgt || in_first || (K2 && in_wgt2 != prev_wgt2);
-  wire          in_newrun = !have_prev || in_wgt != prev_wgt || in_first || (K2 && in_wgt2 != prev_wgt2) || (O2 && in_op != prev_op);
+  //wire          in_newrun = !have_prev || in_wgt != prev_wgt || in_first || (K2 && in_wgt2 != prev_wgt2) || (O2 && in_op != prev_op);
+  wire          in_newrun = NR ? s_uop_tdata[UOW-1] :   //#### JO: NR (2026-12-12)
+                            !have_prev || in_wgt != prev_wgt || in_first || (K2 && in_wgt2 != prev_wgt2) || (O2 && in_op != prev_op);
   //assign s_uop_tready = !rst && !f_full && !(in_newrun && q_full);
   //#### JO changed (2026-12-08, docs/evta_gemm_2clk.md §10.10, O2 at 580 MHz: wp -> f_full -> tready -> sa_uexp od was -0.166 ns):
   //#### with O2 "room for one more" is a register made a cycle earlier (one FIFO / run queue entry less), so tready no longer
@@ -144,6 +161,9 @@ module sa_ctrl #(
   wire          h_dw     = head[UB0+24];
   wire          h_emit   = head[UB0+25];
   wire          h_pg     = OPG ? head[UB0+26] : 1'b0;   // #### JO added (2026-12-12, OPG)
+  wire          h_bf     = BF && head[UB0+26+OPG+2];   // #### JO added (2026-12-12, BF): {bf, of, if}
+  wire          h_of     = BF && head[UB0+26+OPG+1];
+  wire          h_if     = BF && head[UB0+26+OPG];
   wire          h_wr     = !h_dw || h_emit;   // the step writes acc
   wire          h_bias   = head[UB0-1];
   wire [1:0]    h_tok    = head[UB0-2:UB0-3];
@@ -176,8 +196,11 @@ module sa_ctrl #(
       if (enq) begin
         //fifo[wp[FD-1:0]] <= {in_newrun, in_dwe, in_rq, in_bias, in_tok, s_uop_tdata[DW+SW+WW+1:0]};
         //fifo[wp[FD-1:0]] <= {in_newrun, s_uop_tdata[UOW-1 -: KX], in_dwe, in_rq, in_bias, in_tok, s_uop_tdata[DW+SW+WW+1:0]};
-        if (OPG) fifo[wp[FD-1:0]] <= {in_newrun, s_uop_tdata[UOB-1 -: KX], in_pg, in_dwe, in_rq, in_bias, in_tok, s_uop_tdata[DW+SW+WW+1:0]};
-        else     fifo[wp[FD-1:0]] <= {in_newrun, s_uop_tdata[UOB-1 -: KX], in_dwe, in_rq, in_bias, in_tok, s_uop_tdata[DW+SW+WW+1:0]};
+        //#### JO changed (2026-12-12, BF): + {baddr, bf} above pg
+        if (BF && OPG) fifo[wp[FD-1:0]] <= {in_newrun, s_uop_tdata[UOB-1 -: KX], in_bfa, in_pg, in_dwe, in_rq, in_bias, in_tok, s_uop_tdata[DW+SW+WW+1:0]};
+        else if (BF)   fifo[wp[FD-1:0]] <= {in_newrun, s_uop_tdata[UOB-1 -: KX], in_bfa, in_dwe, in_rq, in_bias, in_tok, s_uop_tdata[DW+SW+WW+1:0]};
+        else if (OPG)  fifo[wp[FD-1:0]] <= {in_newrun, s_uop_tdata[UOB-1 -: KX], in_pg, in_dwe, in_rq, in_bias, in_tok, s_uop_tdata[DW+SW+WW+1:0]};
+        else           fifo[wp[FD-1:0]] <= {in_newrun, s_uop_tdata[UOB-1 -: KX], in_dwe, in_rq, in_bias, in_tok, s_uop_tdata[DW+SW+WW+1:0]};
         wp <= wp + 1'b1;
         prev_wgt <= in_wgt; prev_wgt2 <= in_wgt2; prev_op <= in_op; have_prev <= 1'b1;
         if (in_newrun) begin runq[qw[RD-1:0]] <= in_wgt; runq2[qw[RD-1:0]] <= in_wgt2; runqo[qw[RD-1:0]] <= in_op; qw <= qw + 1'b1; end
@@ -244,13 +267,46 @@ module sa_ctrl #(
   //#### JO changed (2026-12-07, O2): + op on top
   //reg [DW+SW+31:0] tagp [0:TD];                // {op, dw, rq, src, bias, tok[1:0], valid, last, reset, dst}; [0] = presented cycle
   //#### JO changed (2026-12-12, OPG): + pg on top
-  reg [DW+SW+32:0] tagp [0:TD];                // {pg, op, dw, rq, src, bias, tok[1:0], valid, last, reset, dst}; [0] = presented cycle
+  //#### JO added (2026-12-12, BF): the bias_base queue (at most two bias_add instructions between sa_uexp's take and this issue: each
+  //#### has more steps than the FIFOs hold) and the bias row of the head step: bias_base at the instruction's first step, b_cur + 1 at
+  //#### the first step of a later outer iteration, else b_cur
+  reg  [DW-1:0] bbq [0:3];
+  reg  [2:0]    bbw = 3'd0, bbr = 3'd0;
+  reg  [DW-1:0] b_cur = 0, b_nx = 0;
+  wire [DW-1:0] h_ba = h_if ? bbq[bbr[1:0]] : h_of ? b_nx : b_cur;
+  always @(posedge clk) begin
+    if (s_bb_tvalid) bbq[bbw[1:0]] <= s_bb_tdata;
+    if (rst) begin bbw <= 0; bbr <= 0; end
+    else begin
+      if (BF && s_bb_tvalid) bbw <= bbw + 1'b1;
+      if (BF && issue && h_bf && h_if) bbr <= bbr + 1'b1;
+    end
+    if (BF && issue && h_bf) begin b_cur <= h_ba; b_nx <= h_ba + 1'b1; end
+  end
+`ifndef SYNTHESIS
+  always @(posedge clk) if (BF && !rst && s_bb_tvalid && bbw - bbr >= 3'd4) $display("ERR sa_ctrl: bias_base queue overflow at %0t", $realtime);
+  always @(posedge clk) if (BF && !rst && issue && h_bf && h_if && bbw == bbr) $display("ERR sa_ctrl: bias_base queue empty at %0t", $realtime);
+`endif
+  //#### JO changed (2026-12-12, BF): + {baddr, bf} on top (DW + 1 bits, always: 0 without BF)
+  reg [2*DW+SW+33:0] tagp [0:TD];              // {baddr, bf, pg, op, dw, rq, src, bias, tok[1:0], valid, last, reset, dst}; [0] = presented cycle
   integer t;
   always @(posedge clk) begin
-    tagp[0] <= rst ? {(DW+SW+33){1'b0}} : {h_pg, h_op, h_dw, h_rq, h_src, h_bias, h_tok, issue && h_wr, h_last, h_reset, h_dst};
-    for (t = 1; t <= TD; t = t + 1) tagp[t] <= rst ? {(DW+SW+33){1'b0}} : tagp[t-1];
+    tagp[0] <= rst ? {(2*DW+SW+34){1'b0}} : {h_ba, h_bf, h_pg, h_op, h_dw, h_rq, h_src, h_bias, h_tok, issue && h_wr, h_last, h_reset, h_dst};
+    for (t = 1; t <= TD; t = t + 1) tagp[t] <= rst ? {(2*DW+SW+34){1'b0}} : tagp[t-1];
   end
   assign tag_pg    = tagp[TD][DW+SW+32];
+  assign tag_bf    = tagp[TD][DW+SW+33];
+  assign tag_baddr = tagp[TD][DW+SW+34 +: DW];
+  //#### JO added (2026-12-12, BF): the read address chosen from tagp[0] into a pipeline of its own aligned with tagp (rap[t] with
+  //#### tagp[t]), so sa_rmw's acc read address is a register (the 3:1 choice before the BRAM address missed 580 MHz by 0.15 ns)
+  reg  [DW-1:0] rap [1:TD];
+  wire [DW-1:0] t0_dst = tagp[0][DW-1:0], t0_src = tagp[0][DW+6 +: DW], t0_ba = tagp[0][DW+SW+34 +: DW];
+  wire          t0_bias = tagp[0][DW+5], t0_bf = tagp[0][DW+SW+33];
+  always @(posedge clk) begin
+    rap[1] <= t0_bias ? t0_src : t0_bf ? t0_ba : t0_dst;
+    for (t = 2; t <= TD; t = t + 1) rap[t] <= rap[t-1];
+  end
+  assign tag_ra = rap[TD];
   assign tag_op    = tagp[TD][DW+SW+31];
   assign tag_op_e  = tagp[TD-1][DW+SW+31];
   assign tag_op_e3 = tagp[TD-3][DW+SW+31];

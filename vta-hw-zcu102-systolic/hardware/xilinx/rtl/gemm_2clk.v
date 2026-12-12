@@ -109,6 +109,7 @@ module gemm_2clk #(
   wire [8*N-1:0] out_wr_data;
   gemm_sa #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(DWU)) sa (
     .clk(clk_f), .rstn(!rst), .s_uop_tdata(DWU ? su_d : {2'b00, su_d[OW-3:0]}), .s_uop_tvalid(su_v), .s_uop_tready(su_r),
+    .s_bb_tdata({DW{1'b0}}), .s_bb_tvalid(1'b0),   //#### JO: BF unused (2026-12-12)
     .m_done_tdata(), .m_done_tvalid(d_v), .m_done_tready(1'b1),
     .m_g2l_tvalid(l_v), .m_g2l_tready(1'b1), .m_g2s_tvalid(s_v), .m_g2s_tready(1'b1),
     .inp_en(inp_en), .inp_addr(inp_addr), .inp_data(inp_data), .wgt_en(wgt_en), .wgt_addr(wgt_addr), .wgt_data(wgt_data),

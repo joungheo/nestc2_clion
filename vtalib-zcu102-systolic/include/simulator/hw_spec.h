@@ -392,8 +392,14 @@ typedef struct {
   //#### JO added (2026-12-12, docs/resnet50_optimization.md §5.17): out_page (sim_driver.cc: out entry dst + out_page x VTA_ACC_BUFF_DEPTH)
   //uint64_t pad_0          : 6;
   uint64_t out_page       : 1;
-  uint64_t pad_0          : 5;
-  uint64_t pad_1          : 64;
+  //#### JO added (2026-12-12, docs/resnet50_optimization.md §5.18): bias_add / bias_base (sim_driver.cc: a step adds its row to
+  //#### acc[bias_base + it_out] in the half of dst instead of acc[dst])
+  //uint64_t pad_0          : 5;
+  //uint64_t pad_1          : 64;
+  uint64_t bias_add       : 1;
+  uint64_t pad_0          : 4;
+  uint64_t bias_base      : VTA_LOG_ACC_BUFF_DEPTH;
+  uint64_t pad_1          : 64 - VTA_LOG_ACC_BUFF_DEPTH;
 } VTAGemInsn;
 
 /* XP_GEMM instruction*/

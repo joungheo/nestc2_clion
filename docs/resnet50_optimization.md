@@ -911,21 +911,37 @@ EVTA가 97 %다. CPU에 남은 것은 avgpool과 invalidate 정도였다.
 - `_sr` 판과 같은 옵션 + `OPG=1`로 전체 배치했다. EVTA 클럭은 맞았고, GEMM 클럭은 WNS −0.101 ns였다.
 - `g2a_retime.tcl`로 MMCM 81.125 → 76.125(EVTA 378.2 / GEMM 543.8 MHz)로 낮췄다. `_sr` 판(390.0 / 560.5)보다 3.0 % 낮다.
 - gsr 배선에서 incremental로도 배치했다(cell 83 % 재사용). 배선 중 WNS가 −0.397 ns에서 멈춰 버렸다.
-- 판: `..._2clka9_opg_dma2_w2i_st1_sr_378mhz_g544_bn_k2_o2pkh_grqa_rq.bin`(12-12부터 single `SYS_BIN`). 보드 archive는 `bit/evta_single_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_378MHz_g544_261212/`다.
+- 판: `..._2clka9_opg_dma2_w2i_st1_sr_378mhz_g544_bn_k2_o2pkh_grqa_rq.bin`. 보드 archive는 `bit/evta_single_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_378MHz_g544_261212/`다.
+
+**배치 다시(클럭 되찾기):** 같은 opt dcp를 배치 지시어만 바꿔 넷을 동시에 돌렸다(`scripts/impl_var.tcl`, 배치 → phys_opt → 배선 → phys_opt 세 번).
+
+| 배치 지시어 | 배선 뒤<br>EVTA / GEMM WNS<br>ns | MMCM을 낮춘 뒤<br>EVTA / GEMM<br>MHz |
+|---|---|---|
+| 기본(`Performance_ExtraTimingOpt`) | +0.037 / −0.101 | 378.2 / 543.8 |
+| ExtraPostPlacementOpt | +0.012 / −0.085 | – |
+| **AltSpreadLogic_high** | +0.028 / **−0.026** | **396.2 / 569.5** |
+| Explore | 배선 중 −0.075 | – |
+| ExtraNetDelay_high | 배선 중 −0.056 | – |
+
+- **AltSpreadLogic_high가 가장 좋았다.** multi4 `_rqa`(§6.4)에서도 이 지시어만 맞았다. 이 판에서도 GEMM이 빽빽한 자리의 논리를 넓게 펴는 것이 통했다.
+- MMCM 79.75로 396.2 / 569.5 MHz다. `_sr` 판(390.0 / 560.5)보다 1.6 % 높다.
+- 판 `..._opg_dma2_w2i_st1_sr_396mhz_g569_bn_k2_o2pkh_grqa_rq.bin`이 12-12부터 single `SYS_BIN`이다. 보드 archive는 `bit/evta_single_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_396MHz_g569_261212/`다.
+- 7개 모델 dump 1,267개와 4개 모델 300장 hash가 `_sr` 판과 같다.
 
 **1장 ms(`THROUGHPUT 1`, 번갈아 2번 평균):**
 
-| 모델 | `_sr` 판<br>390.0 / 560.5 MHz<br>acc ping-pong | `_opg` 판<br>378.2 / 543.8 MHz<br>page 끔 | `_opg` 판<br>378.2 / 543.8 MHz<br>**page 켬** | `_sr` 판 대비<br>% |
-|---|---|---|---|---|
-| Resnet50Tv | 12.27 | 12.52 | **12.13** | −1.1 |
-| Resnet50 | 12.21 | 12.46 | **12.09** | −1.0 |
-| Resnet18 | 5.22 | 5.33 | **5.14** | −1.5 |
-| MobileNetV2Tf | 5.35 | 5.46 | **5.24** | −2.0 |
-| VGG16 CIFAR-10 | 2.01 | 2.02 | 2.01 | +0.2 |
-| DeiT-tiny | 67.66 | 67.77 | 67.46 | −0.3 |
+| 모델 | `_sr` 판<br>390.0 / 560.5 MHz<br>acc ping-pong | `_opg` 판<br>378.2 / 543.8 MHz<br>page 끔 | `_opg` 판<br>378.2 / 543.8 MHz<br>page 켬 | **`_opg` 판**<br>**396.2 / 569.5 MHz**<br>**page 켬** | `_sr` 판 대비<br>% |
+|---|---|---|---|---|---|
+| Resnet50Tv | 12.27 | 12.52 | 12.13 | **11.76** | −4.2 |
+| Resnet50 | 12.21 | 12.46 | 12.09 | **11.72** | −4.0 |
+| Resnet18 | 5.22 | 5.33 | 5.14 | **4.97** | −4.8 |
+| MobileNetV2Tf | 5.35 | 5.46 | 5.24 | **5.09** | −4.9 |
+| VGG16 CIFAR-10 | 2.01 | 2.02 | 2.01 | **1.99** | −1.0 |
+| DeiT-tiny | 67.66 | 67.77 | 67.46 | **67.36** | −0.4 |
 
-- 같은 판에서 page를 켜면 Resnet50Tv가 3.1 %, MobileNetV2Tf가 3.9 % 빨라진다. 클럭이 3 % 낮아진 것을 빼면 `_sr` 판보다 1–2 % 빠르다.
-- Resnet50Tv 12.13 ms는 DPU S(12.51 ms, 같은 2,048 MAC)보다 0.38 ms 빠르다.
+- 넷째 열은 따로 2번 번갈아 잰 평균이다(`_sr` 12.27, 378 MHz 12.13로 앞 열과 같았다).
+- 같은 판에서 page를 켜면 Resnet50Tv가 3.1 %, MobileNetV2Tf가 3.9 % 빨라진다.
+- **Resnet50Tv 11.76 ms는 DPU S(12.51 ms, 같은 2,048 MAC)보다 6.0 % 빠르다.**
 
 **Resnet50Tv 층별 run 합(ms, `_opg` 판, `EVTA_REPLAY_LOG=2`):**
 
@@ -941,7 +957,51 @@ EVTA가 97 %다. CPU에 남은 것은 avgpool과 invalidate 정도였다.
 
 - **STORE 상한을 거의 다 얻었다.** 상한과의 차이는 0.04 ms(conv0 + maxpool, pool이 있어 빠짐)다.
 - §5.16에서 얻지 못한 conv2(3×3)도 상한에 닿았다. layer1의 conv2가 하나에 0.269 → 0.240 ms다.
-- **남은 것은 클럭이다.** 같은 클럭이었다면 약 11.77 ms다. 배치를 다시 해서 390 / 560 MHz를 되찾는 것이 다음 일이다.
+- 처음 배치에서는 클럭이 3 % 낮았다. 배치 지시어를 바꿔 되찾았다(위 표, 11.76 ms).
+
+### 5.18 bias를 첫 GEMM에 넣기: 1×1 conv의 bias reset 없애기 (`BFOLD=1`, `_bf`, `EVTA_BIAS_FOLD`, 12-12)
+
+§5.15에서 GEMM step의 이론과 실제 차이는 대부분 bias reset step이었다. bias reset은 tile의 출력 자리마다 acc = bias를 쓰는 GEMM 한 바퀴다. 1×1 conv는 첫 입력 블록의 GEMM이 출력 자리를 한 번씩만 쓴다. 그래서 그 GEMM이 acc[dst] 대신 bias 줄에서 시작하면 reset 바퀴를 뺄 수 있다.
+
+**상한(시간만 재는 `EVTA_TIME_NO_BRESET=1`, 1×1 conv의 bias reset GEMM만 뺌, 결과는 틀림, 378 MHz `_opg` 판, 2번 평균, 1장 ms):**
+
+| 모델 | 지금 | reset 뺌 | 차이 |
+|---|---|---|---|
+| Resnet50Tv | 12.13 | 11.90 | −0.23 |
+| Resnet50 | 12.09 | 11.87 | −0.22 |
+| MobileNetV2Tf | 5.25 | 5.15 | −0.09 |
+| Resnet18 | 5.14 | 5.14 | 0 |
+
+- §5.15에서 센 0.5 ms보다 작다. reset step의 일부는 다른 일과 겹쳐 있었다.
+- 3×3 conv는 한 명령 안에서 같은 출력 자리를 9번 쓴다. 그래서 이 방법을 쓸 수 없다. 다만 reset의 비중이 1/18 이하로 작다.
+
+**바꾼 것**
+
+| 자리 | 내용 |
+|---|---|
+| ISA | `VTAGemInsn.bias_add`(1 bit), `bias_base`(12 bit, pad_1): reset이 아닌 step이 acc[bias_base + it_out](dst의 acc 반쪽) + row를 acc[dst]에 씀 |
+| HLS compute(`VTA_BFOLD`) | 명령 word 위에 {bias_base, bias_add}(word 155 → 168 bit) |
+| `sa_uexp` | bias_add 명령을 받을 때 bias_base를 옆 FIFO(`m_bb`)로 보냄. step에는 {bf, of}(바깥 loop 첫 step) 2 bit만 |
+| `sa_ctrl` | bias_base queue(4개), step을 내보낼 때 주소를 셈(명령 첫 step = bias_base, 바깥 loop가 넘어가면 + 1). acc 읽기 주소(bias ? src : bf ? baddr : dst)를 tag pipeline 첫 단에서 골라 따로 실어 보냄(`tag_ra`) |
+| `sa_rmw` | `RAI`: 읽기 주소를 `tag_ra` 그대로(앞의 고르기 없음), bias 줄 + row를 씀 |
+| newrun(`NR`) | weight run이 바뀌는지의 비교를 `sa_ctrl` 입력에서 `sa_uexp` 출력 레지스터에 넣을 때로 옮김(step 맨 위 1 bit) |
+| vtalib(`conv_kernel`) | `evtaBiasFold()`(판 이름 `_bf_`, 시뮬레이터 늘, `EVTA_BIAS_FOLD`): bias reset을 쓰는 1×1 conv(x가 안쪽인 `gemmop_1x1`)에서 reset GEMM을 빼고, 첫 입력 블록 GEMM 앞에 `VTASetBiasAdd(1, 그 thread의 bias 줄)`. O2의 홀수 마지막 kernel은 + slot |
+
+**timing을 맞추기까지(GEMM 580 MHz 목표, 기본 배치)**
+
+| 판 | 바꾼 것 | GEMM WNS<br>ns | 가장 나쁜 경로 |
+|---|---|---|---|
+| 첫 판 | step마다 bias 주소 12 bit + bf | −0.208 | `sa_uexp` `od` → `sa_ctrl` newrun → tready → `od` CE |
+| b2 | 주소를 옆 FIFO로, step엔 2 bit | −0.215 | `od` → newrun → tready → `sa_ctrl` FIFO WE |
+| b3 | newrun을 `sa_uexp`로(`NR`) | −0.147 | tag → `sa_rmw` 읽기 주소 3:1 → acc BRAM 주소 |
+| b4 | 읽기 주소를 tag 첫 단에서(`tag_ra`) | (빌드 중) | |
+
+- 첫 판과 b2는 AltSpreadLogic_high로 배치해도 −0.175 ns 아래였다. 그만큼 클럭을 낮추면 얻는 2 %보다 잃는 것이 커서 RTL을 고쳤다.
+
+**검증**
+- **PC 시뮬레이터(`k2_conv_test`, `EVTA_REQUANT=1 EVTA_BIAS_RESET=1`):** bias 더하기 step 6,860개. 끔 / 켬, O2 / K2 끔, `EVTA_BIAS_KEEP=0`, `EVTA_ST_PP=0`이 모두 같은 hash, 남은 token 0.
+- **RTL 시험(`run_g2sys.sh OPG=1 BF=1`):** reset이 아닌 GEMM의 1/3에 무작위 bias_base. 바꿀 때마다 seed 1–6 PASS(newrun 이동 뒤 cycle 수도 같음). `BF=0`(page만) 회귀 seed도 PASS.
+- **보드(첫 판, MMCM을 354.6 / 509.7 MHz로 낮춘 시험판):** 7개 모델 dump 1,267개가 기본 판과 같다. 같은 판에서 끔 → 켬이 Resnet50Tv 12.70 → 12.42 ms(−2.2 %), MobileNetV2Tf 5.48 → 5.37 ms(−2.1 %)다.
 
 ## 6. EVTA 4개 처리량의 변화
 

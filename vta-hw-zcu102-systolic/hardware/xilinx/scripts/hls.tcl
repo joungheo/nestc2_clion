@@ -92,6 +92,10 @@ if {[info exists ::env(VTA_GEMM_2CLK)] && $::env(VTA_GEMM_2CLK) eq "1"} {
 if {[info exists ::env(VTA_OPG)] && $::env(VTA_OPG) eq "1"} {
     append cflags " -DVTA_OPG"
 }
+#### JO added (2026-12-12): Makefile BFOLD=1 -> + {bias_base, bias_add} on top of the GEMM instruction word (vta.cc VTA_BFOLD)
+if {[info exists ::env(VTA_BFOLD)] && $::env(VTA_BFOLD) eq "1"} {
+    append cflags " -DVTA_BFOLD"
+}
 if {[info exists ::env(VTA_ACC_LAT)] && $::env(VTA_ACC_LAT) ne ""} {
     append cflags " -DVTA_ACC_LAT=$::env(VTA_ACC_LAT)"
 }

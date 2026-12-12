@@ -21,6 +21,10 @@
 
 ---
 
+### 2026-12-12 저녁 ubuntu2 — single 기본 판을 396 MHz `_opg`로, bias를 첫 GEMM에(`BFOLD=1`, `_bf`, 시험 중)
+- **바뀐 것:** single `SYS_BIN`(`run_all.sh`, `collect_hw_bundles.py`) = `vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_396mhz_g569_bn_k2_o2pkh_grqa_rq.bin`(같은 netlist를 배치 지시어 `AltSpreadLogic_high`로, 396.2 / 569.5 MHz; archive `bit/evta_single_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_396MHz_g569_261212/`). 출력은 그대로(7개 모델 dump, 300장 hash), Resnet50Tv 12.13 → 11.76 ms. bias 합치기: ISA `bias_add` / `bias_base`, HLS `VTA_BFOLD`, RTL `sa_uexp` / `sa_ctrl` / `gemm_sa` / `sa_rmw` / `gemm_2clka`(BF / NR / RAI, 기본 0이라 다른 판은 그대로), Makefile `BFOLD=1`, vtalib `VTASetBiasAdd` / `EVTA_BIAS_FOLD`(`_bf_` 판에서만), 시간 측정용 `EVTA_TIME_NO_BRESET`. `_bf` 판은 아직 timing이 맞지 않아 없음. 문서 [resnet50_optimization.md](resnet50_optimization.md) §5.17–5.18.
+- **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir). 보드의 `_pcsysO` 7개 모델, Eval 3개, Resnet50Tv `_pcsystimed`는 이미 새로 넣음. `bitstream`: 위 판(보드 `/lib/firmware`에 있음).
+
 ### 2026-12-12 낮 ubuntu2 — out 버퍼 두 page(`OPG=1`, `_opg` 판, `EVTA_OUT_PAGE`)
 - **바뀐 것:** ISA `VTAGemInsn.out_page`(pad 비트, hw_spec.h 세 벌). HLS `vta.cc` / `vta.h`(`VTA_OPG`), RTL `sa_uexp` / `sa_ctrl` / `gemm_sa` / `sa_rmw` / `gemm_2clka` / `gen_gemm_2clk_bd.py`(+ 다시 만든 `gemm_2clk_bd.v`), Makefile `OPG=1`, `hls.tcl`, `vivado.tcl`, tb `run_g2sys.sh` `OPG=1`. vtalib-systolic `VTASetOutPage`(보드 / 시뮬레이터 queue, 시뮬레이터 out 두 page), `conv_kernel` `evtaOutPage`. `utils/hwver/bit_readme.py`에 `_opg`. 출력은 그대로(7개 모델 dump, 300장 hash). 새 판에서 Resnet50Tv 12.13 ms(`_sr` 판 12.27). 문서 [resnet50_optimization.md](resnet50_optimization.md) §5.17.
 - **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir; 이름에 `_opg`가 없는 판에서는 동작이 같음). 보드의 `_pcsysO` 7개 모델, Eval 3개, Resnet50Tv `_pcsystimed`는 이미 새로 넣음. `bitstream`: `/lib/firmware/vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_378mhz_g544_bn_k2_o2pkh_grqa_rq.bin`, archive `bit/evta_single_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_378MHz_g544_261212/`(single `SYS_BIN`도 이 판으로: `run_all.sh`, `collect_hw_bundles.py`).

@@ -83,7 +83,7 @@ module gemm_sa_px #(
       wire [DW-2:0] src_b = (b == 0) ? ts1[DW-1:1] : tsd[DW-1:1];
       sa_rmw #(.N(N), .PW(PW), .DW(DW-1)) rmw (
         .clk(clk), .rst(rst), .row(row_b), .tag_valid(vb), .tag_dst(dst_b), .tag_reset(tz), .tag_bias(tb), .tag_src(src_b),
-        .tag_rq(trq), .tag_last(tl), .tag_tok(tk),
+        .tag_rq(trq), .tag_last(tl), .tag_tok(tk), .tag_bf(1'b0), .tag_baddr({(DW-1){1'b0}}), .tag_ra({(DW-1){1'b0}}),   //#### JO: BF unused (2026-12-12)
         .acc_rd_en(acc_rd_en[b]), .acc_rd_addr(acc_rd_addr[(DW-1)*b +: DW-1]), .acc_rd_data(acc_rd_data[32*N*b +: 32*N]),
         .acc_wr_en(acc_wr_en[b]), .acc_wr_addr(acc_wr_addr[(DW-1)*b +: DW-1]), .acc_wr_data(acc_wr_data[32*N*b +: 32*N]),
         .out_wr_en(out_wr_en[b]), .out_wr_addr(out_wr_addr[(DW-1)*b +: DW-1]), .out_wr_data(out_wr_data[8*N*b +: 8*N]),

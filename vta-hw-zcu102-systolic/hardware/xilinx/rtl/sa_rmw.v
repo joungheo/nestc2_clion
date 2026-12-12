@@ -39,7 +39,8 @@ module sa_rmw #(
   parameter GRQA = 0,
   //#### JO added (2026-12-12, out pages, docs/resnet50_optimization.md §5.17): OPG = 1: address bit DW-1 is the out page (gemm_sa O2 +
   //#### OPG; the acc halves ignore it): the forwarding compares leave it out, so an acc entry is forwarded whatever the page
-  parameter OPG = 0
+  parameter OPG = 0,
+  parameter RAI = 0     //#### JO added (2026-12-12, BF): 1 = acc read address from tag_ra (no choice here)
 ) (
   input  wire              clk,
   input  wire              rst,
@@ -52,6 +53,12 @@ module sa_rmw #(
   input  wire [23:0]       tag_rq,       // #### JO added (2026-11-04): {hi, lo, shift, round, en}
   input  wire              tag_last,
   input  wire [1:0]        tag_tok,
+  //#### JO added (2026-12-12, bias fold, docs/resnet50_optimization.md §5.18): tag_bf: the row is added to acc[tag_baddr] (the bias row)
+  //#### instead of acc[dst], written to acc[dst]: the first input block of a conv starts from the bias (no reset pass); forwarded as
+  //#### any read (the compares are against the address read)
+  input  wire              tag_bf,
+  input  wire [DW-1:0]     tag_baddr,
+  input  wire [DW-1:0]     tag_ra,     //#### JO added (2026-12-12): with RAI the read address as it is (sa_ctrl chose it a stage earlier)
   // acc_mem: read port (address cycle -> data two cycles later) and write port
   output wire              acc_rd_en,
   output wire [DW-1:0]     acc_rd_addr,
@@ -69,7 +76,9 @@ module sa_rmw #(
 );
   assign acc_rd_en   = tag_valid;
   // read address = src for a bias row
-  wire [DW-1:0] ra = tag_bias ? tag_src : tag_dst;
+  //wire [DW-1:0] ra = tag_bias ? tag_src : tag_dst;
+  //wire [DW-1:0] ra = tag_bias ? tag_src : tag_bf ? tag_baddr : tag_dst;   //#### JO: tag_bf (2026-12-12)
+  wire [DW-1:0] ra = RAI ? tag_ra : tag_bias ? tag_src : tag_bf ? tag_baddr : tag_dst;   //#### JO: RAI (2026-12-12)
   assign acc_rd_addr = ra;
 
   // row pipeline: S1 r1.., S2 r2.., S3 r3.. (add), S4 s4 (acc write), W1 / W2 the sums written 1 / 2 cycles ago

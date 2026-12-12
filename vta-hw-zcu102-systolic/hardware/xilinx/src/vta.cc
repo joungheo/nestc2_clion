@@ -509,6 +509,11 @@ bool gemm_sa_issue(
 #ifdef VTA_OPG
         u[VTA_SA_PG] = insn.out_page;   //#### JO added (2026-12-12)
 #endif
+#ifdef VTA_BFOLD
+        //#### JO added (2026-12-12): bias fold: the step starts from acc[bias_base + it_out] (as sa_uexp.v counts it)
+        u[VTA_SA_BF] = insn.bias_add;
+        u.range(VTA_SA_BADDR + VTA_LOG_ACC_BUFF_DEPTH - 1, VTA_SA_BADDR) = (acc_idx_T) (insn.bias_base + it_out);
+#endif
         gemm_uop.write(u);
       }
       dst_offset_in += insn.dst_factor_in;
@@ -561,6 +566,11 @@ bool gemm_2clk_issue(insn_T insn_raw, hls::stream<sa_uop_T> &gemm_uop) {
   w[B + 28] = ginsn.push_next_dep;   // g2s
 #ifdef VTA_OPG
   w[B + 29] = insn.out_page;         //#### JO added (2026-12-12): sa_uexp OPG
+#endif
+#ifdef VTA_BFOLD
+  //#### JO added (2026-12-12): sa_uexp BF: {bias_base, bias_add} above the page
+  w[B + 29 + VTA_OPG_BIT] = insn.bias_add;
+  w.range(B + 30 + VTA_OPG_BIT + VTA_LOG_ACC_BUFF_DEPTH - 1, B + 30 + VTA_OPG_BIT) = insn.bias_base;
 #endif
   if (any) gemm_uop.write(w);
   return any;
@@ -665,8 +675,19 @@ void gemm_sa_csim(
 #endif
     acc_T a_tensor[VTA_BATCH][VTA_BLOCK_OUT];
     //read_tensor<bus_T, acc_T, acc_idx_T, VTA_BUS_WIDTH, VTA_ACC_WIDTH, VTA_BATCH, VTA_BLOCK_OUT>(dst_idx, acc_mem, a_tensor);
-    read_tensor<bus_T, acc_T, acc_idx_T, VTA_BUS_WIDTH, VTA_ACC_WIDTH, VTA_BATCH, VTA_BLOCK_OUT>(bias ? (acc_idx_T) src_idx : dst_idx,
-                                                                                                acc_mem, a_tensor);
+    //read_tensor<bus_T, acc_T, acc_idx_T, VTA_BUS_WIDTH, VTA_ACC_WIDTH, VTA_BATCH, VTA_BLOCK_OUT>(bias ? (acc_idx_T) src_idx : dst_idx,
+    //                                                                                            acc_mem, a_tensor);
+    acc_idx_T rd_idx = bias ? (acc_idx_T) src_idx : dst_idx;
+#ifdef VTA_BFOLD
+    //#### JO added (2026-12-12): bias fold: a (not reset) step starts from the bias row bias_base + it_out in the acc half of dst (O2,
+    //#### gemm_sa: the halves are separate memories)
+    if (u[VTA_SA_BF] && !reset) {
+      const unsigned H = 1u << (VTA_LOG_ACC_BUFF_DEPTH - 1);
+      const unsigned b = (unsigned) u.range(VTA_SA_BADDR + VTA_LOG_ACC_BUFF_DEPTH - 1, VTA_SA_BADDR);
+      rd_idx = (acc_idx_T) ((b & (H - 1)) | ((unsigned) dst_idx & H));
+    }
+#endif
+    read_tensor<bus_T, acc_T, acc_idx_T, VTA_BUS_WIDTH, VTA_ACC_WIDTH, VTA_BATCH, VTA_BLOCK_OUT>(rd_idx, acc_mem, a_tensor);
     out_T o_tensor[VTA_BATCH][VTA_BLOCK_OUT];
     for (int b = 0; b < VTA_BATCH; b++) {
       for (int oc = 0; oc < VTA_BLOCK_OUT; oc++) {
@@ -1476,6 +1497,10 @@ PRAGMA_HLS(HLS RESOURCE variable = acc_mem core = RAM_T2P_BRAM latency = VTA_ACC
         d.dw_win = w[B + 26]; d.push_prev_dep = w[B + 27]; d.push_next_dep = w[B + 28];
 #ifdef VTA_OPG
         d.out_page = w[B + 29];   //#### JO added (2026-12-12)
+#endif
+#ifdef VTA_BFOLD
+        d.bias_add = w[B + 29 + VTA_OPG_BIT];   //#### JO added (2026-12-12)
+        d.bias_base = w.range(B + 30 + VTA_OPG_BIT + VTA_LOG_ACC_BUFF_DEPTH - 1, B + 30 + VTA_OPG_BIT);
 #endif
         gemm_sa_issue(r, uop_ext, steps);
       }

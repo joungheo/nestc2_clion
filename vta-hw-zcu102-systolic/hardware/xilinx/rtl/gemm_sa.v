@@ -39,13 +39,19 @@ module gemm_sa #(
   //#### it goes into bit DW-1 of the half's address (always 0 before): the out halves are 2 x 2^(DW-1) deep (gemm_2clk_bd), the acc
   //#### halves ignore that bit, sa_rmw compares without it (OPG)
   parameter OPG = 0,
-  parameter UOW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0) + O2 + OPG
+  //#### JO added (2026-12-12, bias fold, docs/resnet50_optimization.md §5.18): BF = 1: a step with bf adds its row to acc[baddr] (in the
+  //#### half it writes) instead of acc[dst] (sa_rmw reads baddr, as for a bias row, and keeps the row)
+  parameter BF = 0,
+  parameter NR = 0,                   // #### JO added (2026-12-12): newrun on top of the step (sa_uexp / sa_ctrl NR)
+  parameter UOW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0) + O2 + OPG + BF * 2 + NR
 ) (
   input  wire                 clk,
   input  wire                 rstn,
   input  wire [UOW-1:0]       s_uop_tdata,   // {emit, dw, rq, bias, g2s, g2l, first, last, reset, wgt, src, dst} (#### JO 2026-11-04: + bias, rq; 11-24: + dw, emit)
   input  wire                 s_uop_tvalid,
   output wire                 s_uop_tready,
+  input  wire [DW-1:0]        s_bb_tdata,    // #### JO added (2026-12-12, BF): bias_base of each bias_add instruction (sa_uexp m_bb)
+  input  wire                 s_bb_tvalid,
   output wire [7:0]           m_done_tdata,
   output wire                 m_done_tvalid,
   input  wire                 m_done_tready,
@@ -97,15 +103,18 @@ module gemm_sa #(
   wire dv, tdw, tdw_e, kp;
   wire top;                                    // #### JO added (2026-12-07, O2)
   wire tpg;                                    // #### JO added (2026-12-12, OPG)
+  wire tbf;                                    // #### JO added (2026-12-12, BF)
+  wire [DW-1:0] tba, tra;
   wire tdw_e2;                                 // #### JO added (2026-12-07, 2b)
   wire top_e, top_e3;                          // #### JO added (2026-12-09, DW2)
   wire [PR*N-1:0] row_b;                       // #### JO added (2026-12-07, O2): the row of kernel k + 1 (half 1)
 
-  sa_ctrl #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(DWU), .K2(K2), .O2(O2), .PK(PK), .OPG(OPG)) ctrl (
+  sa_ctrl #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(L_RD), .DWU(DWU), .K2(K2), .O2(O2), .PK(PK), .OPG(OPG), .BF(BF), .NR(NR)) ctrl (
     .clk(clk), .rst(rst),
     .s_uop_tdata(s_uop_tdata), .s_uop_tvalid(s_uop_tvalid), .s_uop_tready(s_uop_tready),
+    .s_bb_tdata(s_bb_tdata), .s_bb_tvalid(s_bb_tvalid),
     .inp_en(inp_en), .inp_addr(inp_addr), .wgt_en(wgt_en), .wgt_addr(wgt_addr),
-    .arr_flag(flag), .arr_go(go), .arr_dv(dv), .arr_kp(kp), .tag_dw(tdw), .tag_dw_e(tdw_e), .tag_op(top), .tag_dw_e2(tdw_e2), .tag_op_e(top_e), .tag_op_e3(top_e3), .tag_pg(tpg),
+    .arr_flag(flag), .arr_go(go), .arr_dv(dv), .arr_kp(kp), .tag_dw(tdw), .tag_dw_e(tdw_e), .tag_op(top), .tag_dw_e2(tdw_e2), .tag_op_e(top_e), .tag_op_e3(top_e3), .tag_pg(tpg), .tag_bf(tbf), .tag_baddr(tba), .tag_ra(tra),
     .tag_valid(tv), .tag_dst(td), .tag_reset(tz), .tag_bias(tb), .tag_src(ts), .tag_rq(trq), .tag_last(tl), .tag_tok(tk), .idle(idle));
 
   generate if (!PK) begin : g_a1   //#### JO (2026-12-07, 2b): not with the packed arrays
@@ -208,11 +217,14 @@ module gemm_sa #(
   //wire [DW-1:0] tdm = O2 ? {1'b0, td[DW-2:0]} : td;
   wire [DW-1:0] tdm = O2 ? {OPG ? tpg : 1'b0, td[DW-2:0]} : td;   //#### JO (2026-12-12, OPG): the out page in bit DW-1
   wire [DW-1:0] tsm = O2 ? {1'b0, ts[DW-2:0]} : ts[DW-1:0];
+  wire [DW-1:0] tbm = O2 ? {1'b0, tba[DW-2:0]} : tba;   //#### JO added (2026-12-12, BF): the bias row in the half written
+  wire [DW-1:0] tram = O2 ? {1'b0, tra[DW-2:0]} : tra;   //#### JO added (2026-12-12, BF): the read address in the half
   wire          tv0 = tv && (!O2 || top || !td[DW-1]);
   wire          done0, rbusy0;
   wire [1:0]    dtok0;
-  sa_rmw #(.N(N), .PW(PR), .DW(DW), .OREG(O2), .GRQA(GRQA), .OPG(OPG)) rmw (   //#### JO: OREG (2026-12-08)
+  sa_rmw #(.N(N), .PW(PR), .DW(DW), .OREG(O2), .GRQA(GRQA), .OPG(OPG), .RAI(BF)) rmw (   //#### JO: OREG (2026-12-08)
     .clk(clk), .rst(rst), .row(row), .tag_valid(tv0), .tag_dst(tdm), .tag_reset(tz), .tag_bias(tb), .tag_src(tsm), .tag_rq(trq), .tag_last(tl), .tag_tok(tk),
+    .tag_bf(BF ? tbf : 1'b0), .tag_baddr(tbm), .tag_ra(tram),
     .acc_rd_en(acc_rd_en), .acc_rd_addr(acc_rd_addr), .acc_rd_data(acc_rd_data),
     .acc_wr_en(acc_wr_en), .acc_wr_addr(acc_wr_addr), .acc_wr_data(acc_wr_data),
     .out_wr_en(out_wr_en), .out_wr_addr(out_wr_addr), .out_wr_data(out_wr_data),
@@ -221,9 +233,9 @@ module gemm_sa #(
     if (O2) begin : g_rmw1
       wire done1, rbusy1;
       wire [1:0] dtok1;
-      sa_rmw #(.N(N), .PW(PR), .DW(DW), .OREG(O2), .GRQA(GRQA), .OPG(OPG)) rmw1 (   //#### JO: OREG (2026-12-08)
+      sa_rmw #(.N(N), .PW(PR), .DW(DW), .OREG(O2), .GRQA(GRQA), .OPG(OPG), .RAI(BF)) rmw1 (   //#### JO: OREG (2026-12-08)
         .clk(clk), .rst(rst), .row(row_b), .tag_valid(tv && (top || td[DW-1])), .tag_dst(tdm), .tag_reset(tz), .tag_bias(tb),
-        .tag_src(tsm), .tag_rq(trq), .tag_last(tl), .tag_tok(tk),
+        .tag_src(tsm), .tag_rq(trq), .tag_last(tl), .tag_tok(tk), .tag_bf(BF ? tbf : 1'b0), .tag_baddr(tbm), .tag_ra(tram),
         .acc_rd_en(acc1_rd_en), .acc_rd_addr(acc1_rd_addr), .acc_rd_data(acc1_rd_data),
         .acc_wr_en(acc1_wr_en), .acc_wr_addr(acc1_wr_addr), .acc_wr_data(acc1_wr_data),
         .out_wr_en(out1_wr_en), .out_wr_addr(out1_wr_addr), .out_wr_data(out1_wr_data),

@@ -85,12 +85,21 @@ typedef ap_uint<VTA_BUS_WIDTH> bus_T;
 #define VTA_SA_PG VTA_SA_UOP_WIDTH
 #define VTA_OUT_BUFF_DEPTH (2 * VTA_ACC_BUFF_DEPTH)
 #define VTA_OPG_BIT 1
-typedef ap_uint<VTA_SA_UOP_WIDTH + 1> sa_step_T;
 #else
 #define VTA_OUT_BUFF_DEPTH VTA_ACC_BUFF_DEPTH
 #define VTA_OPG_BIT 0
-typedef ap_uint<VTA_SA_UOP_WIDTH> sa_step_T;
 #endif
+//#### JO added (2026-12-12, docs/resnet50_optimization.md §5.18): VTA_BFOLD (Makefile BFOLD=1): + step bit VTA_SA_BF = insn.bias_add and
+//#### VTA_SA_BADDR = bias_base + it_out (the C model reads acc there, in the half of dst, instead of acc[dst]); the instruction word
+//#### to gemm_2clk carries {bias_base, bias_add} above the page
+#ifdef VTA_BFOLD
+#define VTA_SA_BF (VTA_SA_UOP_WIDTH + VTA_OPG_BIT)
+#define VTA_SA_BADDR (VTA_SA_BF + 1)
+#define VTA_BF_BITS (VTA_LOG_ACC_BUFF_DEPTH + 1)
+#else
+#define VTA_BF_BITS 0
+#endif
+typedef ap_uint<VTA_SA_UOP_WIDTH + VTA_OPG_BIT + VTA_BF_BITS> sa_step_T;
 #ifdef VTA_GEMM_2CLK
 #ifdef VTA_SA_MX
 #error "VTA_GEMM_2CLK (GEMM=2clk) is for gemm_sa, not gemm_sa_mx"
@@ -98,7 +107,7 @@ typedef ap_uint<VTA_SA_UOP_WIDTH> sa_step_T;
 #define VTA_SA_INSN_LOOPS (2 * VTA_LOG_UOP_BUFF_DEPTH + 1 + 2 * VTA_LOOP_ITER_WIDTH + 2 * VTA_LOG_ACC_BUFF_DEPTH + \
                            2 * VTA_LOG_INP_BUFF_DEPTH + 2 * VTA_LOG_WGT_BUFF_DEPTH)
 //#define VTA_SA_INSN_WIDTH (VTA_SA_INSN_LOOPS + 29)
-#define VTA_SA_INSN_WIDTH (VTA_SA_INSN_LOOPS + 29 + VTA_OPG_BIT)   //#### JO (2026-12-12): + out_page on top (VTA_OPG)
+#define VTA_SA_INSN_WIDTH (VTA_SA_INSN_LOOPS + 29 + VTA_OPG_BIT + VTA_BF_BITS)   //#### JO (2026-12-12): + out_page (VTA_OPG), {bias_base, bias_add} (VTA_BFOLD)
 typedef ap_uint<VTA_SA_INSN_WIDTH> sa_uop_T;
 #else
 typedef sa_step_T sa_uop_T;

@@ -28,7 +28,8 @@ module gemm_2clk_bd #(
   parameter PK = 0,                      // O2 by DSP packing (2026-12-07, 2b; weights -127..127)
   parameter DW2 = 0,                     // two depthwise channel blocks per step (2026-12-09)
   parameter GRQA = 0,                    // rq round 3 also writes acc (gemm_2clka / sa_rmw GRQA, 2026-12-11)
-  parameter OPG = 0                      // O2: two out pages (2026-12-12): out halves 2 x 2^(DW-1) deep, gemm_sa's page in address bit DW-1
+  parameter OPG = 0,                     // O2: two out pages (2026-12-12): out halves 2 x 2^(DW-1) deep, gemm_sa's page in address bit DW-1
+  parameter BF = 0                       // O2: bias fold (2026-12-12): GEMM bias_add / bias_base (gemm_2clka BF)
 ) (
   (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_uop:m_done:s_g2l:m_g2l:s_g2s:m_g2s:hls_acc_a:hls_acc_b:hls_out:hls_uop:ld_inp:st_out, ASSOCIATED_RESET rstn" *)
   input  wire                 clk,
@@ -263,7 +264,7 @@ module gemm_2clk_bd #(
   (* X_INTERFACE_INFO = "xilinx.com:interface:bram:1.0 mem_wgt15 RST" *)  output wire mem_wgt15_rst
 );
   localparam N = 16;
-  localparam IW = UA + (UA + 1) + 2 * IT + 2 * DW + 2 * SW + 2 * WW + 29 + OPG;   // #### JO (2026-12-12): + OPG
+  localparam IW = UA + (UA + 1) + 2 * IT + 2 * DW + 2 * SW + 2 * WW + 29 + OPG + BF * (DW + 1);   // #### JO (2026-12-12): + OPG, BF
   wire [SW-1:0]    inp_addr;
   wire [255:0]     inp_d;            // #### JO added (2026-12-07): K2: {upper, lower} half of the inp entry
   wire [WW*N-1:0]  wgt_addr;
@@ -287,7 +288,7 @@ module gemm_2clk_bd #(
   // tokens: compute's go through gemm_2clka's request ring (after its acc / out writes) and come back merged with gemm_sa's
   assign m_g2l_tvalid = g_l_vv;
   assign m_g2s_tvalid = g_s_vv;
-  gemm_2clka #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(2), .DWU(DWU), .UA(UA), .IT(IT), .LH(LH), .BN(BN), .K2(K2), .O2(O2), .PK(PK), .DW2(DW2), .GRQA(GRQA), .OPG(OPG)) g (
+  gemm_2clka #(.N(N), .DW(DW), .SW(SW), .WW(WW), .L_RD(2), .DWU(DWU), .UA(UA), .IT(IT), .LH(LH), .BN(BN), .K2(K2), .O2(O2), .PK(PK), .DW2(DW2), .GRQA(GRQA), .OPG(OPG), .BFOLD(BF)) g (
     .clk_f(clk_f), .clk_s(clk), .rstn(rstn),
     .s_insn_tdata(s_uop_tdata[IW-1:0]), .s_insn_tvalid(s_uop_tvalid), .s_insn_tready(s_uop_tready),
     .s_g2l_tvalid(s_g2l_tvalid), .s_g2l_tready(s_g2l_tready), .s_g2s_tvalid(s_g2s_tvalid), .s_g2s_tready(s_g2s_tready),

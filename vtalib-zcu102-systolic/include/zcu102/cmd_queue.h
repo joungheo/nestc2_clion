@@ -260,6 +260,9 @@ class CommandQueue {
   //#### JO added (2026-12-12, "_opg"): out_page of the GEMM instructions pushed from now on (VTASetOutPage)
   int out_page_ = 0;
   void SetOutPage(int p) { out_page_ = p & 1; }
+  //#### JO added (2026-12-12, "_bf"): bias_add / bias_base of the GEMM instructions pushed from now on (VTASetBiasAdd)
+  int bias_add_ = 0; uint32_t bias_base_ = 0;
+  void SetBiasAdd(int en, uint32_t base) { bias_add_ = en != 0; bias_base_ = en ? base : 0; }
   void SetRequant(int en, int round, int shift, int lo, int hi) {
     rq_.en = en != 0; rq_.round = round; rq_.shift = shift; rq_.lo = lo; rq_.hi = hi;
   }
@@ -1269,6 +1272,7 @@ class CommandQueue {
     insn->bias_reset = kernel->reset_out_ == 2;
     insn->dw_win = kernel->dw_;   //#### JO added (2026-11-24, docs/evta_dw_unit.md)
     insn->out_page = out_page_;   //#### JO added (2026-12-12, "_opg")
+    insn->bias_add = bias_add_; insn->bias_base = bias_base_;   //#### JO added (2026-12-12, "_bf")
     ApplyRequant(insn);   //#### JO added (2026-11-04)
     insn->uop_bgn = kernel->sram_begin_;
     insn->uop_end = kernel->sram_end_;

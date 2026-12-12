@@ -20,14 +20,23 @@ module sa_uexp #(
   //#### JO added (2026-12-12, out pages, docs/resnet50_optimization.md §5.17): OPG = 1: instruction bit 29 of the bits = out_page
   //#### (VTAGemInsn), the top bit of the step (gemm_sa: the out write address bit DW-1, the out page; O2 only)
   parameter OPG = 0,
-  parameter IW = UA + (UA + 1) + 2 * IT + 2 * DW + 2 * SW + 2 * WW + 29 + OPG,
+  //#### JO added (2026-12-12, bias fold, docs/resnet50_optimization.md §5.18): BF = 1: instruction bits {bias_base[DW], bias_add} above
+  //#### the page. The step carries only {bf, of} on top (of: the first step of an outer iteration); bias_base goes once per bias_add
+  //#### instruction on m_bb to sa_ctrl, which counts baddr = bias_base + the outer loop index (the kernel of a conv GEMM). (The first
+  //#### version carried baddr in every step: the od register's enable loop (od -> sa_ctrl tready -> od CE) missed 580 MHz by 0.2 ns)
+  parameter BF = 0,
+  parameter IW = UA + (UA + 1) + 2 * IT + 2 * DW + 2 * SW + 2 * WW + 29 + OPG + BF * (DW + 1),
   //#### JO added (2026-12-07, 32 x 16 GEMM, docs/evta_gemm_2clk.md §10.8): K2 = 1 adds {kp, wgt2 + wgt offset} on top of the step
   //#### (uop memory bit 61 = kp, bits DW + SW + WW .. + WW - 1 = wgt2)
   parameter K2 = 0,
   //#### JO added (2026-12-07, 32 x 32 GEMM, docs/evta_gemm_2clk.md §10.9): O2 = 1 (needs K2) adds op (uop memory bit 60, the
   //#### output pair k, k + 1) on top
   parameter O2 = 0,
-  parameter OW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0) + O2 + OPG
+  //#### JO added (2026-12-12, docs/resnet50_optimization.md §5.18): NR = 1: the step's top bit is newrun, computed here when a step
+  //#### enters the output register (against the step before it: !earlier || wgt / wgt2 / op differ || first), as sa_ctrl did on
+  //#### its input; sa_ctrl NR takes it (the od -> sa_ctrl compare -> tready -> od CE / FIFO WE loop was the GEMM clock's worst path)
+  parameter NR = 0,
+  parameter OW = DW + SW + WW + 32 + (K2 ? WW + 1 : 0) + O2 + OPG + BF * 2 + NR
 ) (
   input  wire          clk,
   input  wire          rst,
@@ -40,7 +49,9 @@ module sa_uexp #(
   output wire [OW-1:0] m_uop_tdata,
   output wire          m_uop_tvalid,
   input  wire          m_uop_tready,
-  output wire          busy             // an instruction held or steps in the pipeline / FIFO
+  output wire          busy,            // an instruction held or steps in the pipeline / FIFO
+  output reg  [DW-1:0] m_bb_tdata,      // #### JO added (2026-12-12, BF): bias_base of a bias_add instruction, when it is taken
+  output reg           m_bb_tvalid      //      (a pulse; sa_ctrl queues it, no back pressure)
 );
   // ---------------- next instruction register (decoded once) ----------------
   reg            nv;
@@ -51,7 +62,8 @@ module sa_uexp #(
   reg [DW-1:0]   n_dfo, n_dfi;
   reg [SW-1:0]   n_sfo, n_sfi;
   reg [WW-1:0]   n_wfo, n_wfi;
-  localparam NBT = 29 + OPG;            // #### JO (2026-12-12, OPG): + out_page on top
+  localparam NBT = 29 + OPG + BF * (DW + 1);   // #### JO (2026-12-12): + out_page (OPG), {bias_base, bias_add} (BF) on top
+  localparam XB = BF * 2;                      // #### JO (2026-12-12, BF): the step's top bits {bf, of}
   reg [NBT-1:0]  n_bits;                // {[pg,] g2s, g2l, dw, rq, bias, reset}
   wire           take;                  // active state loads the next instruction
   assign s_insn_tready = !nv || take;
@@ -92,6 +104,12 @@ module sa_uexp #(
   reg [SW-1:0]   s_in, s_out, a_sfo, a_sfi;
   reg [WW-1:0]   w_in, w_out, a_wfo, a_wfi;
   reg [NBT-1:0]  a_bits;
+  reg            ofs;                   // #### JO added (2026-12-12, BF): the step issued next is the first of its outer iteration
+  // #### JO added (2026-12-12, BF): bias_base to sa_ctrl when a bias_add instruction is taken
+  always @(posedge clk) begin
+    m_bb_tvalid <= BF && !rst && take && n_bits[(29 + OPG) % NBT];
+    m_bb_tdata  <= n_bits[(29 + OPG + 1) % NBT +: DW];
+  end
 
   // FIFO room: issue only when every step in flight (U_RD + 2 stages) still fits
   localparam FD = 16, FA = 4, PIPE = U_RD + 2;
@@ -110,7 +128,9 @@ module sa_uexp #(
       u_rem <= n_ul1; i_rem <= n_il1; o_rem <= n_ol1; u_last <= n_u0; i_last <= n_i0; o_last <= n_o0; first <= 1'b1;
       d_in <= 0; d_out <= 0; s_in <= 0; s_out <= 0; w_in <= 0; w_out <= 0;
       a_dfo <= n_dfo; a_dfi <= n_dfi; a_sfo <= n_sfo; a_sfi <= n_sfi; a_wfo <= n_wfo; a_wfi <= n_wfi; a_bits <= n_bits;
+      ofs <= 1'b1;   //#### JO added (2026-12-12, BF): the first step starts an outer iteration
     end else if (iss) begin
+      ofs <= u_last && i_last;   //#### JO added (2026-12-12, BF): the next step starts the next outer iteration
       first <= 1'b0;
       if (!u_last) begin
         upc <= upc + 1'b1; u_rem <= u_rem - 1'b1; u_last <= u_rem == 1;
@@ -132,11 +152,11 @@ module sa_uexp #(
   assign uop_en = iss;
 
   // ---------------- side information along the uop read (U_RD cycles) ----------------
-  localparam SB = DW + SW + WW + 3 + NBT;      // offsets, last, first, valid, bits
+  localparam SB = DW + SW + WW + 3 + NBT + 1;   // offsets, last, first, valid, bits, ofs (#### JO: + ofs 2026-12-12)
   reg [SB-1:0] sp [0:U_RD-1];
   integer k;
   always @(posedge clk) begin
-    sp[0] <= {a_bits, iss, first, fin, w_in, s_in, d_in};
+    sp[0] <= {ofs, a_bits, iss, first, fin, w_in, s_in, d_in};
     for (k = 1; k < U_RD; k = k + 1) sp[k] <= sp[k-1];
     if (rst) for (k = 0; k < U_RD; k = k + 1) sp[k][DW+SW+WW+2] <= 1'b0;
   end
@@ -147,11 +167,13 @@ module sa_uexp #(
   wire          p_last = sd[DW + SW + WW];
   wire          p_first = sd[DW + SW + WW + 1];
   wire          p_v = sd[DW + SW + WW + 2];
-  wire [NBT-1:0] o_bits = sd[DW + SW + WW + 3 +: NBT];   // {[pg,] g2s, g2l, dw, rq[23:0], bias, reset}
+  wire [NBT-1:0] o_bits = sd[DW + SW + WW + 3 +: NBT];   // {[bias_base, bias_add,] [pg,] g2s, g2l, dw, rq[23:0], bias, reset}
+  wire           o_of   = sd[DW + SW + WW + 3 + NBT];   // #### JO added (2026-12-12, BF)
 
   // ---------------- add the offsets, form the step ----------------
   reg          sv;
-  reg [OW-1:0] st;
+  localparam OWS = OW - NR;             // #### JO added (2026-12-12, NR): the step without newrun (st, the LUT RAM)
+  reg [OWS-1:0] st;
   wire         s_reset = o_bits[0], s_bias = o_bits[1], s_dw = o_bits[26], s_g2l = o_bits[27], s_g2s = o_bits[28];
   wire [23:0]  s_rq = o_bits[25:2];
   always @(posedge clk) begin
@@ -164,26 +186,38 @@ module sa_uexp #(
     always @(posedge clk) st[DW+SW+WW+32 +: WW+1] <= {uop_data[61], uop_data[DW + SW + WW +: WW] + o_w};
     if (O2) begin : g_o2   //#### JO added (2026-12-07, O2)
       //always @(posedge clk) st[OW-1] <= uop_data[60];
-      always @(posedge clk) st[OW-1-OPG] <= uop_data[60];
+      always @(posedge clk) st[OWS-1-OPG-XB] <= uop_data[60];   //#### JO: - XB, OWS (2026-12-12)
     end
   end endgenerate
   generate if (OPG) begin : g_pg   //#### JO added (2026-12-12, OPG): the out page on top
-    always @(posedge clk) st[OW-1] <= o_bits[29];
+    always @(posedge clk) st[OWS-1-XB] <= o_bits[29];   //#### JO: - XB, OWS (2026-12-12)
+  end endgenerate
+  generate if (BF) begin : g_bf   //#### JO added (2026-12-12, BF): {bf, of} on top
+    always @(posedge clk) st[OWS-1 -: 2] <= {o_bits[(29 + OPG) % NBT], o_of};
   end endgenerate
 
   // ---------------- step FIFO (distributed RAM) with a registered output ----------------
   // #### JO changed (2026-12-02): the output is a register. gemm_sa's s_uop_tready depends on the step it is offered
   // (sa_ctrl in_newrun), so a LUT RAM read -> tready -> read pointer / count loop missed 600 MHz (-0.099 ns OOC)
-  (* ram_style = "distributed" *) reg [OW-1:0] fm [0:FD-1];
+  (* ram_style = "distributed" *) reg [OWS-1:0] fm [0:FD-1];
   reg [FA-1:0] wp, rp;
   reg [FA:0]   mc;                      // steps in the LUT RAM
   reg          ov;                      // the output register holds a step
   reg [OW-1:0] od;
   wire         deq = ov && m_uop_tready;
   wire         pop = mc != 0 && (!ov || deq);
+  //#### JO added (2026-12-12, NR): newrun of the step entering od, against the step now in od (the one sent before it, also once it
+  //#### has left: od keeps it); hp: a step was sent since reset
+  wire [OWS-1:0] fr = fm[rp];
+  reg            hp;
+  wire           nr_in = !hp || fr[DW+SW +: WW] != od[DW+SW +: WW] || fr[DW+SW+WW+2] ||
+                         (K2 && fr[(DW+SW+WW+32) % OWS +: WW] != od[(DW+SW+WW+32) % OWS +: WW]) ||
+                         (O2 && fr[OWS-1-OPG-XB] != od[OWS-1-OPG-XB]);
+  always @(posedge clk) if (rst) hp <= 1'b0; else if (pop) hp <= 1'b1;
   always @(posedge clk) begin
     if (sv) fm[wp] <= st;
-    if (pop) od <= fm[rp];
+    //if (pop) od <= fm[rp];
+    if (pop) od <= NR ? {nr_in, fm[rp]} : fm[rp];   //#### JO: + newrun (NR, 2026-12-12)
     if (rst) begin wp <= 0; rp <= 0; mc <= 0; ov <= 1'b0; f_cnt <= 0; end
     else begin
       if (sv) wp <= wp + 1'b1;

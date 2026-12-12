@@ -1204,6 +1204,9 @@ class CommandQueue {
   //#### JO added (2026-12-12, "_opg"): out_page of the GEMM instructions pushed from now on (VTASetOutPage)
   int out_page_ = 0;
   void SetOutPage(int p) { out_page_ = p & 1; }
+  //#### JO added (2026-12-12, "_bf"): bias_add / bias_base of the GEMM instructions pushed from now on (VTASetBiasAdd)
+  int bias_add_ = 0; uint32_t bias_base_ = 0;
+  void SetBiasAdd(int en, uint32_t base) { bias_add_ = en != 0; bias_base_ = en ? base : 0; }
   void SetRequant(int en, int round, int shift, int lo, int hi) {
     rq_en_ = en != 0; rq_round_ = round; rq_shift_ = shift; rq_lo_ = lo; rq_hi_ = hi;
   }
@@ -1521,6 +1524,7 @@ class CommandQueue {
     insn->bias_reset = kernel->reset_out_ == 2;
     insn->dw_win = kernel->dw_;   //#### JO added (2026-11-24)
     insn->out_page = out_page_;   //#### JO added (2026-12-12)
+    insn->bias_add = bias_add_; insn->bias_base = bias_base_;   //#### JO added (2026-12-12, "_bf")
     //#### JO added (2026-11-14): rq_* (VTARequant) on the GEMM too, as the zcu102 queue
     insn->rq_en = rq_en_;
     insn->rq_round = rq_en_ ? rq_round_ : 0;
@@ -1908,6 +1912,7 @@ void VTARequant(VTACommandHandle cmd, int en, int round, int shift, int lo, int 
 void VTAAluLut(VTACommandHandle cmd, int en) { static_cast<vta::CommandQueue*>(cmd)->SetAluLut(en); }
 void VTARequantAcc(VTACommandHandle cmd, int en) { static_cast<vta::CommandQueue*>(cmd)->SetRequantAcc(en); }   //#### JO (2026-12-10)
 void VTASetOutPage(VTACommandHandle cmd, int page) { static_cast<vta::CommandQueue*>(cmd)->SetOutPage(page); }   //#### JO (2026-12-12, "_opg")
+void VTASetBiasAdd(VTACommandHandle cmd, int en, uint32_t base) { static_cast<vta::CommandQueue*>(cmd)->SetBiasAdd(en, base); }   //#### JO (2026-12-12, "_bf")
 void VTASetStoreResidual(VTACommandHandle cmd, void *out, void *res, uint64_t cfg) {   //#### JO (2026-12-11, "_sr")
   static_cast<vta::CommandQueue*>(cmd)->SetStoreResidual(out, res, cfg);
 }
