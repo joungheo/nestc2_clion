@@ -2925,7 +2925,9 @@ void conv_kernel(uint32_t sizeOutTileH,
         }
       }
       //#### JO added (2026-11-02): fused max pool (ConvPool): pooled area after the bias entries
-      if (pool) {
+      //#### JO added (2026-12-12, timing only, results wrong): EVTA_TIME_NO_POOL=1 leaves out the pool's reset and ALU passes
+      static const bool noPoolT = getenv("EVTA_TIME_NO_POOL") && atoi(getenv("EVTA_TIME_NO_POOL"));
+      if (pool && !noPoolT) {
         const uint32_t T = KS, P = pool->pth * pool->ptw;   //#### JO: KS (2026-11-29)
         const uint32_t pooled = outputSramBaseAddr + afterBias;   //#### JO: afterBias (2026-12-02)
         //#### JO changed (2026-12-11, O2): the half's kernels (nFh; o2m: both halves by gHalf)
@@ -5120,6 +5122,37 @@ static int convolution_wo_tr_impl(int8_t* input, int8_t *kernel, int32_t *bias, 
   //#### 13 blocks with 2 threads: no filter loop, garbage output, no error); else one thread
   if (!dw && nVirtualThread > 1 && (KN / 16) % nVirtualThread)
     nVirtualThread = 1;
+  //#### JO added (2026-12-12, timing only, results wrong, docs/resnet50_optimization.md §5.20): EVTA_TIME_BATCH2=1 runs each plain conv
+  //#### on an input twice as high (two images one above the other: H x 2, the tile height x 2, so the weights are LOADed once for
+  //#### both) from / into scratch buffers (the real output is not written): half its run time is the time per image of a conv
+  //#### that takes two images per weight LOAD. Not the streamed conv0, pools, depthwise, a residual in inp
+  static const bool timeB2 = getenv("EVTA_TIME_BATCH2") && atoi(getenv("EVTA_TIME_BATCH2"));
+  static thread_local bool inB2 = false;
+  if (timeB2 && !inB2 && N == 1 && !dw && !pool && !(res && res->add && !res->storeRes) &&
+      !(gInputStream.buf && gInputStream.buf == (void *)input)) {
+    static std::map<size_t, void *> scratch;
+    auto sbuf = [&](size_t n) {
+      auto it = scratch.find(n);
+      if (it != scratch.end()) return it->second;
+      void *b = VTABufferAlloc(n);
+      memset(VTABufferGetVirtAddr(b), 0, n);
+      VTABufferFlush(b, 0, n);
+      return scratch[n] = b;
+    };
+    const int H2 = 2 * H, oh2 = (H2 + 2 * pad_size - KH) / stride_size + 1;
+    //#### one tile whose double still fits a thread's acc part easily: both images in it; else the tiles as they were (a 2 x 28 x 28
+    //#### tile computed nothing: no kernel fit)
+    const int th2 = tileHSize >= out_h && oh2 * out_w <= 512 ? oh2 : tileHSize;
+    ConvEpi r2;
+    const ConvEpi *rp = res;
+    if (res) { r2 = *res; if (r2.buf) r2.buf = sbuf((size_t)KN * oh2 * out_w); rp = &r2; }
+    inB2 = true;
+    const int rc = convolution_wo_tr_impl((int8_t *)sbuf((size_t)C * H2 * W), kernel, bias, (int8_t *)sbuf((size_t)KN * oh2 * out_w), N,
+                                          H2, W, C, KN, KH, KW, pad_size, stride_size, doRelu, doBias, shift, oh2, out_w, vtaCmdH,
+                                          nVirtualThread, th2, tileWSize, idEVTA, rp, pool, dw);
+    inB2 = false;
+    return rc;
+  }
   ConvAheadScope aheadScope;   //#### JO added (2026-11-16): EVTA_LOAD_AHEAD inside this call's runs
   //#### JO added (2026-11-05): input written while this call runs (InputStream): one run per tile row
   InputStream *ins = gInputStream.buf && gInputStream.buf == (void *)input && N == 1 ? &gInputStream : nullptr;

@@ -1044,6 +1044,7 @@ diff -r /tmp/dumpA /tmp/dumpB && echo same; sudo rm -rf /tmp/dumpA /tmp/dumpB   
 | `EVTA_TIME_NO_BRESET` | 0 | 시간만 잼(결과 틀림): 1×1 conv의 bias reset GEMM만 뺌(bias LOAD는 그대로). `EVTA_BIAS_FOLD`의 상한(2026-12-12, §5.18) |
 | `EVTA_WGT_PP` | 1 | vtalib-systolic: group이 둘 이상인 큰 1×1 conv(`wgtAll`, K2 짝)의 weight를 입력 블록 짝마다 ring 3칸에 한 짝 앞서 받아 GEMM과 겹침(group 경계도 이음). 0이면 group마다 한 번에. 결과 같음, Resnet50Tv 11.62 → 11.10 ms(2026-12-12, `docs/resnet50_optimization.md` §5.19). `EVTA_AHEAD_LOG=1`이면 `EVTA_WGT` 줄 |
 | `EVTA_WGT_PP_Q` | 2 | `EVTA_WGT_PP`의 묶음 크기(입력 블록 수, 짝수). 4 / 8 / 16은 더 느림(§5.19) |
+| `EVTA_TIME_BATCH2` | 0 | 시간만 잼(결과 틀림): 일반 conv를 입력 높이 두 배로 임시 버퍼에서 돌림(tile 하나면 tile도 두 배). run 시간의 반 = 두 장 묶음의 장당 시간(2026-12-12, `docs/resnet50_optimization.md` §5.20) |
 | `EVTA_TIME_STORE_NOWAIT` / `EVTA_TIME_INP2_ANY` | 0 | 시간만 잼, 결과 틀림. `STORE_NOWAIT=1`: group의 STORE 뒤 compute가 기다리지 않음(run 마지막 STORE만; acc / out 두 벌의 상한). `INP2_ANY=1`: weight를 블록마다 올리는 conv에도 `EVTA_INP2` token(weight 두 벌의 상한). 2026-12-12, `docs/resnet50_optimization.md` §5.15 |
 | `EVTA_RES_SKIP` | 0 | vtalib-systolic, 시간 재기 전용(결과 틀림): 1이면 residual add를 합친 conv를 residual 없이 그냥 conv로 돌린다. residual에 드는 시간의 상한(2026-12-11) |
 | `EVTA_TIME_NO_RES_GEMM` | 0 | vtalib-systolic, 시간 재기 전용(결과 틀림): 1이면 `gRqa` 뒤 residual의 단위 행렬 GEMM과 그 앞 ALU 장벽을 뺀다(residual LOAD는 그대로)(2026-12-11) |
