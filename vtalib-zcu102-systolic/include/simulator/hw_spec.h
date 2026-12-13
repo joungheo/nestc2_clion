@@ -308,6 +308,7 @@ typedef struct {
   //uint64_t pad_0          : 32;
   //uint64_t pad_1          : 64;
   uint64_t pad_0          : 32;
+  uint64_t spool          : 32;   //#### JO added (2026-12-13, "_sp"): the store's max pool (zcu102 hw_spec.h)
   uint64_t pad_1          : 64;
 } VTAMemInsn;
 

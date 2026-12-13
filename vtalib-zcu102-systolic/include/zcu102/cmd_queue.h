@@ -236,6 +236,7 @@ class CommandQueue {
       insn->pad_1 = sres_cfg_;
       if (rec_) RecordReloc(sres_buf_, (uint32_t)insn->pad_0, GetElemBytes(src_memory_type), 1);
     }
+    insn->spool = spool_;   //#### JO added (2026-12-13, VTASetStorePool, "_sp")
     this->CheckInsnOverFlow();
 
     //printf("store2d dram_addr = %p, dst->phy_addr=%p (drambase=%p)\n",dst_dram_addr, (void*)dst->phy_addr(), (void*)insn->dram_base );
@@ -257,6 +258,10 @@ class CommandQueue {
     sres_cfg_ = cfg;
     if (!sres_buf_) sres_out_ = nullptr;
   }
+  //#### JO added (2026-12-13, "_sp", store_dma.v POOL): the STOREs pushed from now on read a conv tile and write its max pool
+  //#### (VTASetStorePool; cfg as VTAMemInsn.spool, 0 = off)
+  uint32_t spool_ = 0;
+  void SetStorePool(uint32_t cfg) { spool_ = cfg; }
   //#### JO added (2026-12-12, "_opg"): out_page of the GEMM instructions pushed from now on (VTASetOutPage)
   int out_page_ = 0;
   void SetOutPage(int p) { out_page_ = p & 1; }

@@ -114,6 +114,7 @@ int main(int argc, char **argv) {
       {30, 30, 32, 48, 3, 3, 1, 1, 1, 10, 10, 3},    // 3 output blocks (O2 odd: a pair + one alone)
       {32, 32, 64, 64, 3, 3, 1, 1, 2, 16, 16, 2},    // VGG16-like 2 x 2 / 2 pool
       {16, 16, 128, 128, 3, 3, 1, 1, 2, 8, 8, 2},    // 2 x 2 pool, 8 output blocks
+      {115, 112, 48, 64, 4, 1, 0, 1, 1, 28, 28, 3},  // #### JO added (2026-12-13): conv0 with today's tile 28 x 28 (+ halo)
   };
   for (int i = 0; i < (int)(sizeof(pcases) / sizeof(pcases[0])); i++)
     if (only < 0 || only == 100 + i) runPool(i, pcases[i], 8 + i % 2);

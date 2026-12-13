@@ -7,12 +7,16 @@
 // #### JO added (2026-12-11, RES = 1): random residual adds (r_en, parameters) on about half the instructions, an AXI read
 // slave with random AR ready / R latency / R stalls that checks the bursts (same length as the AW, not across 4 KB), the
 // expected bytes from a model of the add (as vtalib's epilogue). plusargs: rbp (% R stall)
+// #### JO added (2026-12-13, POOL = 1): random max pool instructions (3 x 3 with / without the halo row / column, 2 x 2), the
+// expected bytes from a model of the pool over the out_mem entries of the tile
 `timescale 1ns / 1ps
 module tb_store_dma;
   reg clk = 0, rstn = 0;
   always #1.25 clk = ~clk;
   parameter integer RDLAT = 1;
   parameter integer RES = 0;
+  parameter integer POOL = 0;
+  int npool = 0;
 
   reg  [255:0] insn_tdata; reg insn_tvalid = 0; wire insn_tready;
   reg  [7:0] g2s_tdata = 1; reg g2s_tvalid = 0; wire g2s_tready;
@@ -24,7 +28,7 @@ module tb_store_dma;
   wire [15:0] out_addr; wire out_en; reg [127:0] out_dout;
   wire [31:0] araddr; wire [7:0] arlen; wire arvalid; reg arready = 0; reg [127:0] rdata; reg rvalid = 0; wire rready;
 
-  store_dma #(.MAX_OUT(16), .RD_LAT(RDLAT), .RES(RES)) dut(.clk(clk), .rstn(rstn),
+  store_dma #(.MAX_OUT(16), .RD_LAT(RDLAT), .RES(RES), .POOL(POOL)) dut(.clk(clk), .rstn(rstn),
     .insn_tdata(insn_tdata), .insn_tvalid(insn_tvalid), .insn_tready(insn_tready),
     .g2s_tdata(g2s_tdata), .g2s_tvalid(g2s_tvalid), .g2s_tready(g2s_tready),
     .s2g_tdata(s2g_tdata), .s2g_tvalid(s2g_tvalid), .s2g_tready(s2g_tready), .out_base(32'h1000_0000),
@@ -150,6 +154,21 @@ module tb_store_dma;
     for (int y = 0; y < ys; y++)
       for (int x = 0; x < xs; x++) begin
         ex_t e; e.ent = (64'h1000_0000 >> 4) + d + y * st + x; e.v = omem((s + y * xs + x) % 4096);
+        if (POOL && ins[191]) begin
+          // pooled (y, x): max over the window rows / columns inside the pw x ph tile
+          int pw = ins[167:160], ph = ins[175:168], k3 = ins[176], kk = k3 ? 3 : 2;
+          int ec = 1 + (k3 & ins[177]), er = 1 + (k3 & ins[178]);
+          for (int l = 0; l < 16; l++) begin
+            int m = -128;
+            for (int rr = er - kk + 1 + 2 * y; rr <= er + 2 * y; rr++)
+              for (int cc = ec - kk + 1 + 2 * x; cc <= ec + 2 * x; cc++)
+                if (rr >= 0 && rr < ph && cc >= 0 && cc < pw) begin
+                  reg [127:0] t = omem((s + rr * pw + cc) % 4096);
+                  if ($signed(t[8*l +: 8]) > m) m = $signed(t[8*l +: 8]);
+                end
+            e.v[8*l +: 8] = m[7:0];
+          end
+        end
         if (RES && ins[192]) begin
           reg [127:0] r = rmem((64'h1000_0000 >> 4) + ins[159:128] + y * st + x);
           for (int l = 0; l < 16; l++) e.v[8*l +: 8] = radd(e.v[8*l +: 8], r[8*l +: 8], ins[240:193]);
@@ -166,6 +185,13 @@ module tb_store_dma;
     return r;
   endfunction
 
+  //#### JO added (2026-12-13): a watchdog over the whole run (a stuck store never takes the next instruction: send waited forever)
+  always @(posedge clk) if (cyc == 64'd5000000) begin
+    $display("ERROR watchdog: s2g %0d of %0d, AW %0d, pend %0d, W beat %0d; dut ist %0d w_busy %0d w_pool %0d w_left %0d dq %0d pr_busy %0d r %0d c %0d pq_n %0d",
+             s2g_got, s2g_exp, awq.size(), pend.size(), wbeat, dut.ist, dut.w_busy, dut.w_pool, dut.w_left, dut.dq_cnt, dut.pr_busy,
+             dut.pr_r, dut.pr_c, dut.pq_n);
+    $finish;
+  end
   int seed = 1, n = 300, perf = 0, perfres = 0, rowb = 256, rows = 512;
   longint dnext = 0;
   initial begin
@@ -191,6 +217,14 @@ module tb_store_dma;
       for (int i = 0; i < n; i++) begin
         int ys = $urandom % 12, xs = 1 + $urandom % ((i % 5 == 0) ? 600 : 60), st = xs + ($urandom % 40);
         reg [255:0] ins = mk($urandom % 4096, dnext, ys, xs, st, $urandom % 2, $urandom % 2);
+        if (POOL && $urandom % 2) begin
+          // a pool instruction: pooled ys x xs (xs <= 64) from a tile of pw x ph
+          int k3 = $urandom % 3 != 0, hw = $urandom % 2, hh = $urandom % 2;
+          ys = 1 + $urandom % 6; xs = 1 + (($urandom % 4 == 0) ? $urandom % 64 : $urandom % 16); st = xs + ($urandom % 40);
+          ins[79:64] = ys; ins[95:80] = xs; ins[111:96] = st;
+          ins[167:160] = 2 * xs + (k3 & hw); ins[175:168] = 2 * ys + (k3 & hh);
+          ins[176] = k3; ins[177] = hw; ins[178] = hh; ins[191] = 1; npool++;
+        end else
         if (RES && $urandom % 2) begin
           int lo = -128 + $urandom % 160, hi, a2 = -128 + $urandom % 160, b2;
           hi = lo + $urandom % (128 - lo); b2 = a2 + $urandom % (128 - a2);
@@ -215,8 +249,8 @@ module tb_store_dma;
           if (errors < 10) $display("ERROR entry %0d (expected item %0d)", expq[i].ent, i); errors++; end
       if (awq.size() != 0 || pend.size() != 0) begin $display("ERROR bursts left: AW %0d, B %0d", awq.size(), pend.size()); errors++; end
       if (arq.size() != 0) begin $display("ERROR read bursts left: %0d", arq.size()); errors++; end
-      $display("RESULT %s: %0d instructions, %0d bursts (%0d read), %0d entries, s2g %0d / %0d, g2s %0d, %0d cycles, errors %0d",
-               errors ? "FAIL" : "PASS", n, bursts, rbursts, expq.size(), s2g_got, s2g_exp, g2s_given, cyc, errors);
+      $display("RESULT %s: %0d instructions (%0d pool), %0d bursts (%0d read), %0d entries, s2g %0d / %0d, g2s %0d, %0d cycles, errors %0d",
+               errors ? "FAIL" : "PASS", n, npool, bursts, rbursts, expq.size(), s2g_got, s2g_exp, g2s_given, cyc, errors);
     end
     $finish;
   end

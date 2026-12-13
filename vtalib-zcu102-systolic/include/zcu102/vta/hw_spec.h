@@ -302,6 +302,9 @@ typedef struct {
   /*! \brief 2D access pattern: end padding along x dimension */
   uint64_t x_pad_1        : VTA_MEMOP_PAD_BIT_WIDTH;
   uint64_t pad_0          : 32;
+  //#### JO added (2026-12-13, "_sp", store_dma.v POOL): the max pool of a STORE (bits [191:160], the hole before pad_1):
+  //#### tile width [7:0], height [15:8], k3 [16], halo column [17], halo row [18], enable [31] (VTASetStorePool)
+  uint64_t spool          : 32;
   uint64_t pad_1          : 64;
 } VTAMemInsn;
 

@@ -77,6 +77,9 @@ puts "RTL store through HP1 (axi_smc2) $st_hp1"
 #### store's m_axi_data_port, through axi_smc2 to HP1 with STHP1)
 set st_res [expr {$rtl_store && [info exists ::env(VTA_STORE_RES)] && $::env(VTA_STORE_RES) eq "1"}]
 puts "RTL store residual add (store_dma RES) $st_res"
+#### JO added (2026-12-13, docs/resnet50_optimization.md §5.22): Makefile SPOOL=1 -> store_dma POOL = 1 (the max pool in the store)
+set st_pool [expr {$rtl_store && [info exists ::env(VTA_STORE_POOL)] && $::env(VTA_STORE_POOL) eq "1"}]
+puts "RTL store max pool (store_dma POOL) $st_pool"
 set grqa [expr {[info exists ::env(VTA_GRQA)] && $::env(VTA_GRQA) eq "1" ? 1 : 0}]
 #### JO added (2026-12-11): Makefile INP2P=1 -> load_dma2p_bd IP2: the inp LOAD bursts alternate over m_axi_data_port (HP0) and
 #### m_axi_wgt_port (HP3) too
@@ -352,6 +355,7 @@ if {$rtl_store} {
   set_property -dict [ list CONFIG.AXI_CACHE [expr 0b$axi_cache] CONFIG.AXI_PROT [expr 0b$axi_prot] CONFIG.MAX_OUT $dma_maxout ] $store_0
   #### JO added (2026-12-11): STRES
   if {$st_res} { set_property CONFIG.RES 1 $store_0 }
+  if {$st_pool} { set_property CONFIG.POOL 1 $store_0 }   ;#### JO added (2026-12-13, SPOOL)
 } else {
 set store_0 [ create_bd_cell -type ip -vlnv xilinx.com:hls:store:1.0 store_0 ]
 set_property -dict [ list \

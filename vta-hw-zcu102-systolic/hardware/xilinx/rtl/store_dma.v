@@ -21,11 +21,24 @@
 // shlV [195:193], shlT [198:196], round [200:199], shift [204:201], lo [212:205], hi [220:213], m2 [221], q2 [224:222],
 // a2 [232:225], b2 [240:233]. Bursts end at 4 KB of either address. The read data comes back before the write of the same
 // addresses can (its W beats need it), so the residual may be the output itself.
+//
+// #### JO added (2026-12-13, docs/resnet50_optimization.md §5.22, Makefile SPOOL=1 -> POOL = 1, "_sp"): the max pool in the
+// store. An instruction with p_en reads a conv tile of pw x ph out entries (rows in order from sram_base) instead of
+// x_size x y_size, and writes the pooled tile (y_size rows of x_size, DRAM as before). Per byte (signed int8; a missing row /
+// column, outside the tile at the top / left, counts as -128):
+//   pooled (i, j) = max of tile rows e_r - k + 1 + 2i .. e_r + 2i and columns e_c - k + 1 + 2j .. e_c + 2j,
+//   k = 3 (p_k3) or 2, e_c = 1 + (p_k3 & p_hw), e_r = 1 + (p_k3 & p_hh)
+// (3 x 3 / 2 / pad 1: p_hw / p_hh = the tile has the extra column / row of the window at the left / top; 2 x 2 / 2 / pad 0).
+// Fields in the hole of VTAMemInsn ([191:160], vtalib `spool`): pw [167:160], ph [175:168], p_k3 [176], p_hw [177],
+// p_hh [178], p_en [191]. Not with r_en. The pool reader (below the W engine) reads the tile into a pipeline: the column max
+// of 3 (2) consecutive entries, the row max through a line buffer of 64 entries (x_size <= 64), the pooled entries into a
+// FIFO pq of 16 that the W engine takes for the instruction's bursts in place of out_mem reads.
 `timescale 1ns / 1ps
 module store_dma #(
   parameter integer MAX_OUT = 16,        // write bursts in flight (AW issued, B not yet)
   parameter integer RD_LAT = 1,          // out_mem read latency (1 or 2)
   parameter integer RES = 0,             // #### JO added (2026-12-11): the residual add (read channel used)
+  parameter integer POOL = 0,            // #### JO added (2026-12-13): the max pool (pool reader)
   parameter [3:0] AXI_CACHE = 4'b0011,
   parameter [2:0] AXI_PROT = 3'b000
 ) (
@@ -87,6 +100,9 @@ module store_dma #(
   wire [31:0] i_rdram = ins[159:128];
   wire        i_ren  = (RES != 0) && ins[192];
   wire [47:0] i_rpar = ins[240:193];   // shlV .. b2
+  wire        i_pen  = (POOL != 0) && ins[191];   // #### JO (2026-12-13, POOL)
+  wire [18:0] i_ppar = ins[178:160];   // pw, ph, k3, hw, hh
+  reg         first;                   // the instruction's first burst not yet issued
   reg  [15:0] row;
   reg  [31:0] row_addr, cur;
   reg  [31:0] rrow_addr, rcur;     // #### JO (2026-12-11, RES): the residual's
@@ -108,8 +124,8 @@ module store_dma #(
   wire        aw_ok = !awvalid || awready;
   wire        ar_ok = !arvalid || arready;
 
-  // burst descriptors to the W engine {ren, rpar, sram start, len - 1}
-  reg [72:0] dq [0:15]; reg [4:0] dq_wp, dq_rp;
+  // burst descriptors to the W engine {pen, first, ppar, ren, rpar, sram start, len - 1}
+  reg [93:0] dq [0:15]; reg [4:0] dq_wp, dq_rp;
   wire [4:0] dq_cnt = dq_wp - dq_rp;
   // token entries to the B engine {bursts issued at the end of the instruction, push}
   reg [32:0] tq [0:15]; reg [4:0] tq_wp, tq_rp;
@@ -128,7 +144,7 @@ module store_dma #(
                else if (g2s_tvalid && !g2s_tready) begin g2s_tready <= 1'b1; ist <= I_CMD; end
         I_CMD: begin
           row <= 0; row_addr <= out_base + {i_dram[27:0], 4'd0}; rrow_addr <= out_base + {i_rdram[27:0], 4'd0};
-          sram <= i_sram;
+          sram <= i_sram; first <= 1'b1;
           ist <= (i_ys != 0 && i_xs != 0) ? I_ROW : I_TOK;
         end
         I_ROW: begin cur <= row_addr; rcur <= rrow_addr; rem <= {1'b0, i_xs}; ist <= I_AW; m_ok <= 1'b0; end
@@ -138,7 +154,8 @@ module store_dma #(
             if (arvalid && arready) arvalid <= 1'b0;
             if (aw_ok && ar_ok) begin
               busy <= 1'b0; issued <= issued + 1'b1;
-              dq[dq_wp[3:0]] <= {i_ren, i_rpar, sram, awlen}; dq_wp <= dq_wp + 1'b1;
+              dq[dq_wp[3:0]] <= {i_pen, first, i_ppar, i_ren && !i_pen, i_rpar, sram, awlen}; dq_wp <= dq_wp + 1'b1;
+              first <= 1'b0;
               sram <= sram + {7'd0, awlen} + 16'd1;
               cur <= cur + {20'd0, awlen, 4'd0} + 32'd16;
               rcur <= rcur + {20'd0, awlen, 4'd0} + 32'd16; m_ok <= 1'b0;
@@ -164,39 +181,135 @@ module store_dma #(
   // out_mem reads in order; the data with its "last" flag goes through RD_LAT + 1 stages (the address is registered)
   // into a FIFO of 8, W from its head (RES: through the residual add first)
   reg [15:0] w_sram; reg [7:0] w_left; reg w_busy; reg w_ren; reg [47:0] w_rpar;
+  reg w_pool;                                      // #### JO (2026-12-13, POOL): the burst's beats from pq
+  wire [93:0] dqh = dq[dq_rp[3:0]];
+  // pool reader state (POOL; constant 0 otherwise)
+  reg         pr_busy; reg [15:0] pr_addr; reg [7:0] pr_r, pr_c, pr_w, pr_h; reg pr_k3, pr_ec2, pr_er2;
+  reg [4:0]   pq_n;                                // pooled entries in pq
+  reg [127:0] pq [0:15]; reg [3:0] pq_wp, pq_rp;
+  wire        pq_take;
+  wire        pr_rd = (POOL != 0) && pr_busy && pq_n < 5'd8;   // <= 7 + the reads in flight (<= 8) + 1 fit pq
+  // a descriptor is taken when the pool reader is not reading (or the descriptor continues its job)
+  wire        dq_go = !w_busy && dq_cnt != 0 && (!pr_busy || (dqh[93] && !dqh[92]));
   localparam integer P = RD_LAT + 1;
-  reg [P-1:0] rd_v, rd_l;
+  reg [P-1:0] rd_v, rd_l, rd_q;                    // rd_q: a pq entry (POOL), data in qd
+  reg [127:0] qd [0:P-1];
   reg [128:0] fq [0:7]; reg [3:0] fq_wp, fq_rp;
   reg [48:0]  fp [0:7];                            // {ren, rpar} of each fq entry (RES)
   reg [48:0]  rd_p [0:P-1];
   wire [3:0] fq_cnt = fq_wp - fq_rp;
   reg [2:0] rd_n;                                  // reads in the pipeline
   wire fq_pop;
-  wire can_read = w_busy && ({1'b0, fq_cnt} + rd_n) < 4'd7;
+  wire can_read = w_busy && ({1'b0, fq_cnt} + rd_n) < 4'd7 && (!w_pool || pq_n != 0);
+  assign pq_take = can_read && w_pool;
   integer k;
   always @(posedge clk) begin
     if (!rstn) begin
-      w_busy <= 1'b0; dq_rp <= 0; fq_wp <= 0; fq_rp <= 0; rd_v <= 0; rd_n <= 0; out_en <= 1'b0;
+      w_busy <= 1'b0; dq_rp <= 0; fq_wp <= 0; fq_rp <= 0; rd_v <= 0; rd_n <= 0; out_en <= 1'b0; w_pool <= 1'b0;
+      pr_busy <= 1'b0;
     end else begin
       out_en <= 1'b0;
-      if (!w_busy && dq_cnt != 0) begin
-        {w_ren, w_rpar, w_sram, w_left} <= dq[dq_rp[3:0]]; dq_rp <= dq_rp + 1'b1; w_busy <= 1'b1;
+      if (dq_go) begin
+        {w_ren, w_rpar, w_sram, w_left} <= dqh[72:0]; dq_rp <= dq_rp + 1'b1; w_busy <= 1'b1;
+        w_pool <= (POOL != 0) && dqh[93];
+        //#### JO (2026-12-13, POOL): the instruction's first pool burst starts the pool reader on its tile
+        if ((POOL != 0) && dqh[93] && dqh[92]) begin
+          pr_busy <= 1'b1; pr_addr <= dqh[23:8]; pr_r <= 0; pr_c <= 0;
+          {pr_er2, pr_ec2, pr_k3, pr_h, pr_w} <= {dqh[91] & dqh[89], dqh[90] & dqh[89], dqh[89:73]};   // ppar = dqh[91:73]
+        end
       end
       // read pipeline
-      rd_v <= {rd_v, can_read}; rd_l <= {rd_l, can_read && w_left == 0};
+      rd_v <= {rd_v, can_read}; rd_l <= {rd_l, can_read && w_left == 0}; rd_q <= {rd_q, pq_take};
       rd_p[0] <= {w_ren, w_rpar};
       for (k = 1; k < P; k = k + 1) rd_p[k] <= rd_p[k - 1];
+      qd[0] <= pq[pq_rp];
+      for (k = 1; k < P; k = k + 1) qd[k] <= qd[k - 1];
       if (can_read) begin
-        out_addr <= w_sram; out_en <= 1'b1; w_sram <= w_sram + 1'b1;
+        if (!w_pool) begin out_addr <= w_sram; out_en <= 1'b1; end
+        w_sram <= w_sram + 1'b1;
         if (w_left == 0) w_busy <= 1'b0; else w_left <= w_left - 1'b1;
+      end else if (pr_rd) begin
+        //#### JO (2026-12-13, POOL): the pool reader's tile reads (the port is free: no plain burst while it reads)
+        out_addr <= pr_addr; out_en <= 1'b1; pr_addr <= pr_addr + 1'b1;
+        if (pr_c == pr_w - 1'b1) begin
+          pr_c <= 0; pr_r <= pr_r + 1'b1;
+          if (pr_r == pr_h - 1'b1) pr_busy <= 1'b0;
+        end else pr_c <= pr_c + 1'b1;
       end
       if (rd_v[P-1]) begin
-        fq[fq_wp[2:0]] <= {rd_l[P-1], out_dout}; fp[fq_wp[2:0]] <= rd_p[P-1]; fq_wp <= fq_wp + 1'b1;
+        fq[fq_wp[2:0]] <= {rd_l[P-1], rd_q[P-1] ? qd[P-1] : out_dout}; fp[fq_wp[2:0]] <= rd_p[P-1]; fq_wp <= fq_wp + 1'b1;
       end
       rd_n <= rd_n + (can_read ? 3'd1 : 3'd0) - (rd_v[P-1] ? 3'd1 : 3'd0);
       if (fq_pop) fq_rp <= fq_rp + 1'b1;
     end
   end
+
+  // ------------------------------------------------------------------------------------------------ pool reader (POOL)
+  //#### JO added (2026-12-13): the tile reads (pr_rd above) carry their flags through the out_mem latency; then
+  //####   A  the entry registered
+  //####   B1 the max of the two entries before it in the row (k3) or the one before (k2), -128 where none
+  //####   B2 with the entry: the column max h; only column-emit entries go on, with their pooled column j
+  //####   C  the line buffer entry m of column j (-128 on the first row of a window: the tile's first row, k2's even rows)
+  //####   D  o = max(m, h); the line buffer keeps h on a row-emit row (k3: the row is in the next window too), else o;
+  //####      on a row-emit row o goes into pq
+  //#### Fixed latency, no stall: pr_rd keeps pq from overflowing. Column-emit entries are >= 2 entries apart, so C's read of
+  //#### column j never meets D's write of the same column in one cycle.
+  function automatic [127:0] vmax(input [127:0] a, input [127:0] b);
+    integer q;
+    for (q = 0; q < 16; q = q + 1) vmax[8*q +: 8] = ($signed(a[8*q +: 8]) > $signed(b[8*q +: 8])) ? a[8*q +: 8] : b[8*q +: 8];
+  endfunction
+  localparam [127:0] NEG = {16{8'h80}};
+  generate if (POOL != 0) begin : g_pool
+    // flags of a tile read {v1: c >= 1, v2: k3 and c >= 2, eh: column emit, ev: row emit, mz: m is -128}
+    wire       t_v1 = pr_c != 0, t_v2 = pr_k3 && pr_c > 8'd1;
+    wire       t_eh = pr_ec2 ? (pr_c != 0 && !pr_c[0]) : pr_c[0];
+    wire       t_ev = pr_er2 ? (pr_r != 0 && !pr_r[0]) : pr_r[0];
+    wire       t_mz = pr_r == 0 || (!pr_k3 && !pr_r[0]);
+    reg [P-1:0] pv;
+    reg [4:0]   pt [0:P-1];
+    reg         va, vb, vc, vd;
+    reg [4:0]   ta, tb;
+    reg         ev_c, mz_c, ev_d;
+    reg [127:0] xa, x1, x2, pb, xb, hc, hd, md;
+    reg [5:0]   jn, jc, jd;
+    reg [127:0] lb [0:63];
+    integer u;
+    always @(posedge clk) begin
+      pv <= {pv, pr_rd && !can_read};
+      pt[0] <= {t_v1, t_v2, t_eh, t_ev, t_mz};
+      for (u = 1; u < P; u = u + 1) pt[u] <= pt[u - 1];
+      // A
+      va <= pv[P-1]; ta <= pt[P-1]; xa <= out_dout;
+      // B1
+      vb <= va; tb <= ta; xb <= xa;
+      pb <= vmax(ta[4] ? x1 : NEG, ta[3] ? x2 : NEG);
+      if (va) begin x1 <= xa; x2 <= x1; end
+      // B2
+      vc <= vb && tb[2]; ev_c <= tb[1]; mz_c <= tb[0];
+      hc <= vmax(pb, xb);
+      if (vb) begin
+        if (!tb[4]) jn <= 0;
+        else if (tb[2]) jn <= jn + 1'b1;
+        if (tb[2]) jc <= jn;   // an emit column is never column 0
+      end
+      // C
+      vd <= vc; ev_d <= ev_c; hd <= hc; jd <= jc;
+      md <= mz_c ? NEG : lb[jc];
+      // D
+      if (vd) lb[jd] <= ev_d ? hd : vmax(md, hd);
+      if (!rstn) begin pv <= 0; va <= 1'b0; vb <= 1'b0; vc <= 1'b0; vd <= 1'b0; end   // the valid flags
+    end
+    always @(posedge clk) begin
+      if (!rstn) begin pq_wp <= 0; pq_rp <= 0; pq_n <= 0; end
+      else begin
+        if (vd && ev_d) begin pq[pq_wp] <= vmax(md, hd); pq_wp <= pq_wp + 1'b1; end
+        if (pq_take) pq_rp <= pq_rp + 1'b1;
+        pq_n <= pq_n + ((vd && ev_d) ? 5'd1 : 5'd0) - (pq_take ? 5'd1 : 5'd0);
+      end
+    end
+  end else begin : g_nopool
+    always @(posedge clk) begin pq_n <= 0; pq_wp <= 0; pq_rp <= 0; end
+  end endgenerate
 
   generate if (RES == 0) begin : g_plain
     assign fq_pop = wvalid && wready;

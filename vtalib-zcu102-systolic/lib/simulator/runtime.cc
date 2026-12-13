@@ -1313,8 +1313,11 @@ class CommandQueue {
       insn->pad_0 = 0;
       insn->pad_1 = 0;
     }
+    insn->spool = spool_;   //#### JO added (2026-12-13, VTASetStorePool, "_sp")
     this->CheckInsnOverFlow();
   }
+  uint32_t spool_ = 0;   //#### JO added (2026-12-13, "_sp")
+  void SetStorePool(uint32_t cfg) { spool_ = cfg; }
   DataBuffer *sres_out_{nullptr}, *sres_buf_{nullptr};
   uint64_t sres_cfg_{0};
   void SetStoreResidual(void *out, void *res, uint64_t cfg) {
@@ -1913,6 +1916,9 @@ void VTAAluLut(VTACommandHandle cmd, int en) { static_cast<vta::CommandQueue*>(c
 void VTARequantAcc(VTACommandHandle cmd, int en) { static_cast<vta::CommandQueue*>(cmd)->SetRequantAcc(en); }   //#### JO (2026-12-10)
 void VTASetOutPage(VTACommandHandle cmd, int page) { static_cast<vta::CommandQueue*>(cmd)->SetOutPage(page); }   //#### JO (2026-12-12, "_opg")
 void VTASetBiasAdd(VTACommandHandle cmd, int en, uint32_t base) { static_cast<vta::CommandQueue*>(cmd)->SetBiasAdd(en, base); }   //#### JO (2026-12-12, "_bf")
+void VTASetStorePool(VTACommandHandle cmd, uint32_t cfg) {   //#### JO (2026-12-13, "_sp")
+  static_cast<vta::CommandQueue*>(cmd)->SetStorePool(cfg);
+}
 void VTASetStoreResidual(VTACommandHandle cmd, void *out, void *res, uint64_t cfg) {   //#### JO (2026-12-11, "_sr")
   static_cast<vta::CommandQueue*>(cmd)->SetStoreResidual(out, res, cfg);
 }

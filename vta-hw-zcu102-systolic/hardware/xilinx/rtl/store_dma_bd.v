@@ -5,6 +5,7 @@ module store_dma_bd #(
   parameter integer MAX_OUT = 16,
   parameter integer RD_LAT = 1,      // out_mem port B read latency
   parameter integer RES = 0,         // the residual add (store_dma.v)
+  parameter integer POOL = 0,        // the max pool (store_dma.v)
   parameter integer AXI_CACHE = 3,
   parameter integer AXI_PROT = 2
 ) (
@@ -99,7 +100,7 @@ module store_dma_bd #(
   assign m_axi_data_port_ARSIZE = 3'd4; assign m_axi_data_port_ARBURST = 2'b01;
   assign m_axi_data_port_ARCACHE = AXI_CACHE[3:0]; assign m_axi_data_port_ARPROT = AXI_PROT[2:0];
   wire [15:0] oa;
-  store_dma #(.MAX_OUT(MAX_OUT), .RD_LAT(RD_LAT), .RES(RES), .AXI_CACHE(AXI_CACHE[3:0]), .AXI_PROT(AXI_PROT[2:0])) core (
+  store_dma #(.MAX_OUT(MAX_OUT), .RD_LAT(RD_LAT), .RES(RES), .POOL(POOL), .AXI_CACHE(AXI_CACHE[3:0]), .AXI_PROT(AXI_PROT[2:0])) core (
     .clk(ap_clk), .rstn(ap_rst_n),
     .insn_tdata(store_queue_V_V_TDATA), .insn_tvalid(store_queue_V_V_TVALID), .insn_tready(store_queue_V_V_TREADY),
     .g2s_tdata(g2s_dep_queue_V_TDATA), .g2s_tvalid(g2s_dep_queue_V_TVALID), .g2s_tready(g2s_dep_queue_V_TREADY),

@@ -364,6 +364,27 @@ class Device {
         int8_t *d = static_cast<int8_t *>(dram_->GetAddr(op->dram_base * kOutLanes));
         //#### JO added (2026-12-11, "_sr", store_dma.v RES): pad_1 bit 0: add the residual at pad_0 (same offsets), per byte
         const uint64_t c = op->pad_1;
+        //#### JO added (2026-12-13, "_sp", store_dma.v POOL): spool: the max pool of a pw x ph conv tile from sram_base
+        const uint32_t sp = op->spool;
+        if (sp >> 31 & 1) {
+          const int pw = sp & 255, ph = sp >> 8 & 255, k3 = sp >> 16 & 1, kk = k3 ? 3 : 2;
+          const int ec = 1 + (k3 & (sp >> 17 & 1)), er = 1 + (k3 & (sp >> 18 & 1));
+          static uint64_t npool = 0;
+          static bool reg = [] { atexit([] { if (npool) fprintf(stderr, "EVTA sim: store pooled entries %llu\n", (unsigned long long)npool); }); return true; }();
+          (void)reg;
+          for (uint32_t y = 0; y < op->y_size; ++y)
+            for (uint32_t x = 0; x < op->x_size; ++x) {
+              int8_t *o = d + (size_t)(y * op->x_stride + x) * kOutLanes;
+              for (int l = 0; l < (int)kOutLanes; l++) {
+                int m = -128;
+                for (int r = er - kk + 1 + 2 * (int)y; r <= er + 2 * (int)y; r++)
+                  for (int q = ec - kk + 1 + 2 * (int)x; q <= ec + 2 * (int)x; q++)
+                    if (r >= 0 && r < ph && q >= 0 && q < pw) m = std::max(m, (int)out_[op->sram_base + r * pw + q][l]);
+                o[l] = (int8_t)m;
+              }
+              npool++;
+            }
+        } else
         if (c & 1) {
           const int8_t *r = static_cast<const int8_t *>(dram_->GetAddr((uint64_t)op->pad_0 * kOutLanes));
           const int shlV = c >> 1 & 7, shlT = c >> 4 & 7, rnd = c >> 7 & 3, sh = c >> 9 & 15, m2 = c >> 29 & 1, q2 = c >> 30 & 7;

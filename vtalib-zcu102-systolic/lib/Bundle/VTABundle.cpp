@@ -1031,6 +1031,7 @@ static bool accKeepHit(uint32_t idEVTA, uint32_t thread, int kind, const void *b
 extern "C" void VTARequant(VTACommandHandle cmd, int en, int round, int shift, int lo, int hi);
 extern "C" void VTAAluLut(VTACommandHandle cmd, int en);   //#### JO added (2026-11-11, ALU extension)
 extern "C" void VTARequantAcc(VTACommandHandle cmd, int en);   //#### JO added (2026-12-10, "_rqa")
+extern "C" void VTASetStorePool(VTACommandHandle cmd, uint32_t cfg);   //#### JO added (2026-12-13, "_sp")
 extern "C" void VTASetStoreResidual(VTACommandHandle cmd, void *out, void *res, uint64_t cfg);   //#### JO added (2026-12-11, "_sr")
 extern "C" void VTASetOutPage(VTACommandHandle cmd, int page);   //#### JO added (2026-12-12, "_opg")
 extern "C" void VTASetBiasAdd(VTACommandHandle cmd, int en, uint32_t base);   //#### JO added (2026-12-12, "_bf")
@@ -1114,6 +1115,27 @@ static bool evtaOutPage() {
       char name[256] = {0};
       FILE *f = fopen("/tmp/evta_bitstream", "r");
       on = f && fgets(name, sizeof(name), f) && strstr(name, "_opg") && strncmp(name, "FAILED", 6);
+      if (f) fclose(f);
+#endif
+    }
+  }
+  return on > 0;
+}
+//#### JO added (2026-12-13, docs/resnet50_optimization.md §5.22, "_sp", store_dma.v POOL): the fused max pool in the STORE (the
+//#### conv's GEMMs write the requantized int8 to out, the STORE reads the tile and writes its pool; no ALU passes). Default:
+//#### the simulator, a bitstream with "_sp_" in its name; EVTA_STORE_POOL=0|1 overrides
+static bool evtaStorePool() {
+  static int on = -1;
+  if (on < 0) {
+    const char *e = getenv("EVTA_STORE_POOL");
+    if (e && *e) on = atoi(e) > 0;
+    else {
+#if (NESTC_USE_VTASIM)
+      on = 1;
+#else
+      char name[256] = {0};
+      FILE *f = fopen("/tmp/evta_bitstream", "r");
+      on = f && fgets(name, sizeof(name), f) && strstr(name, "_sp_") && strncmp(name, "FAILED", 6);
       if (f) fclose(f);
 #endif
     }
@@ -1790,6 +1812,11 @@ void conv_kernel(uint32_t sizeOutTileH,
   wclipConst(vta_filter_buf);   //#### JO added (2026-12-08)
   uint32_t resizedOutTileH = (sizeInTileH-KH) / stride_size + 1;
   uint32_t resizedOutTileW = (sizeInTileW-KW) / stride_size + 1;
+  //#### JO added (2026-12-13, docs/resnet50_optimization.md §5.22, evtaStorePool): sPool: the fused pool in the STORE (the tile
+  //#### with its halo <= 255 x 255 entries, <= 64 pooled columns: store_dma.v's line buffer), the conv requantized by its GEMMs
+  const bool sPool = pool && evtaStorePool() && evtaRequant() && pool->ptw <= 64 && resizedOutTileW <= 255 &&
+                     resizedOutTileH <= 255 && resizedOutTileH >= evtaMinTile(MIN_H_SIZE) &&
+                     resizedOutTileW >= evtaMinTile(MIN_W_SIZE);
   uint32_t resizedInTileH =  (resizedOutTileH - 1) * stride_size + KH;
   uint32_t resizedInTileW =  (resizedOutTileW - 1) * stride_size + KW;
 
@@ -1813,7 +1840,7 @@ void conv_kernel(uint32_t sizeOutTileH,
   const bool yHigh = ACC_BUFF_DEPTH >= 2 * ACC_MEM_ENTRY;
   const uint32_t yT = res && res->madd && !yHigh ? padT : 0;
   //#### JO changed (2026-11-17): + the pooled area of a fused max pool (after the bias entries; it was not counted)
-  const uint32_t poolP = pool ? pool->pth * pool->ptw : 0;
+  const uint32_t poolP = pool && !sPool ? pool->pth * pool->ptw : 0;   //#### JO: sPool (2026-12-13): no pooled area in acc
   //#### JO changed (2026-12-02): biasRep4: 4 bias entries per block in the thread's part, + up to 3 to align them to 4
   const bool rep4 = bias && evtaBiasRep4();
   //#### JO added (2026-12-12, EVTA_ST_PP, docs/resnet50_optimization.md §5.16): STORE ping-pong. The compute of the next group waited
@@ -1827,7 +1854,8 @@ void conv_kernel(uint32_t sizeOutTileH,
   //#### 1 x 1 convs (free or KN >= 4 C), 2 every plain conv (the same rule), 3 every plain conv always. Not with depthwise, a
   //#### fused pool, an epilogue add / table (the residual in inp, the LUT in acc 0..15) or without EVTA_LOAD_AHEAD
   static const int stPpEnv = getenv("EVTA_ST_PP") ? atoi(getenv("EVTA_ST_PP")) : 1;
-  const bool ppOk = stPpEnv > 0 && gAhead.on && !dw && !pool && !(res && (res->add || res->madd || res->T));
+  //#### JO changed (2026-12-13): also a pool in the STORE (sPool: the STOREs read out only, as a plain conv's)
+  const bool ppOk = stPpEnv > 0 && gAhead.on && !dw && (!pool || sPool) && !(res && (res->add || res->madd || res->T));
   //#### JO added (2026-12-12, docs/resnet50_optimization.md §5.17): opgOn: two out pages ("_opg"): the groups alternate between the
   //#### out pages instead of the acc halves (the STOREs read out only), so the acc part and nF stay whole and every plain conv
   //#### takes it. Only where no ALU instruction writes out in the group (the ALU writes page 0): the requantize in the GEMMs (rq),
@@ -2110,7 +2138,8 @@ void conv_kernel(uint32_t sizeOutTileH,
     //#### pooled area starts at 0 = relu); rqRes: the residual GEMM writes it (round + sumShr + clip after the residual add)
     const bool rqOn = evtaRequant();
     //#### JO changed (2026-11-14): rqConv unless the epilogue needs the conv's int8 in acc (accConv); lo0 / hi0
-    const bool rqConv = rqOn && !(res && res->accConv) && !pool && !dw, rqPool = rqOn && pool && relu;
+    //#### JO changed (2026-12-13): sPool: the GEMMs write the conv's int8 to out (the STORE pools it), no rqPool
+    const bool rqConv = rqOn && !(res && res->accConv) && (!pool || sPool) && !dw, rqPool = rqOn && pool && relu && !sPool;
     //#### JO added (2026-12-11, "_grqa"): gRqa: the conv's requantize for its epilogue (accConv) by the GEMMs of the last input block
     //#### (rq round 3: clip(acc >> shift, lo0, hi0) also into acc) instead of the ALU pass after them; a 1 x 1 conv (its last GEMM
     //#### writes every acc entry once), the bias in acc from the start (bias reset) or none. An ALU instruction (ADD 0 on one entry)
@@ -2927,7 +2956,7 @@ void conv_kernel(uint32_t sizeOutTileH,
       //#### JO added (2026-11-02): fused max pool (ConvPool): pooled area after the bias entries
       //#### JO added (2026-12-12, timing only, results wrong): EVTA_TIME_NO_POOL=1 leaves out the pool's reset and ALU passes
       static const bool noPoolT = getenv("EVTA_TIME_NO_POOL") && atoi(getenv("EVTA_TIME_NO_POOL"));
-      if (pool && !noPoolT) {
+      if (pool && !noPoolT && !sPool) {   //#### JO: sPool (2026-12-13): the pool is in the STORE
         const uint32_t T = KS, P = pool->pth * pool->ptw;   //#### JO: KS (2026-11-29)
         const uint32_t pooled = outputSramBaseAddr + afterBias;   //#### JO: afterBias (2026-12-02)
         //#### JO changed (2026-12-11, O2): the half's kernels (nFh; o2m: both halves by gHalf)
@@ -2976,6 +3005,18 @@ void conv_kernel(uint32_t sizeOutTileH,
       uint32_t outputSramBaseAddr = accBase(threadIdx) + outOff;   //#### JO: + outOff (the out page, 2026-12-12)
       VTADepPop(vtaCmdH, 2, 3);
 
+      //#### JO added (2026-12-13, sPool): each kernel's conv tile (with the halo) read by the STORE, which writes its pool
+      if (pool && sPool) {
+        VTASetStorePool(vtaCmdH, resizedOutTileW | resizedOutTileH << 8 | (pool->k == 3 ? 1u << 16 : 0u) |
+                                     (pool->k == 3 && pool->haloW ? 1u << 17 : 0u) | (pool->k == 3 && pool->haloH ? 1u << 18 : 0u) |
+                                     1u << 31);
+        for (uint32_t fIdx = 0; fIdx < nFilterinLoop; fIdx++)
+          VTAStoreBuffer2D(vtaCmdH, outputSramBaseAddr + kOff(fIdx), 4, pool->out,
+                           ((filterIdx * nVirtualThread + threadIdx) * nFilterinLoop + fIdx) * pool->PH * pool->PW +
+                               pool->py0 * pool->PW + pool->px0,
+                           pool->ptw, pool->pth, pool->PW);
+        VTASetStorePool(vtaCmdH, 0);
+      } else
       //#### JO added (2026-11-02): fused max pool: the pooled area, not the conv tile
       if (pool) {
         const uint32_t T = KS, P = pool->pth * pool->ptw;   //#### JO: KS (2026-11-29)

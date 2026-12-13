@@ -5,6 +5,7 @@
 # register map (0x00 control, 0x10 outputs: DRAM base); the module always runs.
 # #### JO changed (2026-12-11, Makefile STRES=1): parameter RES (store_dma's residual add reads on m_axi_data_port's read
 # channel; was: tied off), NUM_READ_OUTSTANDING 16
+# #### JO changed (2026-12-13, Makefile SPOOL=1): parameter POOL (store_dma's max pool)
 import os
 
 busif = ['s_axi_CONTROL_BUS', 'm_axi_data_port', 'store_queue_V_V', 'g2s_dep_queue_V', 's2g_dep_queue_V', 'out_mem_V_PORTA']
@@ -17,6 +18,7 @@ p('module store_dma_bd #(')
 p('  parameter integer MAX_OUT = 16,')
 p('  parameter integer RD_LAT = 1,      // out_mem port B read latency')
 p('  parameter integer RES = 0,         // the residual add (store_dma.v)')
+p('  parameter integer POOL = 0,        // the max pool (store_dma.v)')
 p('  parameter integer AXI_CACHE = 3,')
 p('  parameter integer AXI_PROT = 2')
 p(') (')
@@ -85,7 +87,7 @@ p("  // read channel: the residual (RES; else ARVALID stays 0)")
 p("  assign %s_ARSIZE = 3'd4; assign %s_ARBURST = 2'b01;" % (m, m))
 p("  assign %s_ARCACHE = AXI_CACHE[3:0]; assign %s_ARPROT = AXI_PROT[2:0];" % (m, m))
 p('  wire [15:0] oa;')
-p('  store_dma #(.MAX_OUT(MAX_OUT), .RD_LAT(RD_LAT), .RES(RES), .AXI_CACHE(AXI_CACHE[3:0]), .AXI_PROT(AXI_PROT[2:0])) core (')
+p('  store_dma #(.MAX_OUT(MAX_OUT), .RD_LAT(RD_LAT), .RES(RES), .POOL(POOL), .AXI_CACHE(AXI_CACHE[3:0]), .AXI_PROT(AXI_PROT[2:0])) core (')
 p('    .clk(ap_clk), .rstn(ap_rst_n),')
 p('    .insn_tdata(store_queue_V_V_TDATA), .insn_tvalid(store_queue_V_V_TVALID), .insn_tready(store_queue_V_V_TREADY),')
 p('    .g2s_tdata(g2s_dep_queue_V_TDATA), .g2s_tvalid(g2s_dep_queue_V_TVALID), .g2s_tready(g2s_dep_queue_V_TREADY),')

@@ -341,6 +341,10 @@ TVM_DLL void VTASetOutPage(VTACommandHandle cmd, int page);
 //#### the kernel when it_out counts the kernels. en 0 turns it off again.
 TVM_DLL void VTASetBiasAdd(VTACommandHandle cmd, int en, uint32_t base);
 TVM_DLL void VTASetStoreResidual(VTACommandHandle cmd, void *out, void *res, uint64_t cfg);
+//#### JO added (2026-12-13, "_sp", store_dma.v POOL): the STOREs from now on read a conv tile of w x h out entries and write
+//#### its max pool: cfg = w | h << 8 | k3 << 16 | haloW << 17 | haloH << 18 | 1u << 31 (0: off). 3 x 3 / 2 / pad 1 (k3; the
+//#### halo: the tile has the window's extra column / row at the left / top) or 2 x 2 / 2 / pad 0; x_size <= 64
+TVM_DLL void VTASetStorePool(VTACommandHandle cmd, uint32_t cfg);
 static inline uint64_t VTAStoreResCfg(int shlV, int shlT, int round, int shift, int lo, int hi, int m2, int q2, int a2, int b2) {
   return 1ull | (uint64_t)(shlV & 7) << 1 | (uint64_t)(shlT & 7) << 4 | (uint64_t)(round & 3) << 7 | (uint64_t)(shift & 15) << 9 |
          (uint64_t)(lo & 255) << 13 | (uint64_t)(hi & 255) << 21 | (uint64_t)(m2 & 1) << 29 | (uint64_t)(q2 & 7) << 30 |

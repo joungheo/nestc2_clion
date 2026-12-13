@@ -1158,6 +1158,46 @@ batch 1에서는 이미지마다 weight 25 MB를 다시 읽는다. 두 장을 co
 
 - **두 장 묶음(§5.20)은 하지 않는다.** 처리량은 약 9 % 줄지만 1장 지연이 두 장 몫으로 는다(12-13 결정).
 
+### 5.22 max pool을 STORE에서 (`SPOOL=1`, `_sp`, 12-13)
+
+**왜.** conv0 + maxpool(3 × 3 / 2 / pad 1)의 pool은 ALU MAX 패스 5개(가로 2, pool 영역 reset 뒤 세로 3)였다. 장당 0.42 ms가 compute 줄에서 GEMM과 차례로 돌았다(§5.21). ALU의 MAX는 값 둘씩만 비교하고 STORE는 SRAM을 건너 읽지 못해, vtalib만으로는 1,400번 아래로 줄일 수 없었다.
+
+**무엇을.** conv의 GEMM이 requantize한 int8을 out에 쓰고, STORE가 conv tile(halo 포함)을 줄 순서로 읽으면서 pool한다. max와 requantize는 둘 다 단조라 순서를 바꿔도 byte가 같다.
+
+```
+out SRAM ─(16 B/cycle)─> 가로 max 3 ─(emit 열만)─> 세로 max(줄 버퍼 64 entry) ─> pq(16) ─> W(1/4 크기)
+```
+
+- **명령:** STORE의 빈 비트 [191:160](`VTAMemInsn.spool`)에 tile 폭 / 높이, 3 × 3 여부, 왼쪽 / 위 halo, 켬 비트를 넣는다. issuer는 pool된 줄만큼 AW를 낸다(전과 같음).
+- **pool reader(`store_dma.v` `POOL`):** 명령의 첫 burst를 W engine이 꺼낼 때 tile 읽기를 시작한다. 고정 지연 파이프라인이다.
+  - A: entry를 레지스터에 받는다.
+  - B1, B2: 앞 두 entry와 가로 max를 내고, emit할 열만 남긴다.
+  - C: 그 열의 줄 버퍼 값을 읽는다.
+  - D: 세로 max를 내고, emit할 줄이면 pq에 넣는다. 줄 버퍼에는 emit 줄이면 가로 max(다음 창과 겹침), 아니면 max를 쓴다.
+  - 없는 칸은 −128이라 relu가 없어도 맞다. W engine은 pool burst의 beat를 out_mem 대신 pq에서 가져온다.
+- **vtalib(`evtaStorePool`, `EVTA_STORE_POOL`):** `sPool`이면 다음과 같이 돈다.
+  - `rqConv`: GEMM이 out에 int8을 쓴다.
+  - pool reset과 ALU 패스, acc의 pool 영역(`poolP`)이 없어진다.
+  - pool conv도 out 두 page(§5.17)를 쓴다.
+  - STORE는 kernel마다 `VTASetStorePool`을 붙인 conv tile 하나다.
+  - 조건: `_rq`, tile ≤ 255 × 255, pool된 폭 ≤ 64.
+
+**확인.**
+- RTL `POOL=1 [RES=1] rtl/tb/run_store_dma.sh`: 명령의 약 절반이 무작위 pool(3 × 3 halo 4가지, 2 × 2, 폭 1–64)이다. residual + pool seed 9개(out_mem 지연 1 / 2), pool만 3개, 기존 판 3개 모두 오류 0이다.
+- 시뮬레이터 `run_spool_test.sh`: K2 / O2 4조합 × conv + pool 6경우가 ALU 방식과 hash가 같고, CPU maxpool과 0 differ다.
+- 보드: 7개 모델 conv dump 1,267개(maxpool 출력 포함)가 지금 판(ALU pool)과 같다. 4개 모델 300장 출력 hash가 같다.
+
+**결과(기본 배치, timing을 맞추려 MMCM을 낮춘 373.8 / 537.3 MHz 판, 처리량 ms, 2번 번갈아 잰 평균):**
+
+| 모델 | 지금 판 `_bf`<br>392.5 / 564.3<br>ALU pool | `_sp` 373.8 / 537.3<br>ALU pool<br>(`EVTA_STORE_POOL=0`) | `_sp` 373.8 / 537.3<br>STORE pool | STORE pool<br>(같은 판) |
+|---|---|---|---|---|
+| Resnet50Tv | 11.10 | 11.44 | **10.93** | −0.51 (−4.5 %) |
+| Resnet18 | 5.00 | 5.18 | **4.66** | −0.52 (−10.0 %) |
+| VGG16 CIFAR-10 | 1.995 | 2.017 | **1.974** | −0.04 (−2.1 %) |
+
+- 얻은 몫 0.51 ms는 pool ALU 시간(0.42 ms)보다 크다. pool 영역이 acc에서 빠지고, pool conv가 out 두 page로 다음 tile의 GEMM과 STORE를 겹친 몫이다.
+- 기본 배치는 GEMM −0.121 / EVTA −0.081 ns였다. 실패 경로는 `gemm_sa` 안이 대부분이고, store 쪽은 원래 있던 residual add(`fq_rp → s1`, `cq_n → wvalid`) 경로다. pool reader 경로는 없다.
+
 ## 6. EVTA 4개 처리량의 변화
 
 EVTA 4개에 bundle copy 4개를 동시에 돌린다(OMP 1, copy마다 CPU 1코어). multi4에는 32 × 16 / 32 × 32 GEMM을 넣지 못했다. K2 / 2b EVTA 하나가 DSP 589개인데, 이 보드는 고장 난 row Y219 아래에 DSP 1,044개, 위에 1,440개뿐이다.
@@ -1354,7 +1394,7 @@ EVTA 4개에 bundle copy 4개를 동시에 돌린다(OMP 1, copy마다 CPU 1코�
 | 다음 그림의 CPU 일을 이번 그림의 EVTA와 겹치기 | copy마다 1장에 CPU 일(호출마다 bundle, ReplayBegin, 시작)이 약 1.1 ms 있다 | 최대 약 −2 % | runtime |
 | **multi4에 O2만(16 × 32, DSP 패킹)** | 16 × 16 배열의 DSP 하나에 weight 둘을 넣어 출력 블록 짝을 한 step에. DSP는 지금과 같은 수라 multi4에 들어갈 수 있다. 0단계 추정으로 Resnet50Tv EVTA run 합 −39 %(16 × 32) | 처리량 +10–20 %<br>(추정, 밖 시간 때문에 GEMM 몫보다 작음) | 하드웨어 빌드.<br>MAC이 DPU S의 2배가 된다.<br>weight −127 |
 | ~~EVTA 1개 2b의 GEMM 밖 줄이기~~ | 12-11 ~ 12: 19.70(1장) / 17.21(처리량) → 11.10 ms(§5.10–5.19) | DPU S를 넘음 | 끝남 |
-| conv0 pool을 STORE에서 | §5.21: pool ALU 패스 0.42 ms | −0.4 ms(−3.6 %) | 하드웨어 |
+| ~~conv0 pool을 STORE에서~~ | 12-13 §5.22: 같은 판에서 Resnet50Tv −0.51 ms, Resnet18 −0.52 ms | −4.5 % | 끝남(배치로 클럭 되찾는 중) |
 | conv0 탭에 입력 4줄 | §5.21: GEMM 8 → 6(또는 5) step | −0.11–0.17 ms | 컴파일러 + vtalib |
 | conv0 첫 run / run 경계 | §5.21 | −0.16 ms까지 | 재 봐야 함 |
 | 1×1 weight를 더 빨리 | §5.19: 짝마다 512 B LOAD라 약 6 GB/s. weight를 빼면 run 합이 0.8 ms 더 줆 | −0.8 ms까지 | load DMA / vtalib |
