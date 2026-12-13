@@ -1214,7 +1214,9 @@ out SRAM ─(16 B/cycle)─> 가로 max 3 ─(emit 열만)─> 세로 max(줄 �
 | ExtraPostPlacementOpt | −1.219 | −0.971 | |
 | WLDrivenBlockPlacement | – | – | hold fix에서 4시간 넘게 멈춰 끔 |
 | **incremental, `_bf` 392 판(`rt_med.dcp`) 기준,<br>TimingClosure** | **+0.022** | **0.000** | **403.1 / 579.4** |
-| incremental, `_bf` b4 AltSpreadLogic_high 배선 기준 | +0.001 | −0.021 | |
+| incremental, `_bf` 392 판 기준, RuntimeOptimized | +0.005 | 0.000 | 403.1 / 579.4 |
+| incremental, `_bf` 392 판 기준, Quick | −4.092 | −2.654 | (새 회로를 최적화하지 않음) |
+| incremental, `_bf` b4 AltSpreadLogic_high 배선 기준 | +0.001 | −0.021 | 397.5 / 571.4 |
 | incremental, `_opg` 396 판 기준 | – | – | 셀 일치 80 % 미만, Vivado가 멈춤 |
 
 - incremental은 셀 98.4 %, net 99.3 %가 기준 판과 같은 이름이라 배치 / 배선을 그대로 다시 썼다. HLS IP는 `_bf`와 같고, 새로 놓인 것은 store pool 회로 정도다. 목표 클럭에서 timing을 맞춰 `_bf`(392.5 / 564.3)보다 2.7 % 높다.
