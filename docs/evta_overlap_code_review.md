@@ -40,6 +40,7 @@ single EVTA Resnet50Tv는 gsi 15.15 ms(처리량)에서 시작했다. 이 기간
 | bias를 첫 GEMM에 `BFOLD` | `6ca7f7a`, `5afbfa3` | ISA, HLS, RTL, vtalib | 11.31 → 11.10 | 중 3 |
 | 1×1 weight를 GEMM과 겹침 `EVTA_WGT_PP` | `5afbfa3` | vtalib | 11.76 → 11.31 | 중 2 |
 | 시간 측정 스위치 5개 | `8dc8b77` ~ 작업 트리 | vtalib | – | 하 2 |
+| max pool을 STORE에서 `SPOOL`(§11) | `c7d8cbf` | ISA, RTL store, vtalib | 11.11 → 10.45 | 중 2, 하 2 |
 
 - ms는 처리량(`THROUGHPUT 1`, 장끼리 겹치지 않아 1장 지연과 같음)이다. 클럭이 바뀐 줄은 클럭 손해가 들어 있다.
 - 모든 단계에서 출력 byte가 같았다. 7개 모델 conv dump 1,267개, Resnet50Tv / Resnet18 / Resnet50 / MobileNetV2Tf 300장 출력 hash로 확인했다.
@@ -235,3 +236,35 @@ single EVTA Resnet50Tv는 gsi 15.15 ms(처리량)에서 시작했다. 이 기간
 | 중 | bfold는 첫 블록 GEMM이 모든 자리를 한 번 쓴다는 것에 기댐 | `Gemm1x1XInner()` 조건, 시뮬레이터 시험 |
 | 중 | 층별 시간은 chain이 꺼진 채 잼 | 처리량 표와 섞지 않음 |
 | 하 | 시간 측정 스위치가 기본 경로에 있음 | 이름 규칙 |
+| 중 | STORE pool: emit 수와 x / y가 어긋나면 멈춤, 하드웨어 검사 없음(§11) | vtalib이 `ConvPool`에서만 만듦 |
+| 중 | STORE pool 줄 버퍼 64 entry(§11) | vtalib `ptw <= 64` |
+
+## 11. max pool을 STORE에서 (`SPOOL=1`, `_sp`, `c7d8cbf`, 12-13 더함)
+
+**왜.** conv0 + maxpool의 pool은 ALU MAX 패스 5개였다(장당 0.42 ms, GEMM과 차례로). vtalib만으로는 줄일 수 없었다(ALU MAX는 값 둘씩, STORE는 SRAM을 건너 읽지 못함; [resnet50_optimization.md](resnet50_optimization.md) §5.21).
+
+**무엇을.**
+- `X/rtl/store_dma.v` `POOL`(`g_pool`): STORE 명령의 빈 비트 [191:160](`VTAMemInsn.spool`: tile 폭 / 높이, 3 × 3 여부, halo)이 있으면, W engine이 그 명령의 첫 burst를 꺼낼 때 pool reader가 conv tile을 줄 순서로 읽는다.
+  - A: entry를 받는다.
+  - B1, B2: 가로 max 3(2)개를 내고 emit 열만 남긴다.
+  - C: 줄 버퍼(64 × 128 bit LUT RAM)에서 그 열을 읽는다.
+  - D: 세로 max를 내고, emit 줄이면 pq(16)에 넣는다.
+  - W engine은 pool burst의 beat를 out_mem 대신 pq에서 rd 파이프라인(`rd_q`, `qd`)으로 받아 fq에 넣는다. 그래서 residual 경로(`g_res`)는 그 beat를 그대로 지난다(`ren` 0).
+- 줄 버퍼 규칙: emit 줄이면 가로 max를 쓰고(3 × 3은 그 줄이 다음 창에도 듦), 아니면 max를 쓴다. 창 첫 줄(tile 첫 줄, 2 × 2의 짝수 줄)은 −128로 읽는다. 없는 칸이 −128이라 relu가 없어도 맞다.
+- vtalib `B` `evtaStorePool`, `sPool`(conv_kernel 머리):
+  - `rqConv`(GEMM이 int8을 out에)로 돈다.
+  - pool reset과 ALU 패스(`!sPool`), acc pool 영역(`poolP`)이 빠진다.
+  - pool conv도 `ppOk`(out 두 page)를 쓴다.
+  - STORE는 kernel마다 `VTASetStorePool(cfg)` + conv tile(`kOff(f)`)이다.
+- 시뮬레이터 `sim_driver.cc` `RunStore`가 같은 pool을 한다.
+
+**확인.**
+- `run_store_dma.sh POOL=1 [RES=1]`: 무작위 pool 명령 약 절반. seed 12개 PASS, 기존 판 회귀 3개 PASS.
+- `tests/run_spool_test.sh`: K2 / O2 × 6경우, ALU 방식과 같은 hash, CPU maxpool 0 differ.
+- 보드 `_sp` 403 판: dump 1,267개와 300장 hash가 `_bf` 판과 같다. Resnet50Tv 11.11 → 10.45 ms.
+
+**리뷰.**
+- **중: pool reader는 "tile의 emit 수 = y_size × x_size"에 기댄다.** pq에서 꺼내는 beat 수는 AW burst 길이로 정해진다. 그래서 vtalib이 tile 폭 / 높이와 x / y를 어긋나게 주면 STORE가 멈추거나(pq가 비어 기다림) 다음 명령에 남은 entry가 섞인다. 하드웨어에는 검사가 없다. vtalib은 `ConvPool`의 `pth`, `ptw`, halo로만 만든다.
+- **중: 줄 버퍼 64 entry를 넘는 폭은 vtalib이 막는다(`pool->ptw <= 64`).** RTL은 j를 6 bit로 세서 넘으면 겹쳐 쓴다.
+- **하: 처음 시험에서 pool 파이프라인 valid 비트에 reset이 없어 X가 `pq_n`으로 번져 멈췄다.** 고쳤다. testbench에 전체 watchdog(5 M cycle)을 넣어, 명령을 받지 않는 멈춤도 이제 보고한다.
+- **하: 통상 배치로는 GEMM이 −0.075 ns 아래로 가지 않았다.** `_bf` 판에서 incremental로 403 / 580을 맞췄다. 다음 판도 같은 기준 판에서 이을 수 있지만, HLS가 다시 스케줄되면 셀 이름이 바뀌어 80 % 조건을 넘지 못한다(`_opg` 판 기준이 그랬다).

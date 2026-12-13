@@ -21,6 +21,10 @@
 
 ---
 
+### 2026-12-13 밤 ubuntu2 — single 기본 판 `_sp`(max pool을 STORE에서, 403 / 580 MHz)
+- **바뀐 것:** RTL `store_dma.v` `POOL`(Makefile `SPOOL=1`, `_sp`): STORE가 conv tile을 읽어 3 × 3 / 2, 2 × 2 / 2 max pool. vtalib-systolic `VTASetStorePool`, `evtaStorePool`(`EVTA_STORE_POOL`, 판 이름 `_sp_`이면 1): conv + pool의 ALU 패스 없음. single `SYS_BIN`(`run_all.sh`, `collect_hw_bundles.py`) = `vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st1_sr_sp_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin`(`_bf` 392 판에서 incremental 배치, 403.1 / 579.4 MHz; archive `bit/evta_single_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st1_sr_sp_k2_bn_o2pkh_grqa_403MHz_g580_261213/`). 출력 byte 같음, Resnet50Tv 11.11 → 10.45 ms([resnet50_optimization.md](resnet50_optimization.md) §5.22).
+- **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir; c7d8cbf 이전 실행 파일은 `_sp` 판에서도 ALU pool로 맞게 돈다). 보드의 `_pcsysO` 7개 모델, Eval 3개, Resnet50Tv `_pcsystimed`는 이미 새로 넣음. `bitstream`: 위 판(보드 `/lib/firmware`에 있음).
+
 ### 2026-12-12 밤 ubuntu2 — single 기본 판 `_opg_bf`(392 MHz), weight를 GEMM과 겹쳐 받기(`EVTA_WGT_PP`, 기본 1)
 - **바뀐 것:** single `SYS_BIN`(`run_all.sh`, `collect_hw_bundles.py`) = `vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st1_sr_392mhz_g564_bn_k2_o2pkh_grqa_rq.bin`(bias를 첫 GEMM에, 392.5 / 564.3 MHz; archive `bit/evta_single_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_392MHz_g564_261212/`). RTL은 앞 commit 그대로(`tag_ra` 포함). vtalib-systolic `conv_kernel` `wgtAlt`(`EVTA_WGT_PP`, `EVTA_WGT_PP_Q`), `tests/k2_conv_test.cc`에 Resnet50 1×1 꼴 넷. 출력은 그대로(7개 모델 dump, 300장 hash). Resnet50Tv 11.76 → 11.10 ms. 문서 [resnet50_optimization.md](resnet50_optimization.md) §5.18–5.19.
 - **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir). 보드의 `_pcsysO` 7개 모델, Eval 3개, Resnet50Tv `_pcsystimed`는 이미 새로 넣음. `bitstream`: 위 판(보드 `/lib/firmware`에 있음).
