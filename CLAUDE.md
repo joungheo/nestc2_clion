@@ -18,6 +18,12 @@ push needs the other side to act (rebuild model-compiler, regenerate bundles, re
 top in the same commit.** Every bundle `.cpp` (`// model-compiler:` line) and executable (`NESTC_BUILD` string, printed by `run_prof.sh`)
 records the commit it was built from (2026-11-24, `docs/evta_user_manual.md` 4.4).
 
+**Forked / background Claude sessions work in this same directory (2026-12-14).** Do not create a git worktree (no
+`.claude/worktrees/`, no `EnterWorktree`, no `isolation: "worktree"`) for a fork, a background session or a subagent: work on `main`
+in `/home/jerry/npuprg/nestc2_clion/nest-compiler` like the parent session (the build dirs, the containers' mounts, the board's tree and
+the scripts all assume this path; a worktree's untracked results were left behind once). Sessions sharing the tree edit different files
+and commit only their own files (`git add <paths>`, never `git add -A`).
+
 ## The overlay mechanism (read before editing anything)
 
 The top-level [CMakeLists.txt](CMakeLists.txt) does three things before `add_subdirectory(glow)`:

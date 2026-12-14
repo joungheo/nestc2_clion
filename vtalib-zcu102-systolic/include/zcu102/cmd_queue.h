@@ -785,6 +785,7 @@ class CommandQueue {
         fprintf(fp, " mem %d sram %u dram %u y %u x %u stride %u pad %u %u %u %u", (int)m->memory_type, (unsigned)m->sram_base,
                 (unsigned)m->dram_base, (unsigned)m->y_size, (unsigned)m->x_size, (unsigned)m->x_stride, (unsigned)m->y_pad_0,
                 (unsigned)m->y_pad_1, (unsigned)m->x_pad_0, (unsigned)m->x_pad_1);
+        if (m->spool) fprintf(fp, " spool %08x", (unsigned)m->spool);   //#### JO added (2026-12-14, "_sp")
       } else if (p->opcode == VTA_OPCODE_GEMM) {
         VTAGemInsn *x = reinterpret_cast<VTAGemInsn *>(p);
         //#### JO changed (2026-11-04): reset 2 = bias reset
@@ -829,6 +830,9 @@ class CommandQueue {
         else if (m->opcode == VTA_OPCODE_LOAD && m->memory_type == VTA_MEM_ID_INP) bit = 0;
         else if (m->opcode == VTA_OPCODE_LOAD && m->memory_type == VTA_MEM_ID_WGT) bit = 1;
         else if (m->opcode == VTA_OPCODE_LOAD && m->memory_type == VTA_MEM_ID_ACC) bit = 2;
+        //#### JO changed (2026-12-14, "_sp"): a pooling STORE (spool) is left as it is: shrinking x / y without its tile left the
+        //#### pool reader's entries in its FIFO, the run hung and left the PS HP port in a state only a reboot cleared
+        if (bit == 3 && (m->spool >> 31 & 1)) continue;
         if (bit >= 0 && (mask >> bit & 1) && m->x_size) {
           m->x_size = 1;
           m->y_size = 1;
