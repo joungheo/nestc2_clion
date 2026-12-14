@@ -1047,7 +1047,7 @@ diff -r /tmp/dumpA /tmp/dumpB && echo same; sudo rm -rf /tmp/dumpA /tmp/dumpB   
 | `EVTA_WGT_PP` | 1 | vtalib-systolic: group이 둘 이상인 큰 1×1 conv(`wgtAll`, K2 짝)의 weight를 입력 블록 짝마다 ring 3칸에 한 짝 앞서 받아 GEMM과 겹침(group 경계도 이음). 0이면 group마다 한 번에. 결과 같음, Resnet50Tv 11.62 → 11.10 ms(2026-12-12, `docs/resnet50_optimization.md` §5.19). `EVTA_AHEAD_LOG=1`이면 `EVTA_WGT` 줄 |
 | `EVTA_WGT_PP_Q` | 2 | `EVTA_WGT_PP`의 묶음 크기(입력 블록 수, 짝수). 4 / 8 / 16은 더 느림(§5.19) |
 | `EVTA_TIME_BATCH2` | 0 | 시간만 잼(결과 틀림): 일반 conv를 입력 높이 두 배로 임시 버퍼에서 돌림(tile 하나면 tile도 두 배). run 시간의 반 = 두 장 묶음의 장당 시간(2026-12-12, `docs/resnet50_optimization.md` §5.20) |
-| `EVTA_TIME_STORE_NOWAIT` / `EVTA_TIME_INP2_ANY` | 0 | 시간만 잼, 결과 틀림. `STORE_NOWAIT=1`: group의 STORE 뒤 compute가 기다리지 않음(run 마지막 STORE만; acc / out 두 벌의 상한). `=2`(2026-12-14): run 마지막 STORE도 기다리지 않음(run 끝 STORE를 다음 run 뒤에 숨기는 것의 상한, `docs/resnet50_optimization.md` §5.23: 얻는 것 없음). `INP2_ANY=1`: weight를 블록마다 올리는 conv에도 `EVTA_INP2` token(weight 두 벌의 상한). 2026-12-12, `docs/resnet50_optimization.md` §5.15 |
+| `EVTA_TIME_STORE_NOWAIT` / `EVTA_TIME_INP2_ANY` | 0 | 시간만 잼, 결과 틀림. `STORE_NOWAIT=1`: group의 STORE 뒤 compute가 기다리지 않음(run 마지막 STORE만; acc / out 두 벌의 상한). `=2`(2026-12-14): conv의 마지막 STORE token도 없음(run 끝 `Synchronize` 장벽은 남아 시간은 같다). `=3`: 그 장벽의 STORE 쪽도 없음(run 끝 STORE를 다음 run과 겹치는 것의 상한, `docs/resnet50_optimization.md` §5.23: Resnet50Tv −0.74 ms). `INP2_ANY=1`: weight를 블록마다 올리는 conv에도 `EVTA_INP2` token(weight 두 벌의 상한). 2026-12-12, `docs/resnet50_optimization.md` §5.15 |
 | `EVTA_RES_SKIP` | 0 | vtalib-systolic, 시간 재기 전용(결과 틀림): 1이면 residual add를 합친 conv를 residual 없이 그냥 conv로 돌린다. residual에 드는 시간의 상한(2026-12-11) |
 | `EVTA_TIME_NO_RES_GEMM` | 0 | vtalib-systolic, 시간 재기 전용(결과 틀림): 1이면 `gRqa` 뒤 residual의 단위 행렬 GEMM과 그 앞 ALU 장벽을 뺀다(residual LOAD는 그대로)(2026-12-11) |
 | `EVTA_RQ_ACC` | 판 이름(`_rqa`이면 1), 시뮬레이터 1 | vtalib-systolic: 1이면 acc 안의 conv requantize를 ALU SHR 하나 + rq clip + `rq_acc`로(SHR / MAX / MIN 대신, 같은 값). `_rqa` 판에서만 하드웨어가 따른다(2026-12-10, [evta_alu_rqacc.md](evta_alu_rqacc.md)) |
@@ -1156,6 +1156,7 @@ sudo ./gemmprobe ident                         # 새 bitstream의 GEMM 기본 �
 | `sudo -n /bin/sh -c 'NUM_EVTA=4 /bin/sh probes.sh <bin> [...]'` | bitstream 프로브 묶음: gemmprobe, sramscan, donerace를 case마다 bitstream을 다시 올려 가며. 통과 기준은 머리말 |
 | `sudo ./run_rawtests.sh`, `run_rawtests2.sh` | ISA 비트폭 프로브 `rawtest*`. 다른 bitstream을 쓰기 전에 먼저([vta_synth_notes.md](vta_synth_notes.md) §2.4). `BIN=`으로 bitstream |
 | `sudo ./run_convvar.sh` | vtalib `convolution()` EVTA vs CPU, conv 모양 여러 개 |
+| `sudo ./run_drambench.sh [case ...]` | DRAM 처리량(2026-12-14, `drambench.cpp`): LOAD / STORE만 있는 run으로 GB/s를 잰다. case = `<종류>:<x>[x<y>[/<stride>]]:<명령 수>`를 `+`로 이음. 종류 `w` weight LOAD, `i` 입력 LOAD, `s` STORE, `r` STORE + residual, 대문자는 배경(기다리지 않음). 예: `w:2048:16`, `S:2048:480+w:2048:16`. `BIN=`, `REPS=`. RTL DMA 판(`_dma2`)만. [resnet50_optimization.md](resnet50_optimization.md) §5.24 |
 | `sudo python3 dump_regs.py` | 시간 초과 직후 EVTA 네 HLS 블록의 AXI-lite 레지스터 |
 | `sudo python3 dump_insns.py [evta] [count]` | 멈춘 run의 fetch 레지스터와 DRAM의 명령(runtime이 쓴 것과 비교) |
 | `sudo python3 plreset.py [n]` | PS→PL reset `pl_resetn<n>` 펄스(`xlnk_reset`은 PL을 건드리지 않음) |

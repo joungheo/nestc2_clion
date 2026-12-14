@@ -202,7 +202,7 @@ single EVTA Resnet50Tv는 gsi 15.15 ms(처리량)에서 시작했다. 이 기간
 
 | 스위치 | 자리 | 하는 일 | 상한 측정 |
 |---|---|---|---|
-| `EVTA_TIME_STORE_NOWAIT` | `B:3035` | group의 STORE 뒤 compute가 기다리지 않음(`=2`: run 마지막 STORE도) | §5.15, §5.23 |
+| `EVTA_TIME_STORE_NOWAIT` | `B:3035` | group의 STORE 뒤 compute가 기다리지 않음(`=2`: conv의 마지막 STORE token도 없음, `=3`: `cmd_queue.h` `Synchronize`의 run 끝 STORE 장벽도 없음) | §5.15, §5.23 |
 | `EVTA_TIME_INP2_ANY` | `B:2355` 근처 | weight를 블록마다 같은 자리에 받는 conv에도 inp2 token | §5.15 |
 | `EVTA_TIME_NO_BRESET` | `B:2134` | 1×1 conv의 bias reset GEMM을 뺌 | §5.18 |
 | `EVTA_TIME_BATCH2` | `B:5129`(commit 안 함) | conv를 입력 높이 두 배로, 임시 버퍼에서 | §5.20 |

@@ -311,6 +311,13 @@ class CommandQueue {
     }
   }
 
+  //#### JO added (2026-12-14, docs/resnet50_optimization.md 5.23): EVTA_TIME_STORE_NOWAIT=3 (timing only, results wrong): no run
+  //#### waits for a STORE, the Synchronize barrier before the FINISH included (with VTABundle.cpp conv_kernel's >= 2: no STORE
+  //#### token at all in a conv). The bound of hiding a run's last STOREs behind the next run (which then reads DRAM too early).
+  static bool StoreTailNoWait() {
+    static const bool on = getenv("EVTA_TIME_STORE_NOWAIT") && atoi(getenv("EVTA_TIME_STORE_NOWAIT")) >= 3;
+    return on;
+  }
   void Synchronize(uint32_t wait_cycles) {
     WaitPending();   //#### JO added (2026-12-11, EVTA_ASYNC)
     //printf("sync\n");    
@@ -319,9 +326,12 @@ class CommandQueue {
       insn_queue_.RewriteForceSerial();
     } else {
       // This will issue finish after last store finishes
-      insn_queue_.DepPush(kStoreStage, kComputeStage);
+      //#### JO changed (2026-12-14, timing only): with StoreTailNoWait the STOREs left go on during the next run
+      //insn_queue_.DepPush(kStoreStage, kComputeStage);
+      if (!StoreTailNoWait()) insn_queue_.DepPush(kStoreStage, kComputeStage);
       insn_queue_.DepPush(kLoadStage, kComputeStage);
-      insn_queue_.DepPop(kStoreStage, kComputeStage);
+      //insn_queue_.DepPop(kStoreStage, kComputeStage);
+      if (!StoreTailNoWait()) insn_queue_.DepPop(kStoreStage, kComputeStage);
       insn_queue_.DepPop(kLoadStage, kComputeStage);
       insn_queue_.CommitPendingPop(kComputeStage);
     }
@@ -1160,7 +1170,8 @@ class CommandQueue {
       if (k == 2) st = true;
     }
     const VTAGenericInsn &e = p[g.count - 2];
-    if (stage(e) != 1 || (st && !e.pop_next_dep)) return;
+    //if (stage(e) != 1 || (st && !e.pop_next_dep)) return;
+    if (stage(e) != 1 || (st && !e.pop_next_dep && !StoreTailNoWait())) return;   //#### JO changed (2026-12-14, timing switch)
     if (fl >= 0 && !p[fl].pop_next_dep) {
       if (fc < 0 || p[fc].push_prev_dep || p[fc].pop_prev_dep || p[fc].pop_next_dep) return;
       p[fc].push_prev_dep = 1;
