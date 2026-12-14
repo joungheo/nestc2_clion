@@ -1237,6 +1237,66 @@ out SRAM ─(16 B/cycle)─> 가로 max 3 ─(emit 열만)─> 세로 max(줄 �
 - Resnet50Tv 10.45 ms = 95.7 fps = 783 GOPS. DPU S(12.51 ms, 655 GOPS)의 120 %, 가동률 783 / 1,186.6 = 66 %(peak 1,024 MAC × 2 × 579.4 MHz).
 - MobileNetV2Tf와 DeiT에는 conv + max pool이 없어 클럭 몫만 줄었다.
 
+### 5.23 `_sp` 판의 남은 시간: STORE 기다림의 상한, DRAM 전송량 (12-14)
+
+**`_sp` 403.1 / 579.4 MHz 판의 Resnet50Tv run 합(ms, `EVTA_ASYNC=0`, `EVTA_REPLAY_LOG=2`, 20장 평균, 보드 재부팅 뒤):**
+
+| 층 | run 합 | GEMM step | GEMM · ALU 밖 | 입력 LOAD 줄임<br>(`EVTA_MEMEXP=1`) | STORE 줄임<br>(`EVTA_MEMEXP=8`) |
+|---|---|---|---|---|---|
+| conv0 + maxpool | 0.72 | 0.41 | 0.31 | −0.07 | −0.08 |
+| conv1(1×1 축소) | 2.33 | 1.58 | 0.75 | −0.21 | −0.01 |
+| conv2(3×3) | 3.71 | 3.19 | 0.52 | −0.06 | −0.40 |
+| conv3(1×1 확장) | 2.19 | 1.39 | 0.81 | −0.10 | −0.08 |
+| downsample | 1.03 | 0.61 | 0.42 | −0.15 | −0.25 |
+| avgpool + fc | 0.38 | 0.04 | 0.32 | −0.01 | −0.04 |
+| 합 | 10.36 | 7.21 | 3.12 | −0.59 | −0.85 |
+
+- GEMM step = 하드웨어가 센 GEMM 반복 / 579.4 MHz. ALU는 avgpool의 0.03 ms뿐이다(conv0의 pool이 STORE로 갔다, §5.22).
+- 뒤 두 열은 그 전송을 1 entry로 줄였을 때 run 합이 바뀐 양이다(결과는 틀린다).
+- `EVTA_MEMEXP=8`은 pool하는 STORE에서 보드를 멈추게 했었다(STORE 길이만 줄이고 `spool`의 tile 크기는 그대로라 store가 끝나지 않음). `cmd_queue.h` `MemExperiment`가 `spool`도 줄이게 고쳤다. 멈춘 뒤에는 판을 다시 올려도 모든 run이 틀리거나 멈췄고 재부팅해야 풀렸다.
+
+**conv0의 run별 시간(장당 µs):**
+
+| 경우 | run별 | 합 |
+|---|---|---|
+| 그대로(tile 줄마다 run, 4개) | 280 / 149 / 145 / 144 | 718 |
+| STORE pool 끔(`EVTA_STORE_POOL=0`) | 391 / 273 / 270 / 270 | 1,204 |
+| 입력을 한 번에(`EVTA_INPUT_STREAM=0`, run 1개) | 534 | 534 |
+
+- **첫 run이 135 µs 긴 까닭:** `cmd_queue.h`의 run 시간은 `seg_hook_`(tile 줄의 입력을 CPU가 묶는 함수)을 부르기 전에 잰다. 첫 줄의 입력은 run을 시작하기 전에 묶어야 하므로 그 시간이 첫 run에 들어간다. 둘째 줄부터는 앞 run이 도는 동안 묶는다(§3.5). EVTA가 느린 것이 아니다.
+- 문장별 시간 실행 파일의 1장: 그대로 11.71, 입력을 한 번에 11.93, STORE pool 끔 12.20 ms.
+
+**run 끝의 STORE를 다음 run 뒤에 숨기면: 얻을 것이 없다.**
+- 생각: out page(§5.17)를 run 사이에서도 번갈아 쓰면 run 끝의 STORE를 기다리지 않고 다음 run을 시작할 수 있다.
+- 걸리는 점: 다음 run의 입력 LOAD는 그 STORE가 DRAM에 쓴 것을 읽는다. 그러니 겹칠 수 있는 것은 입력과 상관없는 weight / bias LOAD와 reset뿐이다.
+- 그래서 상한부터 쟀다. `EVTA_TIME_STORE_NOWAIT=2`는 run 끝 STORE까지 어떤 STORE도 기다리지 않는다(시간만 잼, 결과 틀림; `=1`은 run 끝 STORE만 기다림, §5.15).
+
+| `EVTA_TIME_STORE_NOWAIT` | Resnet50Tv 처리량<br>ms | Resnet18 처리량<br>ms | Resnet50Tv run 합<br>ms |
+|---|---|---|---|
+| 0(그대로) | 10.446 | 4.419 | 10.36 |
+| 1 | 10.454 | 4.417 | 10.36 |
+| 2 | 10.448 | 4.416 | 10.36 |
+
+- 셋이 같다. compute가 STORE를 기다리는 시간은 run 끝까지 넣어도 0이다. run 사이 out page는 만들지 않는다.
+- 그런데 STORE의 byte를 없애면 0.85 ms가 준다. 기다림이 아니라 STORE가 DRAM에 쓰는 동안 LOAD가 느려지는 몫으로 보인다. 3×3 conv2(weight 12.7 MB)와 downsample에서 크다.
+
+**1장의 DRAM 전송량(MB):**
+
+| 층 | run 합<br>ms | weight | 입력 | 출력 | 합 / run 합<br>GB/s |
+|---|---|---|---|---|---|
+| conv0 + maxpool | 0.72 | 0.20 | 0.70 | 0.20 | 1.5 |
+| conv1 | 2.33 | 4.33 | 6.02 | 1.91 | 5.3 |
+| conv2 | 3.71 | 12.68 | 2.28 | 1.38 | 4.5 |
+| conv3 | 2.19 | 5.03 | 2.36 | 5.52 | 5.9 |
+| downsample | 1.03 | 3.29 | 2.20 | 1.51 | 6.8 |
+| avgpool + fc | 0.38 | 2.06 | 0.10 | 0 | 5.7 |
+| 합 | 10.36 | 27.6 | 13.7 | 10.5 | 5.0 |
+
+- STORE가 읽는 residual(약 5 MB)은 세지 않았다.
+- 포트 배치: weight / 입력 LOAD는 HP0과 HP3에 번갈아(DDR controller 포트 3, 5), STORE와 residual 읽기는 HP1(포트 4)이다. 포트 하나는 16 B × 403.1 MHz = 6.45 GB/s까지다.
+- weight는 모델(25.6 MB)의 1.08배만 읽는다. 줄일 것이 거의 없다.
+- 평균 5 GB/s는 포트 셋의 합(19.3 GB/s)보다 한참 낮지만 DDR 쪽 한계가 얼마인지는 아직 재지 않았다. LOAD만, STORE만, 둘을 같이 돌려 실제 처리량을 재는 것이 다음 일이다.
+
 ## 6. EVTA 4개 처리량의 변화
 
 EVTA 4개에 bundle copy 4개를 동시에 돌린다(OMP 1, copy마다 CPU 1코어). multi4에는 32 × 16 / 32 × 32 GEMM을 넣지 못했다. K2 / 2b EVTA 하나가 DSP 589개인데, 이 보드는 고장 난 row Y219 아래에 DSP 1,044개, 위에 1,440개뿐이다.
@@ -1436,7 +1496,9 @@ EVTA 4개에 bundle copy 4개를 동시에 돌린다(OMP 1, copy마다 CPU 1코�
 | ~~EVTA 1개 2b의 GEMM 밖 줄이기~~ | 12-11 ~ 12: 19.70(1장) / 17.21(처리량) → 11.10 ms(§5.10–5.19) | DPU S를 넘음 | 끝남 |
 | ~~conv0 pool을 STORE에서~~ | 12-13 §5.22: 같은 판에서 Resnet50Tv −0.51 ms, incremental 배치로 403 / 580 MHz: 11.11 → 10.45 ms | −5.9 % | 끝남 |
 | conv0 탭에 입력 4줄 | §5.21: GEMM 8 → 6(또는 5) step | −0.11–0.17 ms | 컴파일러 + vtalib |
-| conv0 첫 run / run 경계 | §5.21 | −0.16 ms까지 | 재 봐야 함 |
+| conv0 첫 run / run 경계 | §5.23: 첫 run의 135 µs는 첫 tile 줄의 입력을 CPU가 묶는 시간이다(run 전에 끝나야 함). 첫 줄을 더 얇게 나누거나 앞 장의 끝과 겹쳐야 준다 | −0.13 ms까지 | runtime |
+| ~~run 끝 STORE를 다음 run 뒤에(run 사이 out page)~~ | §5.23: STORE를 하나도 기다리지 않아도 처리량이 같다 | 0 | 안 함(12-14) |
+| DRAM 전송 | §5.23: STORE byte를 없애면 −0.85, 입력 LOAD를 없애면 −0.59 ms. 포트 / DDR의 실제 처리량을 재고 정함 | −1.4 ms까지 | 재는 중 |
 | 1×1 weight를 더 빨리 | §5.19: 짝마다 512 B LOAD라 약 6 GB/s. weight를 빼면 run 합이 0.8 ms 더 줆 | −0.8 ms까지 | load DMA / vtalib |
 | fc weight 2 MB | §5.15: run 0.32 ms 가운데 GEMM 0.014 ms | −0.1 ms | |
 | 3×3에 Winograd | conv2 GEMM 3.28 ms, 곱셈 2.25배 줄일 수 있으나 변환한 weight / 입력이 int8을 넘음(약 10 bit) | 최대 −1.5 ms | 큰 하드웨어 일, 정확도 검토 |

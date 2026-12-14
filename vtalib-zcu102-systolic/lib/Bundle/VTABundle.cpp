@@ -3073,8 +3073,10 @@ void conv_kernel(uint32_t sizeOutTileH,
       }
       //#### JO added (2026-12-12, timing only, results wrong): EVTA_TIME_STORE_NOWAIT=1: the next compute does not wait for this STORE
       //#### (but the run's last one; the bound of STOREs overlapped with the next group's GEMMs)
-      static const bool stNoWait = getenv("EVTA_TIME_STORE_NOWAIT") && atoi(getenv("EVTA_TIME_STORE_NOWAIT"));
-      if (!(stNoWait && !closeOut)) {
+      //#### JO changed (2026-12-14): 2: also the run's last STOREs (no token at all: the bound of hiding the STORE tail of a run
+      //#### behind the next run; the next run's input LOAD may then read DRAM before the STORE wrote it)
+      static const int stNoWait = getenv("EVTA_TIME_STORE_NOWAIT") ? atoi(getenv("EVTA_TIME_STORE_NOWAIT")) : 0;
+      if (!(stNoWait >= 2 || (stNoWait && !closeOut))) {
       VTADepPush(vtaCmdH, 3, 2);
       //#### JO changed (2026-12-12, EVTA_ST_PP): the pop at the start of the next group that writes these entries (gAhead.st),
       //#### or below when closeOut (was: here, so the next group's first compute instruction took it)
