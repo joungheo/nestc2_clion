@@ -237,6 +237,13 @@ class CommandQueue {
       if (rec_) RecordReloc(sres_buf_, (uint32_t)insn->pad_0, GetElemBytes(src_memory_type), 1);
     }
     insn->spool = spool_;   //#### JO added (2026-12-13, VTASetStorePool, "_sp")
+    //#### JO added (2026-12-15, docs/resnet50_optimization.md §5.26, "_s2", store_dma2.v): par (bit 241 = pad_1 bit 49): all the out
+    //#### entries of this STORE lie in one half of the out buffer (entries of VTA_ACC_BUFF_DEPTH / 2, both pages), so the
+    //#### store may run it in that half's lane beside a STORE of the other half. Not a pooling STORE (lane 1 has no pool reader).
+    if (Store2() && !(spool_ >> 31 & 1) && src_memory_type == VTA_MEM_ID_OUT) {
+      const uint32_t H = VTA_ACC_BUFF_DEPTH / 2, n = x_size * y_size;
+      if (n == 0 || src_sram_index / H == (src_sram_index + n - 1) / H) insn->pad_1 |= 1ull << 49;
+    }
     this->CheckInsnOverFlow();
 
     //printf("store2d dram_addr = %p, dst->phy_addr=%p (drambase=%p)\n",dst_dram_addr, (void*)dst->phy_addr(), (void*)insn->dram_base );
@@ -249,6 +256,21 @@ class CommandQueue {
   //#### JO added (2026-12-10, "_rqa"): rq_acc of the ALU instructions pushed from now on (VTARequantAcc)
   bool rq_acc_ = false;
   void SetRequantAcc(int en) { rq_acc_ = en != 0; }
+  //#### JO added (2026-12-15, "_s2"): the bitstream's store has two lanes (store_dma2.v): "_s2_" in its name; EVTA_STORE2=0|1 overrides
+  static bool Store2() {
+    static int on = -1;
+    if (on < 0) {
+      const char *e = getenv("EVTA_STORE2");
+      if (e && *e) on = atoi(e) > 0;
+      else {
+        char name[256] = {0};
+        FILE *f = fopen("/tmp/evta_bitstream", "r");
+        on = f && fgets(name, sizeof(name), f) && strstr(name, "_s2_") && strncmp(name, "FAILED", 6);
+        if (f) fclose(f);
+      }
+    }
+    return on > 0;
+  }
   //#### JO added (2026-12-11, "_sr", store_dma.v RES): the STOREs into out from now on add res (VTASetStoreResidual; out null: off)
   DataBuffer *sres_out_{nullptr}, *sres_buf_{nullptr};
   uint64_t sres_cfg_{0};
@@ -318,8 +340,88 @@ class CommandQueue {
     static const bool on = getenv("EVTA_TIME_STORE_NOWAIT") && atoi(getenv("EVTA_TIME_STORE_NOWAIT")) >= 3;
     return on;
   }
+  //#### JO added (2026-12-15, EVTA_RUN_TAIL, docs/resnet50_optimization.md 5.27): the store tokens a run leaves to the next run.
+  //#### A conv whose last group's STOREs read an out page (VTABundle.cpp conv_kernel, opgOn) does not pop their tokens and calls
+  //#### TailSet(n, info): Synchronize then leaves out the store barrier, so the run (its FINISH, or the next chained run) does not
+  //#### wait for those STOREs. The next run either takes them (TailTake, before its first instruction: conv_kernel pops them
+  //#### where its out page and its input LOAD need it, so its weight / bias LOADs and resets overlap the STOREs) or Synchronize
+  //#### puts the pops before the run's first instruction (any other entry: as before). The tail is part of every replay key
+  //#### (ReplayBegin), a replay sets the tail its recording left (tout), and the CPU side waits for it (DrainTail from
+  //#### WaitPendingFor: a run of the pops and a FINISH). Only with chained runs (ChainOn); EVTA_RUN_TAIL=0 off
+  static bool TailOn() {
+    static const bool on = !getenv("EVTA_RUN_TAIL") || atoi(getenv("EVTA_RUN_TAIL")) != 0;
+    return on && ChainOn() && !StoreTailNoWait();
+  }
+  static bool TailLog() {
+    static const bool on = getenv("EVTA_TAIL_LOG") && atoi(getenv("EVTA_TAIL_LOG"));
+    return on;
+  }
+  //#### the tokens set aside in the run being built (from_prev 0), else the last run's if this run has no instruction yet (1)
+  uint32_t TailTake(uint64_t *info, int *from_prev) {
+    if (tail_set_) {
+      tail_set_ = false;
+      *info = tail_set_info_;
+      *from_prev = 0;
+      return tail_set_n_;
+    }
+    if (!tail_n_ || insn_queue_.count() != 0 || insn_queue_.PendingPop()) return 0;
+    const uint32_t n = tail_n_;
+    *info = tail_info_;
+    *from_prev = 1;
+    tail_n_ = 0;
+    tail_info_ = 0;
+    if (TailLog()) fprintf(stderr, "EVTA_TAIL take %u\n", n);
+    return n;
+  }
+  void TailSet(uint32_t n, uint64_t info) {
+    tail_set_ = n != 0;
+    tail_set_n_ = n;
+    tail_set_info_ = info;
+  }
+  void DrainTail() {
+    if (!tail_n_) return;
+    WaitPending();
+    const uint32_t n = tail_n_;
+    if (drain_cap_ < n + 1) {
+      if (drain_insn_) VTAMemFree(drain_insn_);
+      drain_cap_ = n + 1 < 16 ? 16 : n + 1;
+      drain_insn_ = VTAMemAlloc(drain_cap_ * sizeof(VTAGenericInsn), 1);
+      CHECK(drain_insn_ != nullptr);
+      drain_phy_ = VTAMemGetPhyAddr(drain_insn_);
+    }
+    memset(drain_insn_, 0, (n + 1) * sizeof(VTAGenericInsn));
+    for (uint32_t i = 0; i < n; i++) {
+      VTAMemInsn *m = InsnAt(drain_insn_, i);
+      m->opcode = VTA_OPCODE_LOAD;
+      m->memory_type = VTA_MEM_ID_UOP;
+      m->pop_next_dep = 1;
+    }
+    static_cast<VTAGenericInsn *>(drain_insn_)[n].opcode = VTA_OPCODE_FINISH;
+    VTAFlushCache(drain_insn_, drain_phy_, (n + 1) * sizeof(VTAGenericInsn));
+    if (TailLog()) fprintf(stderr, "EVTA_TAIL drain %u\n", n);
+    if (VTADeviceRun(device_, drain_phy_, n + 1, 1u << 31)) {
+      fprintf(stderr, "vtalib: the run that waits for the last run's %u STORE tokens timed out\n", n);
+      fflush(stdout);
+      fflush(stderr);
+      _exit(5);
+    }
+    tail_n_ = 0;
+    tail_info_ = 0;
+    tail_bufs_.clear();
+  }
   void Synchronize(uint32_t wait_cycles) {
     WaitPending();   //#### JO added (2026-12-11, EVTA_ASYNC)
+    //#### JO added (2026-12-15, EVTA_RUN_TAIL): the last run's store tokens not taken by this run: popped before its first instruction
+    if (tail_n_ && insn_queue_.count() != 0) {
+      insn_queue_.PrependStorePops(tail_n_);
+      if (rec_)
+        for (auto &c : rec_->relocs)
+          if (c.seg == (uint32_t)rec_->segs.size()) c.idx += tail_n_;
+      if (TailLog()) fprintf(stderr, "EVTA_TAIL prepend %u\n", tail_n_);
+      tail_n_ = 0;
+      tail_info_ = 0;
+    }
+    sync_keep_ = tail_set_ && !(debug_flag_ & VTA_DEBUG_FORCE_SERIAL);
     //printf("sync\n");    
     // Insert dependences to force serialization         
     if (debug_flag_ & VTA_DEBUG_FORCE_SERIAL) {
@@ -328,10 +430,13 @@ class CommandQueue {
       // This will issue finish after last store finishes
       //#### JO changed (2026-12-14, timing only): with StoreTailNoWait the STOREs left go on during the next run
       //insn_queue_.DepPush(kStoreStage, kComputeStage);
-      if (!StoreTailNoWait()) insn_queue_.DepPush(kStoreStage, kComputeStage);
+      //#### JO changed (2026-12-15, EVTA_RUN_TAIL): nor with a tail left to the next run (sync_keep_)
+      //if (!StoreTailNoWait()) insn_queue_.DepPush(kStoreStage, kComputeStage);
+      if (!StoreTailNoWait() && !sync_keep_) insn_queue_.DepPush(kStoreStage, kComputeStage);
       insn_queue_.DepPush(kLoadStage, kComputeStage);
       //insn_queue_.DepPop(kStoreStage, kComputeStage);
-      if (!StoreTailNoWait()) insn_queue_.DepPop(kStoreStage, kComputeStage);
+      //if (!StoreTailNoWait()) insn_queue_.DepPop(kStoreStage, kComputeStage);
+      if (!StoreTailNoWait() && !sync_keep_) insn_queue_.DepPop(kStoreStage, kComputeStage);
       insn_queue_.DepPop(kLoadStage, kComputeStage);
       insn_queue_.CommitPendingPop(kComputeStage);
     }
@@ -409,6 +514,16 @@ class CommandQueue {
     //printf("[Synchronize] reset uop queue");
     insn_queue_.Reset();
     //printf(" -- DONE\n");    
+    //#### JO added (2026-12-15, EVTA_RUN_TAIL): the store tokens this run left (their buffers unknown here: tail_bufs_ empty)
+    tail_n_ = sync_keep_ ? tail_set_n_ : 0;
+    tail_info_ = sync_keep_ ? tail_set_info_ : 0;
+    tail_set_ = false;
+    sync_keep_ = false;
+    tail_bufs_.clear();
+    if (tail_n_) {
+      auto &pq = PendingQueues();
+      if (std::find(pq.begin(), pq.end(), this) == pq.end()) pq.push_back(this);
+    }
     //#### JO added (2026-11-02): EVTA_DOUBLE_QUEUE=1: the next run's uops and instructions in the other buffers
     //#### (the uop LOADs take the buffer's address when they are made, so swap before the next run is built)
     if (DoubleQueue()) {
@@ -520,13 +635,20 @@ class CommandQueue {
     if (insn_queue_.count() != 0) return 0;
     //#### JO added (2026-11-25, docs/mobilenetv2_multi4_sw.md 6): a bundle calls its EVTA entries in the same order every
     //#### inference: the replay after the last one is guessed first (one compare instead of a string and a hash lookup)
+    //#### JO changed (2026-12-15, EVTA_RUN_TAIL): the key + the tail the last run left (the recording pops those tokens)
+    char sfx[12];
+    memcpy(sfx, &tail_n_, 4);
+    memcpy(sfx + 4, &tail_info_, 8);
     Replay *guess = last_replay_ ? last_replay_->next : nullptr;
-    if (guess && guess->key.size() == (size_t)key_bytes && !memcmp(guess->key.data(), key, key_bytes)) {
+    //if (guess && guess->key.size() == (size_t)key_bytes && !memcmp(guess->key.data(), key, key_bytes)) {
+    if (guess && guess->key.size() == (size_t)key_bytes + sizeof(sfx) && !memcmp(guess->key.data(), key, key_bytes) &&
+        !memcmp(guess->key.data() + key_bytes, sfx, sizeof(sfx))) {
       last_replay_ = guess;
       RunReplay(*guess, bufs, nbufs, tb);
       return 1;
     }
     std::string k(static_cast<const char *>(key), key_bytes);
+    k.append(sfx, sizeof(sfx));
     auto it = replays_.find(k);
     if (it != replays_.end()) {
       if (last_replay_) last_replay_->next = it->second;
@@ -562,6 +684,13 @@ class CommandQueue {
               evta_index_, replays_.size(), rec_->segs.size(), rec_->insns, rec_->relocs.size(), rec_->bytes,
               replay_bytes_);
     rec_->key = rec_key_;
+    rec_->tout_n = tail_n_;   //#### JO added (2026-12-15, EVTA_RUN_TAIL)
+    rec_->tout_info = tail_info_;
+    for (auto &c : rec_->relocs)
+      if (InsnAt(rec_->segs[c.seg].insn, c.idx)->opcode == VTA_OPCODE_STORE) rec_->store_bufs |= 1u << c.buf;
+    if (tail_n_ && tail_bufs_.empty())
+      for (size_t i = 0; i < rec_->bufs.size(); i++)
+        if (rec_->store_bufs >> i & 1) tail_bufs_.push_back(rec_->bufs[i]);
     replays_[rec_key_] = rec_;
     rec_ = nullptr;
     rec_bufs_.clear();
@@ -572,6 +701,13 @@ class CommandQueue {
   //#### hook(ctx, tag of run s + 1) (vtalib conv: tag = input rows the run reads, the hook writes them; VTABundle.cpp
   //#### InputStream). The hook is the caller's until SetSegmentHook(nullptr).
   void SetSegmentTag(int tag) { seg_tag_ = tag; }
+  //#### JO added (2026-12-15, EVTA_INPUT_PRE): hook(ctx) once at the next WaitPending that waits for chained runs
+  bool SetPreWaitHook(void (*hook)(void *), void *ctx) {
+    if (!ChainOn()) return false;
+    pre_wait_hook_ = hook;
+    pre_wait_ctx_ = ctx;
+    return true;
+  }
   void SetSegmentHook(void (*hook)(void *, int), void *ctx) {
     seg_hook_ = hook;
     seg_hook_ctx_ = ctx;
@@ -743,6 +879,9 @@ class CommandQueue {
     else InsnAt(insns, c.idx)->dram_base = v;
   }
   struct Replay {
+    uint32_t tout_n{0};     //#### JO added (2026-12-15, EVTA_RUN_TAIL): the store tokens its last run leaves
+    uint64_t tout_info{0};
+    uint32_t store_bufs{0};   // bit i: a STORE writes / reads buffer i (the buffers the tail's STOREs may still use)
     std::vector<ReplaySeg> segs;
     std::vector<ReplayReloc> relocs;
     std::vector<vta_phy_addr_t> bufs;  // the buffers' addresses in the copies
@@ -966,7 +1105,7 @@ class CommandQueue {
         m->dram_base = m->dram_base - q + g.uop_phy / eb;
       }
     }
-    if (ChainOn()) ChainFormat(g);   //#### JO added (2026-12-11, EVTA_CHAIN)
+    if (ChainOn()) ChainFormat(g, sync_keep_);   //#### JO added (2026-12-11, EVTA_CHAIN)   //#### JO: sync_keep_ (2026-12-15)
     VTAFlushCache(g.insn, g.insn_phy, ib);
     CountSegment(g);
     g.tag = seg_tag_;
@@ -1114,11 +1253,29 @@ class CommandQueue {
         _exit(5);
       }
     }
+    //#### JO added (2026-12-15, EVTA_RUN_TAIL): the store tokens the recording's last run left, and the buffers it used
+    tail_n_ = owner.tout_n;
+    tail_info_ = owner.tout_info;
+    tail_bufs_.clear();
+    if (tail_n_) {
+      for (int i = 0; i < nbufs; i++)
+        if (owner.store_bufs >> i & 1) tail_bufs_.push_back(a[i]);
+      auto &pq = PendingQueues();
+      if (std::find(pq.begin(), pq.end(), this) == pq.end()) pq.push_back(this);
+    }
     // the uop SRAM now holds the copies' uops
     uop_queue_.UopReset();
     if (ct) CallTimesTL().last_end = CallTimeNow();
   }
   //#### JO added (2026-12-11, EVTA_ASYNC): a started run not yet waited for (RunReplay), its buffers' DRAM addresses
+  //#### JO added (2026-12-15, EVTA_RUN_TAIL): the store tokens the last run left (tail_n_, the bundle's note of them tail_info_,
+  //#### the buffers of that run or empty = unknown), those set aside in the run being built, the drain run's instructions
+  uint32_t tail_n_{0}, tail_set_n_{0}, drain_cap_{0};
+  uint64_t tail_info_{0}, tail_set_info_{0};
+  bool tail_set_{false}, sync_keep_{false};
+  std::vector<vta_phy_addr_t> tail_bufs_;
+  void *drain_insn_{nullptr};
+  vta_phy_addr_t drain_phy_{0};
   bool pending_{false};
   bool pend_chain_{false};   //#### JO added (2026-12-11, EVTA_CHAIN): the pending runs are chained (no FINISH)
   const ReplaySeg *pend_seg_{nullptr};
@@ -1150,7 +1307,9 @@ class CommandQueue {
   //#### instruction pushes one and the first LOAD pops it (both within the run: the tokens stay balanced). A run that does
   //#### not fit (no ending NOP with the STORE pop, a first compute instruction that waits for a token or pushes one already)
   //#### keeps its FINISH and runs as before.
-  static void ChainFormat(ReplaySeg &g) {
+  //#### JO changed (2026-12-15, EVTA_RUN_TAIL): + tail: the run leaves its last STOREs' tokens (no store pop in the ending NOP)
+  //static void ChainFormat(ReplaySeg &g) {
+  static void ChainFormat(ReplaySeg &g, bool tail = false) {
     VTAGenericInsn *p = static_cast<VTAGenericInsn *>(g.insn);
     if (g.count < 2 || p[g.count - 1].opcode != VTA_OPCODE_FINISH) return;
     auto stage = [](const VTAGenericInsn &x) {   // 0 load, 1 compute, 2 store
@@ -1171,7 +1330,8 @@ class CommandQueue {
     }
     const VTAGenericInsn &e = p[g.count - 2];
     //if (stage(e) != 1 || (st && !e.pop_next_dep)) return;
-    if (stage(e) != 1 || (st && !e.pop_next_dep && !StoreTailNoWait())) return;   //#### JO changed (2026-12-14, timing switch)
+    //if (stage(e) != 1 || (st && !e.pop_next_dep && !StoreTailNoWait())) return;   //#### JO changed (2026-12-14, timing switch)
+    if (stage(e) != 1 || (st && !e.pop_next_dep && !StoreTailNoWait() && !tail)) return;
     if (fl >= 0 && !p[fl].pop_next_dep) {
       if (fc < 0 || p[fc].push_prev_dep || p[fc].pop_prev_dep || p[fc].pop_next_dep) return;
       p[fc].push_prev_dep = 1;
@@ -1202,6 +1362,14 @@ class CommandQueue {
  public:
   void WaitPending() {
     if (!pending_) return;
+    //#### JO added (2026-12-15, EVTA_INPUT_PRE): CPU work once, before the wait for chained runs (the next image's first conv0 rows
+    //#### packed while this image's last runs run; VTABundle.cpp inputPreHook)
+    if (pend_chain_ && pre_wait_hook_) {
+      void (*h)(void *) = pre_wait_hook_;
+      pre_wait_hook_ = nullptr;
+      h(pre_wait_ctx_);
+      if (!pending_) return;   // the hook's own buffer calls waited
+    }
     pending_ = false;
     //#### JO changed (2026-12-11, EVTA_CHAIN): after chained runs a FINISH and the wait for it
     const bool ch = pend_chain_;
@@ -1234,6 +1402,14 @@ class CommandQueue {
         hit = q->pend_bufs_[i] >= lo && q->pend_bufs_[i] < lo + n;
       if (hit) q->WaitPending();
     }
+    //#### JO added (2026-12-15, EVTA_RUN_TAIL): the STOREs a run left behind write its buffers (unknown: any)
+    for (CommandQueue *q : PendingQueues()) {
+      if (!q->tail_n_) continue;
+      bool hit = lo == 0 || q->tail_bufs_.empty();
+      for (size_t i = 0; !hit && i < q->tail_bufs_.size(); i++)
+        hit = q->tail_bufs_[i] >= lo && q->tail_bufs_[i] < lo + n;
+      if (hit) q->DrainTail();
+    }
   }
  private:
   std::unordered_map<std::string, Replay *> replays_;
@@ -1241,6 +1417,8 @@ class CommandQueue {
   int seg_tag_{-1};
   void (*seg_hook_)(void *, int){nullptr};
   void *seg_hook_ctx_{nullptr};
+  void (*pre_wait_hook_)(void *){nullptr};
+  void *pre_wait_ctx_{nullptr};
   Replay *rec_{nullptr};
   bool rec_ok_{true};
   std::string rec_key_;

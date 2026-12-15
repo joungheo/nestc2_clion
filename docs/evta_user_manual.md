@@ -269,6 +269,7 @@ make bin SYSTOLIC=1 ALUX=3 FREQ=400 JOBS=4 IMPL_STRATEGY=Performance_ExplorePost
 | `STHP1=1` | 0 | RTL store가 자기 HP 포트로 쓴다(`axi_smc2` → `S_AXI_HP1_FPD`, DDR 포트 4; `_st1`, `DMA=2` 필요). 2026-12-11 |
 | `STRES=1` | 0 | RTL store가 residual을 읽어 더한다(`store_dma.v` `RES`: write burst마다 같은 자리의 residual을 read 채널로 읽어 byte마다 `clip(((v << shlV) + (r << shlT) + round) >> shift, lo, hi)`, 다음에 shift + clip 하나; `_sr`, `DMA=2` 필요). vtalib `EVTA_STORE_RES`. 2026-12-11, [resnet50_optimization.md](resnet50_optimization.md) §5.13 |
 | `SPOOL=1` | 0 | RTL store가 conv tile을 읽어 max pool을 한다(`store_dma.v` `POOL`: 명령 [191:160] `spool`에 tile 폭 / 높이, 3 × 3 여부, 왼쪽 / 위 halo; tile을 줄 순서로 읽어 가로 max 3(2)개, 줄 버퍼 64 entry로 세로 max, 없는 칸은 −128; pool된 줄 폭 ≤ 64; `_sp`, `DMA=2` 필요). vtalib `EVTA_STORE_POOL`. RTL 시험 `POOL=1 [RES=1] rtl/tb/run_store_dma.sh <seed…>`. 2026-12-13, [resnet50_optimization.md](resnet50_optimization.md) §5.22 |
+| `ST2=1` | 0 | RTL store를 lane(한 cycle에 out entry 하나를 읽어 포트 하나로 쓰는 통로) 둘로 한다(`rtl/store_dma2.v`: `store_dma` 둘 + 명령을 나눠 주는 앞단; out 반쪽마다 lane 하나, lane 1의 쓰기는 HP3, residual 읽기는 HP2; 명령 bit 241 `par` = 그 STORE의 out entry가 한 반쪽 안에 있음; `par`가 없는 명령과 pool 명령은 lane 0에서 혼자 돈다; `_s2`, `STHP1=1 LOAD2P=1 O2=1` 필요). vtalib `EVTA_STORE2`. RTL 시험 `[RES=1] [POOL=1] rtl/tb/run_store_dma2.sh <seed…>`. 2026-12-15, [resnet50_optimization.md](resnet50_optimization.md) §5.26 |
 | `OPG=1` | 0 | out 버퍼 두 page(`O2=1` 필요): GEMM 명령 `out_page`(HLS compute가 실어 보냄, `_2clka9_opg` IP) → `sa_uexp` / `sa_ctrl` / `gemm_sa`가 out 쓰기 주소의 page로, `gemm_2clk_bd` out 반쪽 2 × 2048 entry, STORE는 entry + 4096으로 page 1(`_opg`, BRAM +16). vtalib `EVTA_OUT_PAGE`. 2026-12-12, [resnet50_optimization.md](resnet50_optimization.md) §5.17 |
 | `BFOLD=1` | 0 | bias를 첫 GEMM에(`O2=1` 필요): GEMM 명령 `bias_add` / `bias_base`(HLS compute가 실어 보냄, `_bf` IP) → `sa_uexp`가 bias_base + it_out을 세고 `sa_rmw`가 acc[dst] 대신 그 bias 줄을 읽어 더함(dst의 acc 반쪽). `_bf`. vtalib `EVTA_BIAS_FOLD`. 2026-12-12, [resnet50_optimization.md](resnet50_optimization.md) §5.18 |
 | 환경 `VTA_INCR_DCP=<routed dcp>` | 없음 | 앞 빌드의 배선 결과로 incremental 배치 / 배선(셀 이름 일치가 80 % 아래면 Vivado가 보통 흐름으로 돈다; §9.2) |
@@ -308,6 +309,12 @@ sudo cp /home/xilinx/JO/npuprg/bit/<목적>_<YYMMDD>/vtahw_<dir>.bin /lib/firmwa
 - `<목적>_<YYMMDD>`: 무엇을 위한 판인지와 날짜. 예: `alux3_261115`. 보드에서 통과하면 `400mhz_pass_alux3_261115`
 
 - `.bit`만 있으면 `vtabundles_xcmpl/hwtest/bit2bin.py <x>.bit`로 `.bin`을 만든다.
+- 배치 / 배선만 옵션을 달리해 여러 갈래로 돌리기(single 트리, 2026-12-13 ~ 15, [resnet50_optimization.md](resnet50_optimization.md) §5.22, §5.26). 빌드의 vivado dir에서 실행한다.
+  - `VTA_IMPL_TO_STEP=opt_design make bin ...`: `opt_design`까지만 하고 멈춘다(`vta.runs/impl_1/vta_wrapper_opt.dcp`; bitstream이 없어 `make`는 오류로 끝난다).
+  - `vivado -mode batch -source scripts/impl_var.tcl -tclargs <opt.dcp> <out> <placer directive>`: 처음부터 배치한다.
+  - `vivado -mode batch -source scripts/incr_impl.tcl -tclargs <opt.dcp> <기준 routed.dcp> <out> [TimingClosure|RuntimeOptimized|Quick]`: 기준 판의 배치를 이어받는다(incremental).
+  - 두 스크립트는 불량 행 Y219부터 위의 SLICE / BRAM / DSP site를 금지하고, 끝에 `CHK Y219 cells <n> nets <n>`을 낸다. 둘 다 0인 판만 보드에 쓴다. 기준 판도 0 / 0인 것만 쓴다.
+  - 클럭이 조금 모자라면 `vivado -mode batch -source <multi4>/scripts/y219route/flow/g2a_retime.tcl -tclargs <out>.dcp rt_<out> 0 bit`: 배치를 둔 채 MMCM 배수를 내려 맞는 클럭의 `.bit`을 쓴다.
 - JTAG(ILA, hw_server)를 쓰기 전에는 보드가 부팅될 때마다 `sudo vtabundles_xcmpl/hwtest/nocpuidle.sh`를 먼저 실행한다. 안 하면 Linux가 멈춘다.
 
 ### 2.4 지금까지 만든 bitstream과 어느 것을 쓰나
@@ -362,6 +369,7 @@ sudo cp /home/xilinx/JO/npuprg/bit/<목적>_<YYMMDD>/vtahw_<dir>.bin /lib/firmwa
 | `rtl/tb/run_gemm_2clka.sh [seeds]` (`TF TS PH LH`, `K2=1`, `O2=1`) | `gemm_2clka` 다리 혼자: 지연 LH 읽기(EN 빈틈 포함), ALU 섞기, out 쓰기 + token, HLS token, `err`(넘침 / 늦은 읽기). `K2=1` 32 x 16, `O2=1` 32 x 32(acc / out 반쪽) | §10.1, §10.8–10.9 |
 | `rtl/tb/run_gemm_sa_k2.sh [seeds]`, `run_gemm_sa_o2.sh [seeds]` (`NI GAP KPP MAXL`, o2: `OPP RSP BIP`, `RQA=<%>`) | `gemm_sa` K2(32 x 16) / K2 + O2(32 x 32, acc 반쪽 둘, bias reset 포함)를 bench 안의 모델과 비교(2026-12-07). `RQA`: rq round 3 명령의 비율(GRQA, acc에 requantize한 int8; 2026-12-11) | [evta_gemm_32x32.md](evta_gemm_32x32.md) §2–3 |
 | `rtl/tb/run_store_dma.sh [seeds]` (`RES=1`, `RDLAT=1\|2`, `N LAT JIT BP RBP`, `PERF=1`) | RTL store(`store_dma.v`)를 HLS store 모델과 비교: burst(256 beat, 4 KB), token 뒤에 DRAM에 다 있는지. `RES=1`: 명령 반쯤에 무작위 residual 인자, read slave(지연, R 멈춤 `RBP` %), 더한 byte를 모델과 비교(2026-12-11) | [evta_dma.md](evta_dma.md), [resnet50_optimization.md](resnet50_optimization.md) §5.13 |
+| `rtl/tb/run_store_dma2.sh [seeds]` (`RES=1`, `POOL=1`, `N LAT JIT BP RBP`, `PERF=1\|2`) | lane 둘인 RTL store(`store_dma2.v`)를 같은 모델과 비교: out 버퍼를 반쪽 둘 × page 둘로 두고(반쪽 1의 주소는 lane 1이 읽을 때 lane 1 것), AXI slave 둘이 DRAM 하나에 쓴다. 명령은 한 반쪽 안(`par`) / 반쪽을 넘는 것 / pool / residual을 섞는다. `PERF=1`은 반쪽마다 STORE 하나씩(`par`), `PERF=2`는 `par` 없이(2026-12-15) | [resnet50_optimization.md](resnet50_optimization.md) §5.26 |
 | `rtl/tb/run_sa_array.sh [seeds]` | DSP 묶기 실험(2026-11-28): 배열만 xsim, `sa_array` / `sa_array_pk`(출력 채널 2개) / `sa_array_px`(픽셀 2개, x는 −127..127)을 참조값과 비교. `MODES=0 1 2` | |
 | `rtl/tb/run_gemm_sa_px.sh [seeds]` | `gemm_sa_px`(픽셀 2개, inp / acc / out 짝·홀 bank, RMW 2개, uop pair bit 67)를 같은 무작위 프로그램의 `gemm_sa`와 비교. `GAP=` | |
 | `vivado -mode batch -source rtl/syn/ooc_array.tcl -tclargs <0\|1\|2> 2.5 <out>` / `ooc_gemm.tcl -tclargs <ports\|mem> <0\|1> 2.5 <out>` | 배열만 / GEMM unit의 OOC 배치·배선(Y219 아래). `mem`은 BRAM과 HLS port mux 포함(`ooc_gemm_mem.v`) | |
@@ -521,6 +529,7 @@ python3 vtabundles_xcmpl/fold_onnx.py deit_tiny.onnx deit_fold.onnx 1,3,224,224
 | **첫 conv** | | |
 | `-vta-fuse-preprocess` | 입력 quantize, 채널별 상수 elemsub/elemdiv, NCHW→NHWC를 conv0 입력 복사 하나로 | §7.9 |
 | `-vta-conv0-pack` | 채널이 적은 첫 conv를 packed 입력의 ceil(KH/s)×1 conv로(Resnet18: 7×7/2 → 4×1, 48채널) | §7.12 |
+| `-vta-conv0-rows=<R>` | packed 첫 conv의 packed 줄 하나에 넣는 입력 줄 수(0 = stride, 기본). R은 stride의 배수이거나 KH 이상.<br>Resnet conv0 R = 4: GEMM step −25 %지만 입력 LOAD 1.5배, CPU 묶기 3배라 더 느리다(쓰지 않음) | [resnet50_optimization.md](resnet50_optimization.md) §5.29 |
 | **EVTA에서 돌릴 연산** | | |
 | `-vta-evta-maxpool` | EVTA layout max pool을 EVTA에서(`maxpool_evta`) | §7.3 |
 | `-vta-evta-fc` | fc를 EVTA에서. weight와 bias는 compile time에 EVTA layout으로(`fullyconnected_evta_packed`) | §7.8 |
@@ -1002,7 +1011,9 @@ diff -r /tmp/dumpA /tmp/dumpB && echo same; sudo rm -rf /tmp/dumpA /tmp/dumpB   
 | `EVTA_MXN_ROW=0\|1` | 1 | systolic `_p2c2`: 큰 tile의 depthwise(stride 1) uop를 픽셀 순서로 내어 픽셀 쌍을 짓게 한다. `0` = 옛 순서. [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §10.7 |
 | `EVTA_XCLIP_EMU=1` / `2` | 0 | systolic: run마다 inp LOAD가 읽는 DRAM의 −128을 −127로(GEMM 4배의 x 제한 흉내, 정확도 측정용, 느림). `2`는 run마다 센 수를 출력 |
 | `EVTA_UOP_MERGE=0` | 1 | systolic: 이어지는 uop LOAD를 앞 LOAD에 합치는 것을 끔([evta_dma.md](evta_dma.md) §7) |
-| `EVTA_AFI_QOS=<hp0>,<hp1>,<hp2>,<hp3>` / `keep` | EVTA 3개 이상: 0,7,7,0, 그 밖: 7,7,7,7 | HP 포트 AFI의 읽기 / 쓰기 QoS(vtalib-systolic). HP1 / HP2가 DDR 포트를 같이 써서 multi4에서 EVTA 1 / 2가 굶는 것을 막는다([evta_dma.md](evta_dma.md) §8). `keep`은 레지스터를 건드리지 않는다 |
+| `EVTA_AFI_QOS=<hp0>,<hp1>,<hp2>,<hp3>` / `keep` | EVTA 4개: 0,7,7,0, 그 밖: 7,7,7,7 | HP 포트 AFI의 읽기 / 쓰기 QoS(vtalib-systolic). HP1 / HP2가 DDR 포트를 같이 써서 multi4에서 EVTA 1 / 2가 굶는 것을 막는다([evta_dma.md](evta_dma.md) §8). `keep`은 레지스터를 건드리지 않는다 |
+| `EVTA_AFI_WQOS=<hp0>,<hp1>,<hp2>,<hp3>` | EVTA 1개: 7,0,7,0, 그 밖: 읽기 값과 같음 | HP 포트 AFI의 쓰기 QoS만 따로(vtalib-systolic, 2026-12-15). EVTA 1개인 판에서 STORE 포트(HP1, `_s2`의 lane 1은 HP3)의 쓰기를 0으로 두면 DDR controller가 쓰기를 읽기 사이에 끼워 넣지 않아 residual STORE 3.94 → 4.92 GB/s, Resnet50Tv 10.45 → 10.32 ms([resnet50_optimization.md](resnet50_optimization.md) §5.25). `7,7,7,7`이 전의 값 |
+| `EVTA_RUN_TAIL=0\|1\|2` | 1(chain이 켜진 EVTA 1개 판) | run의 마지막 STORE를 기다리지 않고 끝내고, 다음 run의 thread 0 weight / bias LOAD와 reset을 그 STORE와 겹친다(vtalib-systolic, 2026-12-15). out page(`_opg`)를 쓰는 conv에서만 겹친다. 0: 끔, 2: 모든 thread의 weight LOAD를 입력 LOAD 앞에(더 느림). `EVTA_TAIL_LOG=1`은 기록할 때 넘긴 / 받은 token을 찍는다. [resnet50_optimization.md](resnet50_optimization.md) §5.27 |
 | `EVTA_BIAS_RESET=0\|1` | bitstream 이름 | bias reset 강제(이름에 `bias`나 `_rq`가 있으면 켜짐). [evta_isa_ext.md](evta_isa_ext.md) |
 | `EVTA_REQUANT=0\|1` | bitstream 이름 | out 쓰기 requantize 강제(이름에 `_rq`). 기능이 없는 bitstream에서 1이면 결과가 틀린다 |
 | `EVTA_DWU=0\|1` | bitstream 이름(`_dw`) | systolic: depthwise 3 x 3를 창 장치로(`0`이면 대각 GEMM). 시뮬레이터는 늘 1 ([evta_dw_unit.md](evta_dw_unit.md)) |
@@ -1022,6 +1033,9 @@ diff -r /tmp/dumpA /tmp/dumpB && echo same; sudo rm -rf /tmp/dumpA /tmp/dumpB   
 | `EVTA_1X1_XINNER=0` | 1 | systolic: 1x1 conv GEMM uop를 옛 순서(줄 y가 안쪽)로. 기본은 x가 안쪽(이웃 step이 dst+1): 픽셀 2개 GEMM 실험용, 결과·시간 같음(2026-11-29) |
 | `EVTA_ACC_KMOD=M`, `EVTA_ACC_KRES=R` | 0, M/2 | systolic: conv의 acc / out에서 filter block 사이 간격 KS를 tile 크기 T 이상이면서 KS % M == R인 값으로(채널 묶기 GEMM의 bank 배치: 채널 2개 `2`, 픽셀 2 × 채널 2 `4`). 결과·시간 같음(2026-11-29, [evta_gemm_scaling.md](evta_gemm_scaling.md)) |
 | `EVTA_INPUT_STREAM=0` | 1 | systolic: conv0 입력을 conv 전에 한 번에 채움. 기본은 tile 행마다 run을 나눠 겹침 |
+| `EVTA_INPUT_PRE=0\|1\|2` | 2(chain이 켜진 EVTA 1개 판) | 다음 장의 conv0 입력을 이번 장의 마지막 run이 도는 동안 미리 묶는다(vtalib-systolic, 2026-12-15). main이 `VTAInputNextReady(1)`을 불러야 동작한다(공통 main은 같은 입력을 되풀이할 때 부름). 1: 첫 run의 줄만, 2: 모든 줄, 0: 끔. packed 입력 크기의 CMA 버퍼가 하나 더 든다. `EVTA_INPUT_PRE_LOG=1`: 미리 묶을 때마다 한 줄. [resnet50_optimization.md](resnet50_optimization.md) §5.28 |
+| `EVTA_TAP_SKIP=0` | 1 | streamed 첫 conv에서 weight가 모두 0인 kernel 줄(입력 블록마다)의 GEMM step을 뺀다(vtalib-systolic, 2026-12-15). Resnet conv0: 8 → 7 step. 결과 같음. §5.29 |
+| `EVTA_FC_PAIR=0` | 1(`_k2` + `_o2` + `_rq` 판) | EVTA fc를 32 × 32 GEMM의 짝 step으로(입력 블록 둘 × 출력 블록 둘, vtalib-systolic, 2026-12-15). step 수가 1 / 4. 결과 같음(`EVTA_RES_CHECK=1`로 비교). §5.30 |
 | `EVTA_MIN_TILE=<n>` | bitstream 이름 | systolic: 가장 작은 conv 출력 tile. 이름에 `_sa_`면 1, 아니면 7 |
 | `EVTA_SCHED=<H>,<W>,<C>,<KN>,<K>,<stride>:<vt>,<tileH>,<tileW>[;...]`, `EVTA_SCHED_LOG=1` | 없음 | systolic: conv 모양의 schedule을 실행 중에 바꾸기, conv마다 모양과 schedule 출력(compare §7.19) |
 | `EVTA_RES_PREFETCH=1` | 0 | systolic: epilogue residual을 첫 입력과 같이 LOAD(이득 없음, isa_ext §8.19) |
@@ -1039,6 +1053,7 @@ diff -r /tmp/dumpA /tmp/dumpB && echo same; sudo rm -rf /tmp/dumpA /tmp/dumpB   
 | `EVTA_GEMM_RQA` | 판 이름(`_grqa`이면 1), 시뮬레이터 1 | vtalib-systolic: 1이면 1 × 1 conv의 epilogue가 acc의 int8을 원할 때 마지막 입력 블록의 GEMM이 rq round 3으로 requantize해 acc에도 쓴다(ALU 패스 없음). bias reset이 켜져 있어야 한다(2026-12-11) |
 | `EVTA_STORE_RES` | 판 이름(`_sr_`이면 1), 시뮬레이터 1 | vtalib-systolic: 1이면 residual add를 합친 conv를 그냥 conv(rq로 out)로 돌리고, 그 STORE가 residual을 읽어 더한다(`VTASetStoreResidual`; 명령 pad 비트, replay relocation). MUL이 없는 add 하나, 앞 단항 없음, 뒤에 clip / shift + clip / 반올림 shift + clip만. 0이면 전처럼 inp LOAD + 단위 행렬 GEMM(2026-12-11, `docs/resnet50_optimization.md` §5.13) |
 | `EVTA_STORE_POOL` | 판 이름(`_sp_`이면 1), 시뮬레이터 1 | vtalib-systolic: 1이면 conv + max pool(`convolution_wo_tr_pool`)의 GEMM이 requantize한 int8을 out에 쓰고, kernel마다 STORE가 conv tile(halo 포함)을 읽어 pool한다(`VTASetStorePool`). pool ALU 패스, pool 영역 reset, acc의 pool 영역이 없어지고 out 두 page(`_opg`)도 쓴다. 조건: rq(`_rq`), tile ≤ 255 × 255, pool된 폭 ≤ 64. 0이면 전처럼 ALU MAX 패스(2026-12-13, `docs/resnet50_optimization.md` §5.22) |
+| `EVTA_STORE2` | 판 이름(`_s2_`이면 1) | vtalib-systolic(2026-12-15): 1이면 out entry가 한 반쪽 안에 있는 STORE 명령에 `par`(bit 241)를 붙인다(`cmd_queue.h` `StoreBuffer2D`; pool STORE는 빼고). `_s2` 판의 store가 두 반쪽의 STORE를 같이 돌린다. 0이면 lane 0 하나로 전처럼 돈다. 결과 byte는 같다([resnet50_optimization.md](resnet50_optimization.md) §5.26) |
 | `EVTA_INP2` | 1 | vtalib-systolic: 1이면 입력 블록 LOAD가 두 블록 앞 GEMM만 기다린다(group의 reset 뒤 compute token 하나 더, 마지막 블록 뒤 거둠; inp 두 반쪽을 번갈아 쓰므로). weight를 블록 0에서 모두 올리는 conv(`wgtAll`), residual LOAD / pool / depthwise 없음. 0이면 전처럼 블록마다 앞 블록의 GEMM을 기다림. Resnet50Tv 14.24 → 13.48 ms(2026-12-12, `docs/resnet50_optimization.md` §5.14) |
 | `EVTA_ST_PP` | 1 | vtalib-systolic: STORE ping-pong. 각 thread의 acc 몫을 반으로 나눠 이어지는 group이 번갈아 쓰고, compute는 두 group 앞 STORE만 기다림(store token을 같은 반쪽을 다시 쓰는 group 시작에서 받음). 0 끔, 1 1×1 conv 가운데 반쪽에서도 nF가 그대로이거나 KN ≥ 4 C인 것, 2 같은 규칙으로 3×3도, 3 모든 일반 conv. depthwise / pool / inp residual / 출력 LUT 제외. 결과 같음, Resnet50Tv 13.49 → 12.27 ms(2026-12-12, `docs/resnet50_optimization.md` §5.16). `EVTA_AHEAD_LOG=1` 줄에 `pp` / `par` |
 | `EVTA_OUT_PAGE` | 판 이름(`_opg`이면 1), 시뮬레이터 1 | vtalib-systolic: `EVTA_ST_PP`가 켜는 conv 가운데 group 안에서 ALU가 out을 쓰지 않는 것(GEMM rq, bias reset 또는 bias 없음, epilogue 없음)은 acc를 나누지 않고 out page를 번갈아 씀(`VTASetOutPage`, STORE는 + page × 4096; nF 그대로라 3×3도). page 1에서 ALU 명령을 넣으면 abort. 0이면 §5.16의 acc 반쪽. 결과 같음, `_opg` 판에서 Resnet50Tv 12.52 → 12.13 ms(2026-12-12, `docs/resnet50_optimization.md` §5.17). `EVTA_AHEAD_LOG=1` 줄의 `pp 2` |
@@ -1047,7 +1062,7 @@ diff -r /tmp/dumpA /tmp/dumpB && echo same; sudo rm -rf /tmp/dumpA /tmp/dumpB   
 | `EVTA_WGT_PP` | 1 | vtalib-systolic: group이 둘 이상인 큰 1×1 conv(`wgtAll`, K2 짝)의 weight를 입력 블록 짝마다 ring 3칸에 한 짝 앞서 받아 GEMM과 겹침(group 경계도 이음). 0이면 group마다 한 번에. 결과 같음, Resnet50Tv 11.62 → 11.10 ms(2026-12-12, `docs/resnet50_optimization.md` §5.19). `EVTA_AHEAD_LOG=1`이면 `EVTA_WGT` 줄 |
 | `EVTA_WGT_PP_Q` | 2 | `EVTA_WGT_PP`의 묶음 크기(입력 블록 수, 짝수). 4 / 8 / 16은 더 느림(§5.19) |
 | `EVTA_TIME_BATCH2` | 0 | 시간만 잼(결과 틀림): 일반 conv를 입력 높이 두 배로 임시 버퍼에서 돌림(tile 하나면 tile도 두 배). run 시간의 반 = 두 장 묶음의 장당 시간(2026-12-12, `docs/resnet50_optimization.md` §5.20) |
-| `EVTA_TIME_STORE_NOWAIT` / `EVTA_TIME_INP2_ANY` | 0 | 시간만 잼, 결과 틀림. `STORE_NOWAIT=1`: group의 STORE 뒤 compute가 기다리지 않음(run 마지막 STORE만; acc / out 두 벌의 상한). `=2`(2026-12-14): conv의 마지막 STORE token도 없음(run 끝 `Synchronize` 장벽은 남아 시간은 같다). `=3`: 그 장벽의 STORE 쪽도 없음(run 끝 STORE를 다음 run과 겹치는 것의 상한, `docs/resnet50_optimization.md` §5.23: Resnet50Tv −0.74 ms). `INP2_ANY=1`: weight를 블록마다 올리는 conv에도 `EVTA_INP2` token(weight 두 벌의 상한). 2026-12-12, `docs/resnet50_optimization.md` §5.15 |
+| `EVTA_TIME_STORE_NOWAIT` / `EVTA_TIME_INP2_ANY` | 0 | 시간만 잼, 결과 틀림. `STORE_NOWAIT=1`: group의 STORE 뒤 compute가 기다리지 않음(run 마지막 STORE만; acc / out 두 벌의 상한). `=2`(2026-12-14): conv의 마지막 STORE token도 없음(run 끝 `Synchronize` 장벽은 남아 시간은 같다). `=3`: 그 장벽의 STORE 쪽도 없음(run 끝 STORE를 다음 run과 겹치는 것의 상한, `docs/resnet50_optimization.md` §5.23: Resnet50Tv −0.74 ms). `INP2_ANY=1`: weight를 블록마다 올리는 conv에도 `EVTA_INP2` token(weight 두 벌의 상한). 2026-12-12, `docs/resnet50_optimization.md` §5.15 `INP2_ANY=2`(2026-12-15): pool을 STORE에서 하는 conv(conv0)에도 `inp2`를 켠다(conv0의 LOAD / GEMM 겹침 상한, §5.29) |
 | `EVTA_RES_SKIP` | 0 | vtalib-systolic, 시간 재기 전용(결과 틀림): 1이면 residual add를 합친 conv를 residual 없이 그냥 conv로 돌린다. residual에 드는 시간의 상한(2026-12-11) |
 | `EVTA_TIME_NO_RES_GEMM` | 0 | vtalib-systolic, 시간 재기 전용(결과 틀림): 1이면 `gRqa` 뒤 residual의 단위 행렬 GEMM과 그 앞 ALU 장벽을 뺀다(residual LOAD는 그대로)(2026-12-11) |
 | `EVTA_RQ_ACC` | 판 이름(`_rqa`이면 1), 시뮬레이터 1 | vtalib-systolic: 1이면 acc 안의 conv requantize를 ALU SHR 하나 + rq clip + `rq_acc`로(SHR / MAX / MIN 대신, 같은 값). `_rqa` 판에서만 하드웨어가 따른다(2026-12-10, [evta_alu_rqacc.md](evta_alu_rqacc.md)) |
@@ -1156,7 +1171,7 @@ sudo ./gemmprobe ident                         # 새 bitstream의 GEMM 기본 �
 | `sudo -n /bin/sh -c 'NUM_EVTA=4 /bin/sh probes.sh <bin> [...]'` | bitstream 프로브 묶음: gemmprobe, sramscan, donerace를 case마다 bitstream을 다시 올려 가며. 통과 기준은 머리말 |
 | `sudo ./run_rawtests.sh`, `run_rawtests2.sh` | ISA 비트폭 프로브 `rawtest*`. 다른 bitstream을 쓰기 전에 먼저([vta_synth_notes.md](vta_synth_notes.md) §2.4). `BIN=`으로 bitstream |
 | `sudo ./run_convvar.sh` | vtalib `convolution()` EVTA vs CPU, conv 모양 여러 개 |
-| `sudo ./run_drambench.sh [case ...]` | DRAM 처리량(2026-12-14, `drambench.cpp`): LOAD / STORE만 있는 run으로 GB/s를 잰다. case = `<종류>:<x>[x<y>[/<stride>]]:<명령 수>`를 `+`로 이음. 종류 `w` weight LOAD, `i` 입력 LOAD, `s` STORE, `r` STORE + residual, 대문자는 배경(기다리지 않음). 예: `w:2048:16`, `S:2048:480+w:2048:16`. `BIN=`, `REPS=`. RTL DMA 판(`_dma2`)만. [resnet50_optimization.md](resnet50_optimization.md) §5.24 |
+| `sudo ./run_drambench.sh [case ...]` | DRAM 처리량(2026-12-14, `drambench.cpp`): LOAD / STORE만 있는 run으로 GB/s를 잰다. case = `<종류>:<x>[x<y>[/<stride>]]:<명령 수>`를 `+`로 이음. 종류 `w` weight LOAD, `i` 입력 LOAD, `s` STORE, `r` STORE + residual, `p` / `q` = `s` / `r`을 out 반쪽을 번갈아 두 lane으로(`_s2` 판, x * y <= 2048), 대문자는 배경(기다리지 않음). 예: `w:2048:16`, `S:2048:480+w:2048:16`. `BIN=`, `REPS=`. RTL DMA 판(`_dma2`)만. [resnet50_optimization.md](resnet50_optimization.md) §5.24 `DRAMBENCH_CHK=1`: 시간 초과 때 STORE마다 DRAM에 닿은 byte 수를 낸다(2026-12-15) |
 | `sudo python3 dump_regs.py` | 시간 초과 직후 EVTA 네 HLS 블록의 AXI-lite 레지스터 |
 | `sudo python3 dump_insns.py [evta] [count]` | 멈춘 run의 fetch 레지스터와 DRAM의 명령(runtime이 쓴 것과 비교) |
 | `sudo python3 plreset.py [n]` | PS→PL reset `pl_resetn<n>` 펄스(`xlnk_reset`은 PL을 건드리지 않음) |

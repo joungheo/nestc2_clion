@@ -346,6 +346,12 @@ void VTARequant(VTACommandHandle cmd, int en, int round, int shift, int lo, int 
 void VTARequantAcc(VTACommandHandle cmd, int en) { static_cast<vta::CommandQueue*>(cmd)->SetRequantAcc(en); }
 //#### JO added (2026-12-12, "_opg")
 void VTASetOutPage(VTACommandHandle cmd, int page) { static_cast<vta::CommandQueue*>(cmd)->SetOutPage(page); }
+//#### JO added (2026-12-15, EVTA_RUN_TAIL)
+int VTATailOn(VTACommandHandle cmd) { return vta::CommandQueue::TailOn(); }
+uint32_t VTATailTake(VTACommandHandle cmd, uint64_t *info, int *from_prev) {
+  return static_cast<vta::CommandQueue*>(cmd)->TailTake(info, from_prev);
+}
+void VTATailSet(VTACommandHandle cmd, uint32_t n, uint64_t info) { static_cast<vta::CommandQueue*>(cmd)->TailSet(n, info); }
 //#### JO added (2026-12-12, "_bf")
 void VTASetBiasAdd(VTACommandHandle cmd, int en, uint32_t base) { static_cast<vta::CommandQueue*>(cmd)->SetBiasAdd(en, base); }
 //#### JO added (2026-12-11, "_sr")
@@ -394,4 +400,8 @@ void VTASetSegmentTag(VTACommandHandle cmdH, int tag) {
 
 void VTASetSegmentHook(VTACommandHandle cmdH, void (*hook)(void *ctx, int tag), void *ctx) {
   static_cast<vta::CommandQueue*>(cmdH)->SetSegmentHook(hook, ctx);
+}
+//#### JO added (2026-12-15, EVTA_INPUT_PRE): 1 = set (chained runs: the hook is called at the next wait for them)
+int VTASetPreWaitHook(VTACommandHandle cmdH, void (*hook)(void *ctx), void *ctx) {
+  return static_cast<vta::CommandQueue*>(cmdH)->SetPreWaitHook(hook, ctx);
 }

@@ -66,6 +66,9 @@ convTune.ConvolutionTune_.push_back({1, 224, 224, 16, 64, 7, 7, 16, 2, 3, 2, 8,
 //#### block's tile 32 x 29 = 928 entries (getConv0Pack). The multi4 bundles keep 1, 8, 28 (vtaSchedMulti list below)
 //convTune.ConvolutionTune_.push_back({1, 115, 112, 48, 64, 4, 1, 48, 1, 0, 1, 8, 28});
 convTune.ConvolutionTune_.push_back({1, 115, 112, 48, 64, 4, 1, 48, 1, 0, 1, 28, 28});
+//#### JO added (2026-12-15, -vta-conv0-rows=4, docs/resnet50_optimization.md §5.29): the same conv0 with 4 image rows per packed
+//#### row: 3 x 1 (taps 0 and 2) over 114 x 112 x 96; one input block's tile 31 x 29 = 899 entries
+convTune.ConvolutionTune_.push_back({1, 114, 112, 96, 64, 3, 1, 96, 1, 0, 1, 28, 28});
 //#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 8, 56
 convTune.ConvolutionTune_.push_back({1, 56, 56, 64, 64, 3, 3, 64, 1, 1, 2, 28, 28});
 convTune.ConvolutionTune_.push_back({1, 56, 56, 64, 128, 1, 1, 64, 2, 0, 2, 7,
@@ -146,6 +149,8 @@ convTune.ConvolutionTune_.push_back({1, 2, 2, 512, 512, 3, 3, 512, 1, 1, 2, 2, 2
 //#### (2026-11-22: sched_search.py found 1, 16, 112 0.02 ms faster, not taken: its input tile 17 x 112 is more than the 1024
 //#### entries VTASave getConv0Pack allows, the bundle would fall back to the zero-filled conv0)
 convTune.ConvolutionTune_.push_back({1, 113, 112, 32, 32, 2, 1, 32, 1, 0, 2, 16, 28});
+//#### JO added (2026-12-15, -vta-conv0-rows=3): the same conv0 with 3 image rows per packed row: 1 x 1 over 112 x 112 x 32
+convTune.ConvolutionTune_.push_back({1, 112, 112, 32, 32, 1, 1, 32, 1, 0, 2, 16, 28});
 //#### JO added (2026-11-09): DeiT-tiny patch embedding (16x16 / 16 over 224 x 224 x 3) over its packed input: 1x1 over
 //#### 14 x 14 x 768 -> 192; input tile 7 x 2 x 48 = 672 entries (the HLS GEMM pads it to 7 x 7: 2352, single-EVTA inp SRAM)
 // convTune.ConvolutionTune_.push_back({1, 14, 14, 768, 192, 1, 1, 768, 1, 0, 1, 7, 2});

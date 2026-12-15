@@ -381,6 +381,17 @@ class InsnQueue : public BaseQueue<VTAGenericInsn> {
   VTAGenericInsn* data() {
     return dram_buffer_.data();
   }
+  //#### JO added (2026-12-15, EVTA_RUN_TAIL, cmd_queue.h TailTake): n compute NOPs that pop a store token each, before every
+  //#### instruction of the run built so far
+  void PrependStorePops(uint32_t n) {
+    VTAGenericInsn z;
+    memset(&z, 0, sizeof(z));
+    VTAMemInsn *m = reinterpret_cast<VTAMemInsn *>(&z);
+    m->opcode = VTA_OPCODE_LOAD;
+    m->memory_type = VTA_MEM_ID_UOP;
+    m->pop_next_dep = 1;
+    dram_buffer_.insert(dram_buffer_.begin(), n, z);
+  }
   /*! \return Number of instructions. */
   uint32_t count() {
     return dram_buffer_.size();

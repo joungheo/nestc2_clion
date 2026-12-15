@@ -15,7 +15,8 @@ overlay is the single most important thing about this repo.
 Two host PCs (`ubun`, user `ubuntu`; `ubuntu2`, user `jerry`) and the board work on the same git `main`. Builds (model-compiler,
 executables, bitstreams) are not in git. **After `git pull`, read the top of [docs/recent_changes.md](docs/recent_changes.md); when a
 push needs the other side to act (rebuild model-compiler, regenerate bundles, rebuild executables, a new bitstream), add an entry at its
-top in the same commit.** Every bundle `.cpp` (`// model-compiler:` line) and executable (`NESTC_BUILD` string, printed by `run_prof.sh`)
+top in the same commit.** Keep an entry short (what changed, what the other side does, a link to the topic doc's section); the file stays one
+date-ordered list and old entries move to [docs/recent_changes_archive.md](docs/recent_changes_archive.md) (2026-12-15). Every bundle `.cpp` (`// model-compiler:` line) and executable (`NESTC_BUILD` string, printed by `run_prof.sh`)
 records the commit it was built from (2026-11-24, `docs/evta_user_manual.md` 4.4).
 
 **Forked / background Claude sessions work in this same directory (2026-12-14).** Do not create a git worktree (no
@@ -234,6 +235,19 @@ make ip && make bin                    # ~30 min; PROFILE=1 adds compute counter
 - Long jobs (bitstream builds, board runs; 2026-12-02): do not only wait for a background waiter's notification (a waiter can
   miss the end, e.g. a `pgrep -f` that matches itself). Once a job has run 1 hour 30 minutes, check it yourself every 30 minutes (log tail,
   `exit=` line, route `Intermediate Timing Summary` WNS, the processes in the container) and report; stop waiting when it has ended.
+- Incremental place and route ignores the Y219 fence (2026-12-15, `docs/resnet50_optimization.md` §5.26): `read_checkpoint -incremental` + `phys_opt_design`
+  put cells in / above the defective row although the pblock forbids it (a bitstream whose store lane hung on the board). `scripts/incr_impl.tcl` /
+  `impl_var.tcl` (systolic tree) set `PROHIBIT` on the SLICE / BRAM / DSP sites from row Y219 up and print `CHK Y219 cells <n> nets <n>`: use a result
+  (and a reference checkpoint) only when both are 0. Since 12-15 vtalib-systolic writes write QoS 0 to the store's HP ports on a single-EVTA bitstream
+  (`EVTA_AFI_WQOS`, §5.25: Resnet50Tv 10.45 -> 10.32 ms on `_sp`). The store with two lanes (`ST2=1`, `_s2`, `store_dma2.v`, vtalib `EVTA_STORE2`) works
+  (same bytes, STORE 5.33 -> 10.64 GB/s, 1.0-4.4 % at the same clock) but closes only at 378 / 544 MHz and costs 8.8k LUT: single `SYS_BIN` stays `_sp`. Since 12-15 vtalib-systolic also ends a run without waiting for its last STOREs and overlaps the next run's thread 0 weight / bias LOADs and
+  reset with them (`EVTA_RUN_TAIL`, default 1 with chained runs; `cmd_queue.h` `TailSet` / `TailTake` / `DrainTail`, the tail in every replay key; §5.27):
+  Resnet50Tv 10.32 -> 10.09 ms on `_sp`, same bytes, no hardware change. The same evening three more vtalib-systolic defaults (§5.28-5.30, same bytes, no hardware
+  change, Resnet50Tv 10.09 -> 9.84 ms = 101.6 fps, 832 GOPS, DPU S 127 %): `EVTA_INPUT_PRE` (the next image's conv0 input packed while the current
+  image's last runs run; the common main calls `VTAInputNextReady(1)`, a pre-wait hook in `cmd_queue.h` `WaitPending`; the hook must not allocate
+  VTA buffers: it runs inside `VTABufferAlloc`'s wait), `EVTA_TAP_SKIP` (the packed conv0's all-zero kernel rows get no GEMM steps), `EVTA_FC_PAIR`
+  (the EVTA fc with K2 + O2 paired steps, a quarter of the steps). model-compiler `-vta-conv0-rows=<R>` (R input rows per packed conv0 row) exists
+  but is slower (input LOAD x 1.5, CPU pack x 3): default 0.
 - Sources: [vta-hw-zcu102-single/](vta-hw-zcu102-single/) (vta-hw Xilinx flow with vtalib's 256-bit
   `hw_spec.h`, `zcu102` target in `config/`, `config/vta_config.json` = 16/16/19/18).
 - Output: `build/hardware/xilinx/vivado/<CONF>[_prof]/export/vtahw_<CONF>[_prof].{bit,bin,hwh,xsa}` plus

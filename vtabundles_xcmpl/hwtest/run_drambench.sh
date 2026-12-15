@@ -4,7 +4,8 @@
 # usage (on the board): sudo hwtest/run_drambench.sh [case ...]      a case = the specs of one run joined by "+"
 #   e.g. sudo hwtest/run_drambench.sh w:2048:16 s:2048:200 w:2048:24+s:2048:200        (default: the list below)
 #   BIN=<file in /lib/firmware> (default: the single SYS_BIN of hw/script/run_all.sh), REPS=<runs per case, default 7>
-# Needs an RTL DMA bitstream ("_dma2"); the "r" kind (STORE + residual read) a "_sr" one. Builds drambench when missing.
+# Needs an RTL DMA bitstream ("_dma2"); the "r" kind (STORE + residual read) a "_sr" one.
+# #### JO added (2026-12-15): kinds "p" / "q" = "s" / "r" with the par bit and the out halves alternating (two store lanes, "_s2"). Builds drambench when missing.
 set -u
 cd "$(dirname "$0")"
 [ "$(id -u)" = 0 ] || { echo "run with sudo"; exit 1; }

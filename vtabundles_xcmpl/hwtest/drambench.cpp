@@ -10,7 +10,9 @@
 //          i  inp LOAD (16 B entries; the bursts of an instruction alternate HP0 / HP3: one burst (x <= 256) = HP0 only)
 //          s  STORE (16 B out entries, HP1)
 //          r  STORE with the residual add (reads the same number of bytes on HP1's read channel; "_sr" bitstreams)
-//          W I S R  the same as background: count is not doubled and the run does not wait for these (no token), so the rate
+//          p q  s / r with the par bit, alternating between the out halves ("_s2" bitstreams: the store's two lanes, lane 1
+//             writing on HP3 and reading its residual on HP2; x * y <= 2048); on other bitstreams the same as s / r
+//          W I S R P Q  the same as background: count is not doubled and the run does not wait for these (no token), so the rate
 //             is that of the lower-case kinds while the background runs. The background must outlast them (give it enough
 //             instructions, <= 500); a second run (not timed) waits for what is left of it.
 // The run ends when the last LOAD has written its SRAM (l2g token) and the last STORE's write responses are back (s2g token).
@@ -101,7 +103,7 @@ int main(int argc, char **argv) {
     else if (st = 0, sscanf(argv[a], "%c:%ux%u:%u", &k, &x, &y, &n) == 4) {}
     else if (y = 1, sscanf(argv[a], "%c:%u:%u", &k, &x, &n) == 3) {}
     else { fprintf(stderr, "bad spec %s\n", argv[a]); return 2; }
-    if (!strchr("wisrWISR", k) || !x || !y || !n || x > 65535 || y > 65535) { fprintf(stderr, "bad spec %s\n", argv[a]); return 2; }
+    if (!strchr("wisrpqWISRPQ", k) || !x || !y || !n || x > 65535 || y > 65535) { fprintf(stderr, "bad spec %s\n", argv[a]); return 2; }
     s.bg = k < 'a'; k |= 0x20;
     s.kind = k; s.x = x; s.y = y; s.stride = st ? st : x; s.count = n;
     if (s.stride < s.x) { fprintf(stderr, "stride < x in %s\n", argv[a]); return 2; }
@@ -142,9 +144,16 @@ int main(int argc, char **argv) {
         const uint64_t o = off & ~4095ull;                                             // 4 KB aligned starts
         Insn m = mem(isL ? OP_LOAD : OP_STORE, s.kind == 'w' ? MEM_WGT : s.kind == 'i' ? MEM_INP : MEM_OUT,
                      (uint32_t)(((isL ? src.phy : dst.phy) + o) / eb), s.x, s.y, s.stride, 0);
-        if (s.kind == 'r') {   // r_dram [159:128], r_en [192], lo [212:205] = -128, hi [220:213] = 127, a2 [232:225], b2 [240:233]
+        //#### JO added (2026-12-15, "_s2" bitstreams, store_dma2.v): p / q = s / r with the par bit (241), the instructions
+        //#### alternating between the out halves (sram_base 0 / 2048), so the store's two lanes run them at once
+        if (s.kind == 'p' || s.kind == 'q') {
+          if (s.x * s.y > 2048) { fprintf(stderr, "p / q: x * y must be <= 2048 (one out half)\n"); return 2; }
+          m.q[0] |= (uint64_t)((i & 1) * 2048) << 9;
+          m.q[3] |= 1ull << 49;
+        }
+        if (s.kind == 'r' || s.kind == 'q') {   // r_dram [159:128], r_en [192], lo [212:205] = -128, hi [220:213] = 127, a2 [232:225], b2 [240:233]
           m.q[2] = (uint64_t)((res.phy + o) / 16);
-          m.q[3] = 1ull | 0x80ull << 13 | 0x7full << 21 | 0x80ull << 33 | 0x7full << 41;
+          m.q[3] |= 1ull | 0x80ull << 13 | 0x7full << 21 | 0x80ull << 33 | 0x7full << 41;
         }
         prog.push_back(m);
         if (s.bg) { (isL ? bgL : bgS) = true; }
@@ -176,11 +185,22 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < drain.size(); i++) for (int k = 0; k < 4; k++) w[(dOff + i) * 4 + k] = drain[i].q[k];
     __asm__ volatile("dsb sy");
 
+    if (getenv("DRAMBENCH_CHK")) memset(dst.p, 0xA5, kReg);
     std::vector<double> us;
     double drainUs = 0;
     for (int r = 0; r < reps + 1; r++) {   // the first run is a warm-up
       const double sec = runOnce((uint32_t)ins.phy, prog.size());
-      if (sec < 0) { printf("DRAMBENCH %s: TIMEOUT (pass %d run %d; reload the bitstream)\n", name.c_str(), pass, r); return 1; }
+      if (sec < 0) {
+        printf("DRAMBENCH %s: TIMEOUT (pass %d run %d; reload the bitstream)\n", name.c_str(), pass, r);
+        //#### JO added (2026-12-15): DRAMBENCH_CHK=1: which STOREs reached DRAM (dst was filled with 0xA5 before the run)
+        if (getenv("DRAMBENCH_CHK")) for (size_t i = 0; i < prog.size(); i++) {
+          if ((prog[i].q[0] & 7) != OP_STORE) continue;
+          const uint64_t o = ((prog[i].q[0] >> 25) & 0xffffffffull) * 16 - dst.phy, nb = ((prog[i].q[1] >> 16) & 0xffff) * 16;
+          uint64_t ch = 0; for (uint64_t k = 0; k < nb; k++) ch += static_cast<uint8_t *>(dst.p)[o + k] != 0xA5;
+          printf("  STORE %zu sram %u: %llu of %llu bytes written\n", i, (unsigned)((prog[i].q[0] >> 9) & 0xffff), (unsigned long long)ch, (unsigned long long)nb);
+        }
+        return 1;
+      }
       if (r) us.push_back(sec * 1e6);
       if (!drain.empty()) {
         const double d = runOnce((uint32_t)(ins.phy + dOff * sizeof(Insn)), drain.size());

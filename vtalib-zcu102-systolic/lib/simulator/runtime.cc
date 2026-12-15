@@ -1915,6 +1915,10 @@ void VTARequant(VTACommandHandle cmd, int en, int round, int shift, int lo, int 
 void VTAAluLut(VTACommandHandle cmd, int en) { static_cast<vta::CommandQueue*>(cmd)->SetAluLut(en); }
 void VTARequantAcc(VTACommandHandle cmd, int en) { static_cast<vta::CommandQueue*>(cmd)->SetRequantAcc(en); }   //#### JO (2026-12-10)
 void VTASetOutPage(VTACommandHandle cmd, int page) { static_cast<vta::CommandQueue*>(cmd)->SetOutPage(page); }   //#### JO (2026-12-12, "_opg")
+//#### JO added (2026-12-15, EVTA_RUN_TAIL): board only (zcu102/cmd_queue.h): every run ends with its store barrier here
+int VTATailOn(VTACommandHandle cmd) { return 0; }
+uint32_t VTATailTake(VTACommandHandle cmd, uint64_t *info, int *from_prev) { return 0; }
+void VTATailSet(VTACommandHandle cmd, uint32_t n, uint64_t info) {}
 void VTASetBiasAdd(VTACommandHandle cmd, int en, uint32_t base) { static_cast<vta::CommandQueue*>(cmd)->SetBiasAdd(en, base); }   //#### JO (2026-12-12, "_bf")
 void VTASetStorePool(VTACommandHandle cmd, uint32_t cfg) {   //#### JO (2026-12-13, "_sp")
   static_cast<vta::CommandQueue*>(cmd)->SetStorePool(cfg);
@@ -1981,3 +1985,4 @@ void VTACallTimeMark() {}
 void VTASetSegmentTag(VTACommandHandle cmdH, int tag) {}
 
 void VTASetSegmentHook(VTACommandHandle cmdH, void (*hook)(void *ctx, int tag), void *ctx) {}
+int VTASetPreWaitHook(VTACommandHandle cmdH, void (*hook)(void *ctx), void *ctx) { return 0; }

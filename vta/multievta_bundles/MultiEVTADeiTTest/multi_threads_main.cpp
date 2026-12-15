@@ -535,6 +535,12 @@ static void *threadMain(void *a) {
 #endif
     if (run == 1)
       t->t1 = nowMs();
+#ifdef VTA_INPUT_NEXT
+    //#### JO added (2026-12-15, EVTA_INPUT_PRE): the next run reads the same image, so its input is ready: vtalib packs the next
+    //#### conv0's first rows while this run's last EVTA runs run (not with INPUT_PIPELINE: that input is still being made)
+    if (!pl && run + 1 < t->runs)
+      VTAInputNextReady(1);
+#endif
     m.run(t->constantWeights, t->mutableWeights, t->activations);
     idx = classify(*m.config, t->mutableWeights, &conf);
     if (idx != MODEL_EXPECT) {

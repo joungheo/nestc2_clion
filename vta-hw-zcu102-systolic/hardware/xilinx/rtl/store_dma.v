@@ -81,7 +81,10 @@ module store_dma #(
   // out_mem read port
   output reg  [15:0]   out_addr,
   output reg           out_en,
-  input  wire [127:0]  out_dout
+  input  wire [127:0]  out_dout,
+  // #### JO added (2026-12-15, store_dma2.v): a pulse per instruction, when all its write bursts are answered (and its s2g
+  // token, if any, is taken)
+  output reg           insn_done
 );
   assign awsize = 3'd4; assign awburst = 2'b01; assign awcache = AXI_CACHE; assign awprot = AXI_PROT;
   assign wstrb = 16'hffff; assign bready = 1'b1; assign s2g_tdata = 8'd1;
@@ -399,15 +402,19 @@ module store_dma #(
   end endgenerate
 
   // ------------------------------------------------------------------------------------------------ B engine
+  //#### JO changed (2026-12-15): the compare modulo 2^32 (was answered >= the entry's count: wrong for the instructions in flight
+  //#### when the burst counters wrap, after 2^32 bursts since the bitstream load)
+  wire [31:0] tq_d = answered - tq[tq_rp[3:0]][31:0];
   always @(posedge clk) begin
-    if (!rstn) begin answered <= 0; tq_rp <= 0; s2g_tvalid <= 1'b0; end
+    if (!rstn) begin answered <= 0; tq_rp <= 0; s2g_tvalid <= 1'b0; insn_done <= 1'b0; end
     else begin
+      insn_done <= 1'b0;
       if (bvalid) answered <= answered + 1'b1;
       if (s2g_tvalid) begin
-        if (s2g_tready) begin s2g_tvalid <= 1'b0; tq_rp <= tq_rp + 1'b1; end
-      end else if (tq_cnt != 0 && answered >= tq[tq_rp[3:0]][31:0]) begin
+        if (s2g_tready) begin s2g_tvalid <= 1'b0; tq_rp <= tq_rp + 1'b1; insn_done <= 1'b1; end
+      end else if (tq_cnt != 0 && !tq_d[31]) begin
         if (tq[tq_rp[3:0]][32]) s2g_tvalid <= 1'b1;
-        else tq_rp <= tq_rp + 1'b1;
+        else begin tq_rp <= tq_rp + 1'b1; insn_done <= 1'b1; end
       end
     end
   end

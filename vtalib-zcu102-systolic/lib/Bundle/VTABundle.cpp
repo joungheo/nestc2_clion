@@ -219,8 +219,12 @@ struct gemmop_mxn {
   //#### JO added (2026-12-07, 32 x 32 GEMM, docs/evta_gemm_2clk.md §10.9): 1 = every step is an output pair (uop bit VTA_UOP_O2):
   //#### the n_kernel_ loop runs over kernel pairs, kernel 2i + 1's tile / weights at the same offsets in the upper acc / wgt half
   uint32_t o2_ = 0;
+  //#### JO added (2026-12-15, EVTA_TAP_SKIP): bit ky = no steps for kernel row ky (all its weights of this input block / pair
+  //#### are 0: the packed conv0's taps past the filter, gConvTapSkip); gemmop_mxn only
+  uint32_t tap_skip_ = 0;
   bool operator==(gemmop_mxn &op){
     if(tile_size_h_==op.tile_size_h_ &&
+       tap_skip_ == op.tap_skip_ &&
        wgt_pair_ == op.wgt_pair_ &&
        o2_ == op.o2_ &&
        out_kernel_factor_ == op.out_kernel_factor_ &&
@@ -312,6 +316,7 @@ static int gemmop_mxn_old(struct gemmop_mxn *ctx, VTACommandHandle cmdh) {
   VTAUopLoopBegin(cmdh, ctx->kernel_w_, 0, 1, 1);
 
   for (int dx = 0; dx < ctx->kernel_h_; dx++) {
+    if (ctx->tap_skip_ >> dx & 1) continue;   //#### JO added (2026-12-15, EVTA_TAP_SKIP)
     for (int kernelIdx = 0; kernelIdx < ctx->n_kernel_; kernelIdx++) {
       for (int inTileHIdx = 0; inTileHIdx < ctx->tile_size_h_; inTileHIdx++) {
         pushGemm(cmdh, ctx, ctx->output_base_addr_ + kernelIdx * ctx->outKF() + inTileHIdx * ctx->tile_size_w_,
@@ -337,6 +342,7 @@ int gemmop_mxn(void *param,VTACommandHandle cmdh ) {
   VTAUopLoopBegin(cmdh, ctx->kernel_w_, 0, 1, 1);
 
   for (int dx = 0; dx < ctx->kernel_h_; dx++) {
+    if (ctx->tap_skip_ >> dx & 1) continue;   //#### JO added (2026-12-15, EVTA_TAP_SKIP)
     for (int inTileHIdx = 0; inTileHIdx < ctx->tile_size_h_; inTileHIdx++) {
       for (int outTileWIdx = 0; outTileWIdx < ctx->tile_size_w_; outTileWIdx++) {
         pushGemm(cmdh, ctx, ctx->output_base_addr_ + inTileHIdx * ctx->tile_size_w_ + outTileWIdx,
@@ -1034,6 +1040,11 @@ extern "C" void VTARequantAcc(VTACommandHandle cmd, int en);   //#### JO added (
 extern "C" void VTASetStorePool(VTACommandHandle cmd, uint32_t cfg);   //#### JO added (2026-12-13, "_sp")
 extern "C" void VTASetStoreResidual(VTACommandHandle cmd, void *out, void *res, uint64_t cfg);   //#### JO added (2026-12-11, "_sr")
 extern "C" void VTASetOutPage(VTACommandHandle cmd, int page);   //#### JO added (2026-12-12, "_opg")
+//#### JO added (2026-12-15, EVTA_RUN_TAIL)
+extern "C" int VTATailOn(VTACommandHandle cmd);
+extern "C" int VTASetPreWaitHook(VTACommandHandle cmdH, void (*hook)(void *ctx), void *ctx);   //#### JO (2026-12-15, EVTA_INPUT_PRE)
+extern "C" uint32_t VTATailTake(VTACommandHandle cmd, uint64_t *info, int *from_prev);
+extern "C" void VTATailSet(VTACommandHandle cmd, uint32_t n, uint64_t info);
 extern "C" void VTASetBiasAdd(VTACommandHandle cmd, int en, uint32_t base);   //#### JO added (2026-12-12, "_bf")
 //#### JO added (2026-11-04, requantize): the requantize of conv / fc outputs on the write to out (VTARequant, GEMM / ALU rq_*)
 //#### instead of the ALU SHR / MAX / MIN (+ the rounding ADD); only on a bitstream that has it (gemm_sa sa_rmw.v, vta.cc
@@ -1775,6 +1786,33 @@ static void *biasRep4(void *bias, uint32_t KN) {
   VTABufferFlush(r.buf, 0, KN * 16);
   return r.buf;
 }
+//#### JO added (2026-12-15, EVTA_TAP_SKIP, docs/resnet50_optimization.md §5.29): per input channel block of the conv being
+//#### recorded, the kernel rows whose weights are 0 for every kernel (bit ky). The packed conv0 (constant weights) has such
+//#### rows: the taps past the 7 x 7 filter, and with 4 image rows per packed row (-vta-conv0-rows) the middle tap. Their GEMM
+//#### steps add 0, so conv_kernel leaves them out (a pair: rows that are 0 in both blocks). Set by convolution_wo_tr_impl for
+//#### the streamed conv only (its weights are the bundle's constants; a matmul's weights change between calls). EVTA_TAP_SKIP=0 off
+static thread_local std::vector<uint32_t> gConvTapSkip;
+static void convTapSkipScan(void *filterBuf, int KN, int C, int KH, int KW) {
+  static const bool on = !getenv("EVTA_TAP_SKIP") || atoi(getenv("EVTA_TAP_SKIP")) != 0;
+  gConvTapSkip.clear();
+  if (!on || KH < 2 || KH > 32)
+    return;
+  const int KB = KN / 16, CB = C / 16;
+  const int8_t *w = (const int8_t *)VTABufferGetVirtAddr(filterBuf);
+  const size_t tap = (size_t)KW * 256;
+  gConvTapSkip.assign(CB, 0);
+  for (int c = 0; c < CB; c++)
+    for (int ky = 0; ky < KH; ky++) {
+      bool zero = true;
+      for (int k = 0; zero && k < KB; k++) {
+        const int8_t *q = w + (((size_t)k * CB + c) * KH + ky) * tap;
+        for (size_t i = 0; zero && i < tap; i++)
+          zero = q[i] == 0;
+      }
+      if (zero)
+        gConvTapSkip[c] |= 1u << ky;
+    }
+}
 void conv_kernel(uint32_t sizeOutTileH,
                  uint32_t sizeOutTileW,
                  uint32_t pad_size,
@@ -2061,6 +2099,30 @@ void conv_kernel(uint32_t sizeOutTileH,
     //#### mode and the other par
     //const bool pp = ppDiv == 2 && ahead;
     const bool pp = (ppDiv == 2 || opgOn) && ahead;
+    //#### JO added (2026-12-15, EVTA_RUN_TAIL, docs/resnet50_optimization.md 5.27): the store tokens the run before left (out page
+    //#### STOREs of its last groups; cmd_queue.h TailTake) go on as this run's pending ones: those of this group's out page are
+    //#### popped below as within a run, so the next page goes on alternating (gAhead.par). tailInp: the rest is popped after
+    //#### thread 0's reset (tailPop) and the first input LOAD, moved behind thread 0's weight LOADs, waits for that pop (the
+    //#### STOREs write the DRAM it reads): thread 0's bias / weight LOADs and reset overlap the run before's last STOREs. Not
+    //#### taken in this way (all popped here, as a run's end did): a group that is not an out page one, depthwise, tokens set
+    //#### aside earlier in this same run
+    bool tailInp = false;
+    if (gAhead.nSt == 0 && VTATailOn(vtaCmdH)) {
+      uint64_t info = 0;
+      int fromPrev = 0;
+      const uint32_t tn = VTATailTake(vtaCmdH, &info, &fromPrev);
+      if (tn) {
+        gAhead.nSt = (uint32_t)(info & 3);
+        for (uint32_t i = 0; i < gAhead.nSt; i++)
+          gAhead.st[i] = {(uint32_t)(info >> (3 + 5 * i) & 15), (uint32_t)(info >> (7 + 5 * i) & 1), true, true};
+        if (fromPrev) gAhead.par = (uint32_t)(info >> 2 & 1);
+        tailInp = fromPrev && tokIn && pp && opgOn && !dw;
+        if (!tailInp) {
+          for (uint32_t k = 0; k < tn; k++) VTADepPop(vtaCmdH, 3, 2);
+          gAhead.nSt = 0;
+        }
+      }
+    }
     const uint32_t par = pp ? gAhead.par : 0;
     const uint32_t ppAcc = ppDiv == 2 ? par : 0;
     const uint32_t outOff = pp && opgOn ? par * ACC_BUFF_DEPTH : 0;
@@ -2077,6 +2139,22 @@ void conv_kernel(uint32_t sizeOutTileH,
       for (uint32_t i = nPop; i < gAhead.nSt; i++) gAhead.st[i - nPop] = gAhead.st[i];
       gAhead.nSt -= nPop;
     }
+    //#### JO added (2026-12-15, EVTA_RUN_TAIL): tailPop: after thread 0's reset the tokens left of the run before, then the
+    //#### first input LOAD's token. Only thread 0's reset token is pushed before it, and only thread 0's first weight LOAD
+    //#### pops before that input LOAD, so the input LOAD cannot take an earlier token
+    //#### tailAll (EVTA_RUN_TAIL=2; slower on the board, Resnet50Tv 10.19 against 10.09 ms: thread 0's GEMMs then wait for the
+    //#### other threads' weights): the pop after every thread's reset, and the input LOAD behind every thread's first
+    //#### weight LOADs (nVirtualThread tokens before the pop, as many pops before the input LOAD; the threads' load -> compute
+    //#### tokens all after the input LOAD): the other threads' weight LOADs and resets overlap the STOREs too. 1 (default): thread 0 only
+    static const int tailMode = getenv("EVTA_RUN_TAIL") ? atoi(getenv("EVTA_RUN_TAIL")) : 1;
+    if (gAhead.nSt == 0) tailInp = false;
+    const bool tailAll = tailInp && tailMode >= 2;
+    auto tailPop = [&] {
+      for (uint32_t i = 0; i < gAhead.nSt; i++)
+        for (uint32_t k = 0; k < gAhead.st[i].n; k++) VTADepPop(vtaCmdH, 3, 2);
+      gAhead.nSt = 0;
+      VTADepPush(vtaCmdH, 2, 1);
+    };
     if (outOff) VTASetOutPage(vtaCmdH, 1);   //#### JO added (2026-12-12, opgOn): back to 0 before the STOREs
 
     //#### JO changed (2026-11-16, EVTA_LOAD_AHEAD): the inp half alternates across the groups of a run (was: channel 0
@@ -2193,6 +2271,7 @@ void conv_kernel(uint32_t sizeOutTileH,
         if (!skipBR) pushBiasReset(vtaCmdH, idEVTA, outputSramBaseAddr, sram_offset, T, nFilterinLoop, R);
         }
         if (tokIn) VTADepPush(vtaCmdH, 2, 1);   //#### JO: tokIn (2026-11-16, EVTA_LOAD_AHEAD)
+        if (tailInp && !tailAll && threadIdx == 0) tailPop();   //#### JO added (2026-12-15, EVTA_RUN_TAIL)
         continue;
       }
       //#### JO changed (2026-12-07, O2): a reset per half
@@ -2224,7 +2303,9 @@ void conv_kernel(uint32_t sizeOutTileH,
       }   //#### JO: h (2026-12-07)
       gHalf = HalfSpec();
       if (tokIn) VTADepPush(vtaCmdH, 2, 1);   //#### JO: tokIn (2026-11-16, EVTA_LOAD_AHEAD)
+      if (tailInp && !tailAll && threadIdx == 0) tailPop();   //#### JO added (2026-12-15, EVTA_RUN_TAIL)
     }
+    if (tailAll) tailPop();   //#### JO added (2026-12-15, EVTA_RUN_TAIL)
     //#### JO added (2026-11-16): resAhead: the first residual LOADs of the run take these (later: the epilogue's tokens)
     if (resAhead && tokIn)
       for (uint32_t threadIdx = 0; threadIdx < nVirtualThread; threadIdx++)
@@ -2382,7 +2463,10 @@ void conv_kernel(uint32_t sizeOutTileH,
     //#### into the same entries (the bound of double-buffered weights)
     static const bool inp2Any = getenv("EVTA_TIME_INP2_ANY") && atoi(getenv("EVTA_TIME_INP2_ANY"));
     //const bool inp2 = inp2Env && (wgtAll || inp2Any) && !dw && !pool && !(res && res->add) && cBlocks > (k2 ? 2u : 1u);
-    const bool inp2 = inp2Env && (wgtAll || wgtAlt || inp2Any) && !dw && !pool && !(res && res->add) && cBlocks > (k2 ? 2u : 1u);   //#### JO: wgtAlt (2026-12-12)
+    //#### JO changed (2026-12-15, timing only): EVTA_TIME_INP2_ANY=2 also with a fused pool (the packed conv0, pool in the store)
+    //const bool inp2 = inp2Env && (wgtAll || wgtAlt || inp2Any) && !dw && !pool && !(res && res->add) && cBlocks > (k2 ? 2u : 1u);   //#### JO: wgtAlt (2026-12-12)
+    static const bool inp2Pool = getenv("EVTA_TIME_INP2_ANY") && atoi(getenv("EVTA_TIME_INP2_ANY")) >= 2;
+    const bool inp2 = inp2Env && (wgtAll || wgtAlt || inp2Any) && !dw && (!pool || inp2Pool) && !(res && res->add) && cBlocks > (k2 ? 2u : 1u);
     //if (inp2) VTADepPush(vtaCmdH, 2, 1);
     if (inp2 && !wChainPrev) VTADepPush(vtaCmdH, 2, 1);   //#### JO: wChainPrev (2026-12-12): the token is still out
     if (aheadLog && filterIdx == 0)   //#### JO added (2026-12-12): the weight LOAD mode
@@ -2420,6 +2504,7 @@ void conv_kernel(uint32_t sizeOutTileH,
         uint32_t weightSramBaseAddr =
             threadIdx * (WGT_MEM_ENTRY / nVirtualThread);
         VTADepPop(vtaCmdH, 2, 1);
+        const bool inpLate = tailInp && channelIdx == 0 && (threadIdx == 0 || tailAll);   //#### JO added (2026-12-15, EVTA_RUN_TAIL)
         if (resPre && channelIdx == 0)   //#### JO added (2026-11-15): the residual with the tile's first input
           resPreLoad(threadIdx);
         //#### JO added (2026-11-08, depthwise): each output block's own input block, into the thread's inp half
@@ -2437,7 +2522,9 @@ void conv_kernel(uint32_t sizeOutTileH,
                                 (fIdx >= nP ? 1u << VTA_INP_HI_BIT : 0u), 2);
           }
         } else
-        if(threadIdx==0) {
+        //#### JO changed (2026-12-15, EVTA_RUN_TAIL): inpLate: after the thread's weight LOADs, with the tail pop's token (below)
+        //if(threadIdx==0) {
+        if(threadIdx==0 && !inpLate) {
 #ifdef NESTC_EVTA_PROFILE_AUTOTUNE
           f15 ++;
 #endif
@@ -2488,6 +2575,19 @@ void conv_kernel(uint32_t sizeOutTileH,
           wLoad(filter_offset, 2 * KH * KW, KH * KW * cBlocks, weightSramBaseAddr);   //#### JO: wLoad (2026-12-07)
         else
           wLoad(filter_offset, KH * KW, KH * KW * cBlocks, weightSramBaseAddr);   //#### JO: wLoad (2026-12-07)
+        const bool lateAll = tailAll && channelIdx == 0;   // the input LOAD after the last thread's weights, then every token
+        if (inpLate && (!lateAll || threadIdx == nVirtualThread - 1)) {   //#### JO added (2026-12-15, EVTA_RUN_TAIL): the first input LOAD, after the STOREs of the run before
+          VTADepPop(vtaCmdH, 2, 1);
+          loadBuffer2D(vtaCmdH, vta_input_buf, src_offset, x_size, y_size, inputWStride, x_pad_before, y_pad_before,
+                       resizedInTileW - x_pad_before - x_size, resizedInTileH - y_pad_before - y_size, inputSramBaseAddr, 2);
+          if (pr)
+            loadBuffer2D(vtaCmdH, vta_input_buf, src_offset + inputHStride * inputWStride, x_size, y_size, inputWStride,
+                         x_pad_before, y_pad_before, resizedInTileW - x_pad_before - x_size,
+                         resizedInTileH - y_pad_before - y_size, inputSramBaseAddr | (1u << VTA_INP_HI_BIT), 2);
+        }
+        if (lateAll) {
+          for (uint32_t t = 0; threadIdx == nVirtualThread - 1 && t < nVirtualThread; t++) VTADepPush(vtaCmdH, 1, 2);
+        } else
         VTADepPush(vtaCmdH, 1, 2);
       }
       //#### JO added (2026-11-16, EVTA_LOAD_AHEAD): the residual after the first input, once the epilogue before has read
@@ -2529,6 +2629,12 @@ void conv_kernel(uint32_t sizeOutTileH,
         } else if (wgtQ > 1) {   //#### JO added (2026-11-30, EVTA_WGT_CHUNK): [kernel][wgtQ channels]
           gemm_ctx.weight_base_addr_ = weightSramBaseAddr + wHalf(channelIdx) + channelIdx % wgtQ;   //#### JO: wHalf (the slot, 2026-12-12)
           gemm_ctx.wgt_kernel_factor_ = wgtQ;
+        }
+        //#### JO added (2026-12-15, EVTA_TAP_SKIP): kernel rows that are 0 in this block (in both blocks of a pair); never all rows
+        if (KH > 1 && !dw && channelIdx < gConvTapSkip.size()) {
+          uint32_t m = gConvTapSkip[channelIdx];
+          if (pr) m &= channelIdx + 1 < gConvTapSkip.size() ? gConvTapSkip[channelIdx + 1] : 0;
+          if (m != (1u << KH) - 1) gemm_ctx.tap_skip_ = m;
         }
         if (pr) {   //#### JO added (2026-12-07): paired steps
           gemm_ctx.wgt_pair_ = k2Each ? KH * KW : 1;
@@ -3086,6 +3192,22 @@ void conv_kernel(uint32_t sizeOutTileH,
       }
     }
     //#### JO added (2026-12-12, EVTA_ST_PP): the run's end (or a closed group): every store token back as before
+    //#### JO changed (2026-12-15, EVTA_RUN_TAIL): a run's last out page group leaves them to the next run (VTATailSet: counts,
+    //#### pages and the next page; taken at the next group's start above, also if that group is still in this run)
+    static const int stNoWaitT = getenv("EVTA_TIME_STORE_NOWAIT") ? atoi(getenv("EVTA_TIME_STORE_NOWAIT")) : 0;
+    bool tailKeep = closeOut && ahead && pp && opgOn && !stNoWaitT && gAhead.nSt > 0 && VTATailOn(vtaCmdH);
+    for (uint32_t i = 0; tailKeep && i < gAhead.nSt; i++)
+      tailKeep = gAhead.st[i].pp && gAhead.st[i].opg && gAhead.st[i].n < 16;
+    if (tailKeep) {
+      uint64_t info = gAhead.nSt | (uint64_t)((gAhead.par ^ 1) & 1) << 2;
+      uint32_t tn = 0;
+      for (uint32_t i = 0; i < gAhead.nSt; i++) {
+        info |= (uint64_t)(gAhead.st[i].n | (gAhead.st[i].par & 1) << 4) << (3 + 5 * i);
+        tn += gAhead.st[i].n;
+      }
+      VTATailSet(vtaCmdH, tn, info);
+      gAhead.nSt = 0;
+    } else
     if (closeOut) {
       for (uint32_t i = 0; i < gAhead.nSt; i++)
         for (uint32_t k = 0; k < gAhead.st[i].n; k++) VTADepPop(vtaCmdH, 3, 2);
@@ -4923,8 +5045,68 @@ struct InputStream {
   const int8_t *lut;
   int KH, KW, stride, pad, CO, padEnd;
   bool i8;   //#### JO added (2026-11-25): input holds int8 bytes (VTASetInputInt8)
+  //#### JO added (2026-12-15, EVTA_INPUT_PRE): the buffer the rows are written to and the conv LOADs from (buf, or vtalib's
+  //#### second buffer when its first rows were packed ahead), the rows the conv's first run reads
+  void *wr;
+  int first;
+  int rowsPer;   //#### JO added (2026-12-15, -vta-conv0-rows): image rows per packed row (0 = stride)
 };
 static thread_local InputStream gInputStream = {nullptr};
+
+//#### JO added (2026-12-15, EVTA_INPUT_PRE, docs/resnet50_optimization.md §5.28): the first conv0 tile row of the next image packed
+//#### while this image's last runs run. A replayed conv0's first run could only start after the CPU had packed its rows (135 us
+//#### for Resnet50Tv), with the EVTA idle. A main that has the next image ready says so (VTAInputNextReady, per inference);
+//#### the wait for this image's chained runs (cmd_queue.h pre-wait hook, the first WaitPending after the conv0 call) then packs
+//#### those rows first. They go into the buffer this image's conv0 does not read: the bundle's buffer and one of vtalib's
+//#### alternate between images (a replay variant per buffer), since the EVTA may still read this image's rows. The buffer
+//#### written is free: the image before read it, and a wait (the hook's) came after that conv0 call. The next
+//#### preprocess_conv0pack_stream takes the rows when its source, arguments and buffer are the ones packed for, else it packs
+//#### from row 0 into the bundle's buffer as before. EVTA_INPUT_PRE=0 off, 1 = only the first run's rows, 2 (default) = all rows
+//#### (MobileNetV2Tf: the pack between conv0 runs is slower than the runs, 4.88 -> 4.71 ms; Resnet50Tv 9.97 -> 9.98 ms).
+struct InputPre {
+  InputStream last;        // the last streamed conv0 (last.buf: the bundle's buffer, last.wr: the one it read)
+  void *alt;               // vtalib's buffer
+  size_t altBytes;
+  bool waited;             // a wait for the chained runs came after that conv0 call (last.wr is free after it)
+  bool otherFree;          // the buffer other than last.wr is free (never used, or waited when it was replaced)
+  bool nextReady;          // VTAInputNextReady
+  const void *nextSrc;
+  InputStream pre;         // rows 0 .. pre.done - 1 of nextSrc are in pre.wr
+  void *cmd;
+};
+static thread_local InputPre gInputPre = {};
+static int inputPreMode() {
+  static const int m = getenv("EVTA_INPUT_PRE") ? atoi(getenv("EVTA_INPUT_PRE")) : 2;
+  return m;
+}
+static bool inputPreLog() {
+  static const bool on = getenv("EVTA_INPUT_PRE_LOG") && atoi(getenv("EVTA_INPUT_PRE_LOG")) > 0;
+  return on;
+}
+static void inputStreamTo(InputStream *s, int rows);
+static void inputPreHook(void *) {
+  InputPre &p = gInputPre;
+  p.waited = true;
+  p.cmd = nullptr;
+  if (!p.nextReady || !p.otherFree || !p.last.buf || p.last.first <= 0)
+    return;
+  p.nextReady = false;
+  //#### vtalib's buffer is made by the conv0 call (this hook may run inside VTABufferAlloc, which holds the pool's mutex)
+  const size_t bytes = (size_t)p.last.N * p.last.CB * p.last.rows * p.last.W2 * 16;
+  if (!p.alt || p.altBytes != bytes)
+    return;   // none, or another streamed conv0 shape in this thread: not handled
+  p.pre = p.last;
+  p.pre.wr = p.last.wr == p.last.buf ? p.alt : p.last.buf;
+  p.pre.done = 0;
+  p.pre.input = (const float *)(p.nextSrc ? p.nextSrc : p.last.input);
+  inputStreamTo(&p.pre, inputPreMode() >= 2 ? -1 : p.last.first);
+  if (inputPreLog())
+    fprintf(stderr, "EVTA_INPUT_PRE packed rows %d of %d into %s\n", p.pre.done, p.pre.rows, p.pre.wr == p.alt ? "alt" : "buf");
+}
+void VTAInputNextReady(int ready, const void *src) {
+  gInputPre.nextReady = ready && inputPreMode() > 0;
+  gInputPre.nextSrc = src;
+}
 
 //#### JO added (2026-11-25): int8 input (VTABundle.h). gInputQ: the first call's quantize (the copies of a model are the
 //#### same); gInputI8: this thread's int8 input description (nullptr = float)
@@ -5003,16 +5185,16 @@ static void inputStreamTo(InputStream *s, int rows) {
   const bool tm = inputStreamTimeOn();
   const double t0 = tm ? inputStreamNow() : 0;
   if (s->i8)
-    preprocess_conv0pack_rows_i8((const int8_t *)s->input, (int8_t *)VTABufferGetVirtAddr(s->buf), s->N, s->H, s->W,
-                                 s->C, s->nchw, s->KH, s->KW, s->stride, s->pad, s->CO, s->done, rows, s->padEnd);
+    preprocess_conv0pack_rows_i8((const int8_t *)s->input, (int8_t *)VTABufferGetVirtAddr(s->wr), s->N, s->H, s->W,
+                                 s->C, s->nchw, s->KH, s->KW, s->stride, s->pad, s->CO, s->done, rows, s->padEnd, s->rowsPer);
   else
-    preprocess_conv0pack_rows(s->input, (int8_t *)VTABufferGetVirtAddr(s->buf), s->N, s->H, s->W, s->C, s->nchw,
+    preprocess_conv0pack_rows(s->input, (int8_t *)VTABufferGetVirtAddr(s->wr), s->N, s->H, s->W, s->C, s->nchw,
                               s->scale, s->offset, s->lut, s->KH, s->KW, s->stride, s->pad, s->CO, s->done, rows,
-                              s->padEnd);
+                              s->padEnd, s->rowsPer);
   const double t1 = tm ? inputStreamNow() : 0;
   const size_t rowBytes = (size_t)s->W2 * 16;
   for (int b = 0; b < s->N * s->CB; b++)
-    VTABufferFlush(s->buf, ((size_t)b * s->rows + s->done) * rowBytes, (size_t)(rows - s->done) * rowBytes);
+    VTABufferFlush(s->wr, ((size_t)b * s->rows + s->done) * rowBytes, (size_t)(rows - s->done) * rowBytes);
   if (tm) {
     gInputStreamPackMs += t1 - t0;
     gInputStreamFlushMs += inputStreamNow() - t1;
@@ -5020,7 +5202,12 @@ static void inputStreamTo(InputStream *s, int rows) {
   }
   s->done = rows;
 }
-static void inputStreamHook(void *ctx, int tag) { inputStreamTo(static_cast<InputStream *>(ctx), tag); }
+static void inputStreamHook(void *ctx, int tag) {
+  InputStream *s = static_cast<InputStream *>(ctx);
+  if (!s->first)
+    s->first = tag;   //#### JO added (2026-12-15, EVTA_INPUT_PRE): the first run's rows
+  inputStreamTo(s, tag);
+}
 static void inputStreamEnd(InputStream *s) {
   inputStreamTo(s, -1);
   if (inputStreamTimeOn()) {
@@ -5035,7 +5222,7 @@ static void inputStreamEnd(InputStream *s) {
 //#### JO changed (2026-11-07): + padEnd (VTABundle.h)
 void preprocess_conv0pack_stream(const float *input, void *buf, int N, int H, int W, int C, int nchw, float scale,
                                  int32_t offset, const int8_t *lut, int KH, int KW, int stride, int pad, int CO,
-                                 int padEnd) {
+                                 int padEnd, int rowsPer) {
   if (gInputStream.buf)
     inputStreamEnd(&gInputStream);  // one that no conv read
   static int on = -1;
@@ -5043,7 +5230,10 @@ void preprocess_conv0pack_stream(const float *input, void *buf, int N, int H, in
     const char *e = getenv("EVTA_INPUT_STREAM");
     on = !e || atoi(e) != 0;
   }
-  const int KH2 = (KH + stride - 1) / stride, pe = padEnd < 0 ? pad : padEnd;
+  //#### JO changed (2026-12-15, -vta-conv0-rows): the packed conv's kernel height with rowsPer image rows per packed row
+  // const int KH2 = (KH + stride - 1) / stride, pe = padEnd < 0 ? pad : padEnd;
+  const int RP = rowsPer > 0 ? rowsPer : stride, pe = padEnd < 0 ? pad : padEnd;
+  const int KH2 = ((KH + RP - 1) / RP - 1) * (RP >= KH ? 1 : RP / stride) + 1;
   //#### JO added (2026-11-25): record the quantize (VTAInputQuantize), check an int8 input against it
   const VTAInputInt8 q = {N, H, W, C, nchw, scale, offset, inputLutHash(lut, C)};
   {
@@ -5068,7 +5258,20 @@ void preprocess_conv0pack_stream(const float *input, void *buf, int N, int H, in
   //#### JO changed (2026-11-25): the int8 bytes from VTASetInputInt8's data when given
   const float *src = i8 && gInputI8Data ? reinterpret_cast<const float *>(gInputI8Data) : input;
   gInputStream = {buf, (H + pad + pe - KH) / stride + KH2, 0, (W + pad + pe - KW) / stride + 1, CO / 16,
-                  src, N, H, W, C, nchw, scale, offset, lut, KH, KW, stride, pad, CO, padEnd, i8};
+                  src, N, H, W, C, nchw, scale, offset, lut, KH, KW, stride, pad, CO, padEnd, i8, buf, 0, rowsPer};
+  //#### JO added (2026-12-15, EVTA_INPUT_PRE): the rows packed ahead for this call (same source, arguments and buffer)
+  {
+    InputPre &p = gInputPre;
+    const InputStream &a = p.pre, &b = gInputStream;
+    if (on && N == 1 && a.done > 0 && a.buf == b.buf && a.input == b.input && a.rows == b.rows && a.W2 == b.W2 && a.CB == b.CB &&
+        a.N == b.N && a.H == b.H && a.W == b.W && a.C == b.C && a.nchw == b.nchw && a.scale == b.scale && a.offset == b.offset &&
+        a.lut == b.lut && a.KH == b.KH && a.KW == b.KW && a.stride == b.stride && a.pad == b.pad && a.CO == b.CO &&
+        a.padEnd == b.padEnd && a.i8 == b.i8 && a.rowsPer == b.rowsPer) {
+      gInputStream.wr = a.wr;
+      gInputStream.done = a.done;
+    }
+    p.pre.done = 0;
+  }
   if (!on || N != 1)
     inputStreamEnd(&gInputStream);
 }
@@ -5200,6 +5403,9 @@ static int convolution_wo_tr_impl(int8_t* input, int8_t *kernel, int32_t *bias, 
   //#### JO added (2026-11-05): input written while this call runs (InputStream): one run per tile row
   InputStream *ins = gInputStream.buf && gInputStream.buf == (void *)input && N == 1 ? &gInputStream : nullptr;
   const bool stream = ins != nullptr;
+  //#### JO added (2026-12-15, EVTA_INPUT_PRE): the rows are in vtalib's second buffer when they were packed ahead
+  if (ins && ins->wr != (void *)input)
+    input = (int8_t *)ins->wr;
   auto streamRows = [&](uint32_t tileHIdx, uint32_t tileH) {
     int o1 = std::min<int>(out_h, (tileHIdx + 1) * tileH);
     return std::min(H, (o1 - 1) * stride_size + KH - pad_size);
@@ -5263,6 +5469,20 @@ static int convolution_wo_tr_impl(int8_t* input, int8_t *kernel, int32_t *bias, 
                              : VTAReplayBegin(vtaCmdH, replayKey, sizeof(replayKey), replayBufs, 7);
   if (stream) {
     VTASetSegmentHook(vtaCmdH, nullptr, nullptr);
+    //#### JO added (2026-12-15, EVTA_INPUT_PRE): this call's stream for the next image's rows ahead (inputPreHook)
+    if (replayed && inputPreMode() > 0) {
+      InputPre &p = gInputPre;
+      // the buffer this call did not read: free after a wait since the last call, or if it was the free one then too
+      p.otherFree = !p.last.buf || p.waited || (ins->wr == p.last.wr && p.otherFree);
+      p.last = *ins;
+      p.waited = false;
+      p.cmd = VTASetPreWaitHook(vtaCmdH, inputPreHook, nullptr) ? vtaCmdH : nullptr;
+      if (p.cmd && p.nextReady && !p.alt) {   // vtalib's second buffer (not in the hook: see there)
+        p.altBytes = (size_t)ins->N * ins->CB * ins->rows * ins->W2 * 16;
+        p.alt = VTABufferAlloc(p.altBytes);
+        memset(VTABufferGetVirtAddr(p.alt), 0, p.altBytes);
+      }
+    }
     inputStreamEnd(ins);  // the rows a replay wrote; all of them before a recording
   }
   if (replayed) {
@@ -5270,6 +5490,12 @@ static int convolution_wo_tr_impl(int8_t* input, int8_t *kernel, int32_t *bias, 
       dumpConvOutput(dumpBuf, dumpBytes);
     return 0;
   }
+  //#### JO added (2026-12-15, EVTA_TAP_SKIP): the streamed conv0's all-zero kernel rows, for this recording's conv_kernel calls
+  struct TapSkipScope {
+    ~TapSkipScope() { gConvTapSkip.clear(); }
+  } tapSkipScope;
+  if (stream && !dw)
+    convTapSkipScan(kernel, KN, C, KH, KW);
   //#### JO added (2026-12-11, docs/resnet50_optimization.md §5.13, "_sr"): storeRes: the conv's STOREs into output add the residual in
   //#### the store module (VTASetStoreResidual, until this call returns); the conv itself is the plain one (res nullptr from here)
   struct StoreResScope {
@@ -6768,6 +6994,114 @@ static void fc_evta_core(const FcEvtaBuffers &b, uint32_t CIN, uint32_t NB, uint
   VTASynchronize(cmdh, 1 << 31);
 }
 
+//#### JO added (2026-12-15, EVTA_FC_PAIR, docs/resnet50_optimization.md §5.30): the fc with the 32 x 32 GEMM's paired steps. A
+//#### plain fc step uses one 16 x 16 weight block, and every step has another one, which the weight-stationary array has to
+//#### fill first: Resnet50's 8,064 steps made the run 0.31 ms although the multiplies are 14 us (measured: 15 ns a step). One
+//#### paired step (VTAUopPushO2 with the input pair) takes two input blocks (the lower / upper half of an inp entry) and two
+//#### output blocks (the same entry of the lower / upper acc half): 4 blocks per fill, a quarter of the steps.
+//####   input: b.in holds the even blocks, then the odd ones (the CPU copy): inp entry e = blocks 2e (lower), 2e + 1 (upper)
+//####   chunk (n output blocks from o0, lo = ceil(n / 2), hi = n - lo): blocks o0 .. o0 + lo - 1 in the lower acc / wgt half,
+//####     o0 + lo .. in the upper half at the same entries; weights [block][CIN] as in DRAM, so the pair's second input block
+//####     is the next entry. hi output-pair steps per input pair, then a plain input-pair step when n is odd
+//####   acc / out entry of a block: its position among the lower (upper) blocks of all chunks; the STOREs write the lower
+//####     positions, then the upper ones, into b.out (fcPairPos: where block o is; the CPU copy puts them back)
+//#### Needs "_k2" + "_o2", the requantize on the GEMM write, an even CIN <= 512. EVTA_FC_PAIR=0: the plain steps
+static bool fcPairOn(uint32_t CIN) {
+  static const bool env = !getenv("EVTA_FC_PAIR") || atoi(getenv("EVTA_FC_PAIR")) != 0;
+  return env && evtaK2() && evtaO2() && evtaRequant() && CIN >= 2 && CIN % 2 == 0 && CIN <= 512 && ACC_BUFF_DEPTH >= 4096;
+}
+// chunks of up to 2 * (512 / CIN) output blocks; pos[o] = b.out entry of block o; returns the lower blocks in all
+static uint32_t fcPairPos(uint32_t CIN, uint32_t NB, std::vector<uint32_t> *pos) {
+  const uint32_t g = 2 * (512 / CIN);
+  uint32_t nLo = 0;
+  for (uint32_t o0 = 0; o0 < NB; o0 += g)
+    nLo += (std::min(g, NB - o0) + 1) / 2;
+  if (pos) {
+    pos->assign(NB, 0);
+    uint32_t pl = 0, ph = nLo;
+    for (uint32_t o0 = 0; o0 < NB; o0 += g) {
+      const uint32_t n = std::min(g, NB - o0), lo = (n + 1) / 2;
+      for (uint32_t i = 0; i < n; i++)
+        (*pos)[o0 + i] = i < lo ? pl++ : ph++;
+    }
+  }
+  return nLo;
+}
+struct FcPairGemmContext {
+  uint32_t acc_, wgt_, hi_, lo_, cin_;
+  bool operator==(FcPairGemmContext &op) {
+    return acc_ == op.acc_ && wgt_ == op.wgt_ && hi_ == op.hi_ && lo_ == op.lo_ && cin_ == op.cin_;
+  }
+};
+static int gemm_fc_pair(void *param, VTACommandHandle cmdh) {
+  FcPairGemmContext *p = (FcPairGemmContext *)(param);
+  VTAUopLoopBegin(cmdh, p->cin_ / 2, 0, 1, 2);
+  for (uint32_t i = 0; i < p->hi_; i++)
+    VTAUopPushO2(cmdh, p->acc_ + i, 0, p->wgt_ + i * p->cin_, p->wgt_ + i * p->cin_ + 1, 1);
+  if (p->lo_ > p->hi_)
+    VTAUopPushK2(cmdh, p->acc_ + p->hi_, 0, p->wgt_ + p->hi_ * p->cin_, p->wgt_ + p->hi_ * p->cin_ + 1);
+  VTAUopLoopEnd(cmdh);
+  return 0;
+}
+struct FcPairUopHandle {
+  FcPairGemmContext ctx;
+  void *uopHandle[2];
+  FcPairUopHandle() { uopHandle[0] = nullptr; }
+};
+static std::vector<FcPairUopHandle *> vFcPairUopHandle[4];
+static void fc_evta_core_pair(const FcEvtaBuffers &b, uint32_t CIN, uint32_t NB, int shift, VTACommandHandle cmdh,
+                              uint32_t idEVTA) {
+  const uint32_t WGT_HALF = 1024 / 2, ACC_HI = 2048, WGT_HI = 1024;
+  const uint32_t g = 2 * (512 / CIN), nLo = fcPairPos(CIN, NB, nullptr), nHi = NB - nLo;
+  VTASetDebugMode(cmdh, 0);
+  // the bias of the lower / upper blocks of each chunk (compute stage, before the GEMMs)
+  for (uint32_t o0 = 0, pl = 0; o0 < NB; o0 += g) {
+    const uint32_t n = std::min(g, NB - o0), lo = (n + 1) / 2, hi = n - lo;
+    VTALoadBuffer2D(cmdh, b.bias, o0, lo, 1, lo, 0, 0, 0, 0, pl, 3);
+    if (hi) VTALoadBuffer2D(cmdh, b.bias, o0 + lo, hi, 1, hi, 0, 0, 0, 0, ACC_HI + pl, 3);
+    pl += lo;
+  }
+  VTADepPush(cmdh, 2, 1);
+  VTADepPush(cmdh, 2, 1);
+  VTARequant(cmdh, 1, shift > 0 ? 2 : 0, shift > 0 ? shift : 0, -128, 127);
+  uint32_t ch = 0, pl = 0;
+  for (uint32_t o0 = 0; o0 < NB; o0 += g, ch++) {
+    const uint32_t n = std::min(g, NB - o0), lo = (n + 1) / 2, hi = n - lo, wb = (ch % 2) * WGT_HALF;
+    VTADepPop(cmdh, 2, 1);
+    if (ch == 0) {
+      VTALoadBuffer2D(cmdh, b.in, 0, CIN / 2, 1, CIN / 2, 0, 0, 0, 0, 0, 2);
+      VTALoadBuffer2D(cmdh, b.in, CIN / 2, CIN / 2, 1, CIN / 2, 0, 0, 0, 0, 1u << VTA_INP_HI_BIT, 2);
+    }
+    VTALoadBuffer2D(cmdh, b.wgt, o0 * CIN, lo * CIN, 1, lo * CIN, 0, 0, 0, 0, wb, 1);
+    if (hi) VTALoadBuffer2D(cmdh, b.wgt, (o0 + lo) * CIN, hi * CIN, 1, hi * CIN, 0, 0, 0, 0, WGT_HI + wb, 1);
+    VTADepPush(cmdh, 1, 2);
+    VTADepPop(cmdh, 1, 2);
+    FcPairGemmContext ctx = {pl, wb, hi, lo, CIN};
+    void **h = nullptr;
+    for (auto u : vFcPairUopHandle[idEVTA])
+      if (u->ctx == ctx) { h = u->uopHandle; break; }
+    if (!h) {
+      auto u = new FcPairUopHandle();
+      u->ctx = ctx;
+      h = u->uopHandle;
+      vFcPairUopHandle[idEVTA].push_back(u);
+    }
+    VTAPushGEMMOp(cmdh, h, &gemm_fc_pair, &ctx, 0);
+    VTADepPush(cmdh, 2, 1);
+    pl += lo;
+  }
+  VTADepPop(cmdh, 2, 1);
+  VTADepPop(cmdh, 2, 1);
+  VTARequant(cmdh, 0, 0, 0, 0, 0);
+  VTADepPush(cmdh, 2, 3);
+  VTADepPop(cmdh, 2, 3);
+  VTAStoreBuffer2D(cmdh, 0, 4, b.out, 0, nLo, 1, nLo);
+  if (nHi) VTAStoreBuffer2D(cmdh, ACC_HI, 4, b.out, nLo, nHi, 1, nHi);
+  VTADepPush(cmdh, 3, 2);
+  VTADepPop(cmdh, 3, 2);
+  VTASynchronize(cmdh, 1 << 31);
+}
+
 //#### EVTA_FC_PROBE=1 (bring-up): a permutation weight (output j = input j % IN) and distinct inputs, shift 0, no bias:
 //#### the output tells which input the EVTA added for each output
 static void fc_evta_probe(uint32_t IN, uint32_t OUT, VTACommandHandle cmdh, uint32_t idEVTA) {
@@ -7013,17 +7347,40 @@ int fullyconnected_evta_packed(int8_t *input, void *wgt, void *bias, int8_t *out
       b = it->second;
     }
   }
-  memcpy(VTABufferGetVirtAddr(b.in), input, IN);
+  //#### JO changed (2026-12-15, EVTA_FC_PAIR): paired steps: the even input blocks first, the output blocks put back (fcPairPos)
+  const bool pair = fcPairOn(CIN);
+  // memcpy(VTABufferGetVirtAddr(b.in), input, IN);
+  if (pair) {
+    int8_t *d = (int8_t *)VTABufferGetVirtAddr(b.in);
+    for (uint32_t e = 0; e < CIN / 2; e++) {
+      memcpy(d + (size_t)e * 16, input + (size_t)e * 32, 16);
+      memcpy(d + (size_t)(CIN / 2 + e) * 16, input + (size_t)e * 32 + 16, 16);
+    }
+  } else
+    memcpy(VTABufferGetVirtAddr(b.in), input, IN);
   VTABufferFlush(b.in, 0, IN);
   //#### JO added (2026-11-02): replay (cmd_queue.h ReplayBegin)
-  int32_t replayKey[] = {4, (int32_t)CIN, (int32_t)NB, (int32_t)gEven, (int32_t)nChunks, shift, (int32_t)idEVTA};
+  int32_t replayKey[] = {4, (int32_t)CIN, (int32_t)NB, (int32_t)gEven, (int32_t)nChunks, shift, (int32_t)idEVTA, (int32_t)pair};
   void *replayBufs[] = {b.wgt, b.bias, b.in, b.out};
   if (!VTAReplayBegin(vtaCmdH, replayKey, sizeof(replayKey), replayBufs, 4)) {
+    if (pair)
+      fc_evta_core_pair(b, CIN, NB, shift, (VTACommandHandle)vtaCmdH, idEVTA);
+    else
     fc_evta_core(b, CIN, NB, gEven, nChunks, shift, (VTACommandHandle)vtaCmdH, idEVTA);
     VTAReplayEnd(vtaCmdH, 1);
   }
   VTABufferInvalidate(b.out, 0, (size_t)NB * 16);
-  memcpy(output, VTABufferGetVirtAddr(b.out), OUT);
+  // memcpy(output, VTABufferGetVirtAddr(b.out), OUT);
+  if (pair) {
+    static thread_local std::map<uint64_t, std::vector<uint32_t>> posOf;
+    std::vector<uint32_t> &pos = posOf[(uint64_t)CIN << 32 | NB];
+    if (pos.empty())
+      fcPairPos(CIN, NB, &pos);
+    const int8_t *o = (const int8_t *)VTABufferGetVirtAddr(b.out);
+    for (uint32_t k = 0; k < NB; k++)
+      memcpy(output + (size_t)k * 16, o + (size_t)pos[k] * 16, std::min<size_t>(16, OUT - (size_t)k * 16));
+  } else
+    memcpy(output, VTABufferGetVirtAddr(b.out), OUT);
 
   const char *e = getenv("EVTA_RES_CHECK");
   if (e && atoi(e) > 0) {

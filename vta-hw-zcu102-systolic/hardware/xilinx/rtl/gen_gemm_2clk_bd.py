@@ -52,7 +52,7 @@ module gemm_2clk_bd #(
   parameter OPG = 0,                     // O2: two out pages (2026-12-12): out halves 2 x 2^(DW-1) deep, gemm_sa's page in address bit DW-1
   parameter BF = 0                       // O2: bias fold (2026-12-12): GEMM bias_add / bias_base (gemm_2clka BF)
 ) (
-  (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_uop:m_done:s_g2l:m_g2l:s_g2s:m_g2s:hls_acc_a:hls_acc_b:hls_out:hls_uop:ld_inp:st_out, ASSOCIATED_RESET rstn" *)
+  (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_uop:m_done:s_g2l:m_g2l:s_g2s:m_g2s:hls_acc_a:hls_acc_b:hls_out:hls_uop:ld_inp:st_out:st_out1, ASSOCIATED_RESET rstn" *)
   input  wire                 clk,
   (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF mem_acc_a:mem_acc_b:mem_out:mem_inp''' + ''.join(f':mem_wgt{j}' for j in range(N)) + '''" *)
   input  wire                 clk_f,
@@ -80,6 +80,7 @@ L += bram('mem_acc_a', 'Master', 512, 2) + bram('mem_acc_b', 'Master', 512, 2) +
 L += bram('mem_inp', 'Master', 128, 2)
 L += bram('ld_inp', 'Slave', 128)
 L += bram('st_out', 'Slave', 128)
+L += bram('st_out1', 'Slave', 128)   #### JO added (2026-12-15): the store's lane 1 (store_dma2.v): half 1 only
 for j in range(N): L += bram(f'mem_wgt{j}', 'Master', 128, 2)
 L[-1] = L[-1].rstrip(',')
 L.append(');')
@@ -177,17 +178,22 @@ body = '''
     reg [127:0] s0r, s0q, s1r, s1q;
     reg sh1, sh2;
     wire [OA-1:0] sra = OPG ? {st_out_addr[DW+4], st_out_addr[DW+2:4]} : st_out_addr[DW+2:4];   // #### JO (2026-12-12, OPG)
+    //#### JO added (2026-12-15, docs/resnet50_optimization.md §5.26, store_dma2.v): half 1 is read at st_out1's address in the cycles
+    //#### the store's lane 1 reads (st_out1_en), else at st_out's as before; st_out1 gets half 1's entry. store_dma2 never lets
+    //#### lane 0 read half 1 while lane 1 reads. st_out1 not connected (one lane): st_out1_en 0.
+    wire [OA-1:0] sra1 = !st_out1_en ? sra : OPG ? {st_out1_addr[DW+4], st_out1_addr[DW+2:4]} : st_out1_addr[DW+2:4];
     always @(posedge clk) begin
       s0r <= om0[sra]; s0q <= s0r;
-      s1r <= om1[sra]; s1q <= s1r;
+      s1r <= om1[sra1]; s1q <= s1r;
       sh1 <= st_out_addr[DW+3]; sh2 <= sh1;
     end
     assign st_out_dout = sh2 ? s1q : s0q;
+    assign st_out1_dout = s1q;
   end else begin : gbd
     assign mem_acc_a_din = aa_din; assign aa_dout = mem_acc_a_dout;
     assign mem_acc_b_din = ab_din; assign ab_dout = mem_acc_b_dout;
     assign mem_out_din = oa_din;
-    assign st_out_dout = 128'd0;
+    assign st_out_dout = 128'd0; assign st_out1_dout = 128'd0;
   end
   //#### JO added (2026-12-07, K2): the inp memory, two halves written on clk (load), read together on clk_f (latency 2)
   if (K2) begin : gk2
@@ -228,7 +234,7 @@ body = '''
     .acc_b_en(ab_en), .acc_b_we(ab_we), .acc_b_addr(ab_addr), .acc_b_din(mem_acc_b_din), .acc_b_dout(mem_acc_b_dout),
     .out_a_en(oa_en), .out_a_we(oa_we), .out_a_addr(oa_addr), .out_a_din(mem_out_din));
   assign inp_d = 256'd0;
-  assign st_out_dout = 128'd0;
+  assign st_out_dout = 128'd0; assign st_out1_dout = 128'd0;
   end endgenerate
   assign m_g2l_tdata  = 8'd1;
   assign m_g2s_tdata  = 8'd1;

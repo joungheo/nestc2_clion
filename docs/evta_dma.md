@@ -191,6 +191,7 @@ PERF=1 ROWB=256 ROWS=256 LAT=100 vta-hw-zcu102-systolic/hardware/xilinx/rtl/tb/r
   - 2 copy로 확인했다(`MULTI_MASK`, 1장 ms): EVTA 0 + 3은 4.96(1 copy와 같음), EVTA 1 + 2는 5.56. `_amul_dw`는 7.08 / 7.32.
 - **고친 것:** vtalib-zcu102-systolic `lib/zcu102/pynq_driver.cc` `SetAfiQos`. EVTA를 열 때 HP 포트 AFI(AFIFM2–5)의 읽기 / 쓰기 QoS를 쓴다.
   - EVTA 3개 이상인 bitstream에서는 HP0 / HP3 = 0, HP1 / HP2 = 7, 그 밖에는 7, 7, 7, 7(부팅 때 값)이다.
+  - EVTA 1개인 bitstream에서는 STORE 포트(HP1)와 HP3의 쓰기 QoS만 0으로 둔다(`EVTA_AFI_WQOS`, [resnet50_optimization.md](resnet50_optimization.md) §5.25). 읽기 QoS는 7 그대로다.
   - QoS 0–3은 DDR controller의 낮은 우선순위 줄(LPR)로 간다(`PCFGQOS0` 경계 3). 7은 정해진 시간을 넘게 기다리면 높은 우선순위가 되는 줄(VPR)로 간다.
   - `EVTA_AFI_QOS=<hp0>,<hp1>,<hp2>,<hp3>`이면 그 값을 쓰고, `EVTA_AFI_QOS=keep`이면 레지스터를 건드리지 않는다.
   - 레지스터는 프로세스가 끝나도 남는다. 그래서 새 vtalib 실행 파일은 모두 자기 bitstream에 맞는 값을 쓴다.

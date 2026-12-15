@@ -189,7 +189,7 @@ BUILD_TAG ?=
 #### JO changed (2026-12-11): _w2i with INP2P=1
 #BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2$(if $(filter 1,$(INP2P)),i))$(if $(filter 1,$(STHP1)),_st1)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(filter 1,$(GRQA)),_grqa)$(if $(BUILD_TAG),_$(BUILD_TAG))
 #### JO changed (2026-12-11): + _sr (STRES) after _st1
-BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2$(if $(filter 1,$(INP2P)),i))$(if $(filter 1,$(STHP1)),_st1)$(if $(filter 1,$(STRES)),_sr)$(if $(filter 1,$(SPOOL)),_sp)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(filter 1,$(GRQA)),_grqa)$(if $(BUILD_TAG),_$(BUILD_TAG))
+BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2$(if $(filter 1,$(INP2P)),i))$(if $(filter 1,$(STHP1)),_st1)$(if $(filter 1,$(STRES)),_sr)$(if $(filter 1,$(SPOOL)),_sp)$(if $(filter 1,$(ST2)),_s2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(filter 1,$(GRQA)),_grqa)$(if $(BUILD_TAG),_$(BUILD_TAG))
 export VTA_IMPL_STRATEGY := $(IMPL_STRATEGY)
 IP_BUILD_PATH := $(BUILD_DIR)/hls/$(IP_NAME)
 export VTA_MEM_OREG := $(MEM_OREG)
@@ -246,6 +246,15 @@ else ifeq ($(SPOOL),1)
 $(error SPOOL=1 needs DMA=2)
 endif
 export VTA_STORE_POOL := $(if $(filter 1,$(SPOOL)),1,0)
+#### JO added (2026-12-15, docs/resnet50_optimization.md §5.26): ST2=1 -> the store with two lanes (rtl/store_dma2.v): two STOREs at
+#### once, one per out half, lane 1 writing through HP3 and reading its residual through HP2; "_s2" after "_sp". Needs STHP1=1,
+#### LOAD2P=1, O2=1. vtalib marks the STOREs that lie in one half (VTAMemInsn bit 241) on a "_s2" bitstream.
+ST2 ?= 0
+ifeq ($(ST2)$(STHP1)$(LOAD2P)$(O2),1111)
+else ifeq ($(ST2),1)
+$(error ST2=1 needs STHP1=1 LOAD2P=1 O2=1)
+endif
+export VTA_STORE_2L := $(if $(filter 1,$(ST2)),1,0)
 #### JO added (2026-12-12, docs/resnet50_optimization.md §5.17): OPG=1 -> two out pages: VTAGemInsn out_page (the HLS IP sends it,
 #### vta.cc VTA_OPG) -> sa_uexp / sa_ctrl / gemm_sa: the GEMM's out writes at entry + page x 2^DW, the out halves of gemm_2clk_bd
 #### twice as deep (vtalib-systolic evtaOutPage: the STOREs of a group read its page while the next group writes the other one),

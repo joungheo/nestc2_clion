@@ -31,7 +31,7 @@ module gemm_2clk_bd #(
   parameter OPG = 0,                     // O2: two out pages (2026-12-12): out halves 2 x 2^(DW-1) deep, gemm_sa's page in address bit DW-1
   parameter BF = 0                       // O2: bias fold (2026-12-12): GEMM bias_add / bias_base (gemm_2clka BF)
 ) (
-  (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_uop:m_done:s_g2l:m_g2l:s_g2s:m_g2s:hls_acc_a:hls_acc_b:hls_out:hls_uop:ld_inp:st_out, ASSOCIATED_RESET rstn" *)
+  (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF s_uop:m_done:s_g2l:m_g2l:s_g2s:m_g2s:hls_acc_a:hls_acc_b:hls_out:hls_uop:ld_inp:st_out:st_out1, ASSOCIATED_RESET rstn" *)
   input  wire                 clk,
   (* X_INTERFACE_PARAMETER = "ASSOCIATED_BUSIF mem_acc_a:mem_acc_b:mem_out:mem_inp:mem_wgt0:mem_wgt1:mem_wgt2:mem_wgt3:mem_wgt4:mem_wgt5:mem_wgt6:mem_wgt7:mem_wgt8:mem_wgt9:mem_wgt10:mem_wgt11:mem_wgt12:mem_wgt13:mem_wgt14:mem_wgt15" *)
   input  wire                 clk_f,
@@ -134,6 +134,14 @@ module gemm_2clk_bd #(
   (* X_INTERFACE_INFO = "xilinx.com:interface:bram:1.0 st_out EN" *)   input  wire st_out_en,
   (* X_INTERFACE_INFO = "xilinx.com:interface:bram:1.0 st_out WE" *)   input  wire [15:0] st_out_we,
   (* X_INTERFACE_INFO = "xilinx.com:interface:bram:1.0 st_out RST" *)  input  wire st_out_rst,
+  (* X_INTERFACE_INFO = "xilinx.com:interface:bram:1.0 st_out1 ADDR" *) (* X_INTERFACE_PARAMETER = "MODE Slave, MASTER_TYPE BRAM_CTRL, MEM_WIDTH 128" *)
+  input  wire [31:0]        st_out1_addr,
+  (* X_INTERFACE_INFO = "xilinx.com:interface:bram:1.0 st_out1 CLK" *)  input  wire st_out1_clk,
+  (* X_INTERFACE_INFO = "xilinx.com:interface:bram:1.0 st_out1 DIN" *)  input  wire [127:0] st_out1_din,
+  (* X_INTERFACE_INFO = "xilinx.com:interface:bram:1.0 st_out1 DOUT" *) output wire [127:0] st_out1_dout,
+  (* X_INTERFACE_INFO = "xilinx.com:interface:bram:1.0 st_out1 EN" *)   input  wire st_out1_en,
+  (* X_INTERFACE_INFO = "xilinx.com:interface:bram:1.0 st_out1 WE" *)   input  wire [15:0] st_out1_we,
+  (* X_INTERFACE_INFO = "xilinx.com:interface:bram:1.0 st_out1 RST" *)  input  wire st_out1_rst,
   (* X_INTERFACE_INFO = "xilinx.com:interface:bram:1.0 mem_wgt0 ADDR" *) (* X_INTERFACE_PARAMETER = "MODE Master, MASTER_TYPE BRAM_CTRL, MEM_WIDTH 128, READ_LATENCY 2" *)
   output wire [31:0]        mem_wgt0_addr,
   (* X_INTERFACE_INFO = "xilinx.com:interface:bram:1.0 mem_wgt0 CLK" *)  output wire mem_wgt0_clk,
@@ -356,17 +364,22 @@ module gemm_2clk_bd #(
     reg [127:0] s0r, s0q, s1r, s1q;
     reg sh1, sh2;
     wire [OA-1:0] sra = OPG ? {st_out_addr[DW+4], st_out_addr[DW+2:4]} : st_out_addr[DW+2:4];   // #### JO (2026-12-12, OPG)
+    //#### JO added (2026-12-15, docs/resnet50_optimization.md §5.26, store_dma2.v): half 1 is read at st_out1's address in the cycles
+    //#### the store's lane 1 reads (st_out1_en), else at st_out's as before; st_out1 gets half 1's entry. store_dma2 never lets
+    //#### lane 0 read half 1 while lane 1 reads. st_out1 not connected (one lane): st_out1_en 0.
+    wire [OA-1:0] sra1 = !st_out1_en ? sra : OPG ? {st_out1_addr[DW+4], st_out1_addr[DW+2:4]} : st_out1_addr[DW+2:4];
     always @(posedge clk) begin
       s0r <= om0[sra]; s0q <= s0r;
-      s1r <= om1[sra]; s1q <= s1r;
+      s1r <= om1[sra1]; s1q <= s1r;
       sh1 <= st_out_addr[DW+3]; sh2 <= sh1;
     end
     assign st_out_dout = sh2 ? s1q : s0q;
+    assign st_out1_dout = s1q;
   end else begin : gbd
     assign mem_acc_a_din = aa_din; assign aa_dout = mem_acc_a_dout;
     assign mem_acc_b_din = ab_din; assign ab_dout = mem_acc_b_dout;
     assign mem_out_din = oa_din;
-    assign st_out_dout = 128'd0;
+    assign st_out_dout = 128'd0; assign st_out1_dout = 128'd0;
   end
   //#### JO added (2026-12-07, K2): the inp memory, two halves written on clk (load), read together on clk_f (latency 2)
   if (K2) begin : gk2
@@ -407,7 +420,7 @@ module gemm_2clk_bd #(
     .acc_b_en(ab_en), .acc_b_we(ab_we), .acc_b_addr(ab_addr), .acc_b_din(mem_acc_b_din), .acc_b_dout(mem_acc_b_dout),
     .out_a_en(oa_en), .out_a_we(oa_we), .out_a_addr(oa_addr), .out_a_din(mem_out_din));
   assign inp_d = 256'd0;
-  assign st_out_dout = 128'd0;
+  assign st_out_dout = 128'd0; assign st_out1_dout = 128'd0;
   end endgenerate
   assign m_g2l_tdata  = 8'd1;
   assign m_g2s_tdata  = 8'd1;

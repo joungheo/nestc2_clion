@@ -2188,12 +2188,20 @@ void preprocess_nhwc2vtaio_zerofill(const float *input, int8_t *output, int N, i
 //#### filled). Packed pixel (q, x), channel (dh * KW + j) * C + c = padded input (s * q + dh, s * x + j, c); the rest 0.
 //#### Its size: H2 = out_h + ceil(KH/s) - 1 rows, W2 = out_w columns, EVTA layout N{CO/16}H2W2 16.
 //#### JO changed (2026-11-07): padEnd = the bottom / right pad (-1: pad; TF SAME of a stride-2 conv: pad 0, padEnd 1)
+//#### JO changed (2026-12-15, -vta-conv0-rows, docs/resnet50_optimization.md §5.29): R image rows per packed row (rowsPer, 0 = s
+//#### as before): packed pixel (q, x), channel (dh * KW + j) * C + c = padded input (s * q + dh, s * x + j, c), dh < R. The conv
+//#### then has ceil(KH / R) taps, R / s packed rows apart (KH2 = their span; the kernel rows between them are 0): 7 x 7 / 2 with
+//#### R = 4 is taps 0 and 2 of a 3 x 1 conv over 96 channels (5 GEMM steps per output instead of 8), 3 x 3 / 2 with R = 3 a
+//#### 1 x 1 conv over 32. R is a multiple of s, or >= KH (one tap). The packed rows overlap (R > s): each is filled on its own.
 struct Conv0PackDims {
-  int s, KH2, H2, W2, PW, CB;
-  Conv0PackDims(int H, int W, int KH, int KW, int stride, int pad, int CO, int padEnd = -1) {
+  int s, KH2, H2, W2, PW, CB, R;
+  Conv0PackDims(int H, int W, int KH, int KW, int stride, int pad, int CO, int padEnd = -1, int rowsPer = 0) {
     const int pe = padEnd < 0 ? pad : padEnd;
     s = stride;
-    KH2 = (KH + s - 1) / s;
+    R = rowsPer > 0 ? rowsPer : s;
+    assert(R >= s && (R % s == 0 || R >= KH));
+    // KH2 = (KH + s - 1) / s;
+    KH2 = ((KH + R - 1) / R - 1) * (R >= KH ? 1 : R / s) + 1;
     H2 = (H + pad + pe - KH) / s + 1 + KH2 - 1;
     W2 = (W + pad + pe - KW) / s + 1;
     PW = s * (W2 - 1) + KW;   // columns of the padded input that the packed pixels read
@@ -2210,26 +2218,39 @@ static void conv0packRows(int8_t *output, int n, int H, int pad, const Conv0Pack
                           Fill fill, int q0 = 0, int q1 = -1) {
   if (q1 < 0 || q1 > d.H2)
     q1 = d.H2;
-  const int run = KW * C, used = d.s * run;
+  const int run = KW * C, used = d.R * run;
   const size_t rowBytes = (size_t)d.PW * C, plane = (size_t)d.H2 * d.W2 * 16;
 #if defined(__aarch64__)
   // s <= 2, KW * C <= 32, CO <= 64 (Resnet conv0 7x7/2: 21 bytes per row, 48 channels): the 32 bytes at the pixel in
   // each of the s rows are one 64-byte table, each 16-channel block one vqtbl4q_u8 (index 255 = 0)
-  const bool tbl = d.s <= 2 && run <= 32 && CO <= 64;
+  const bool tbl = d.R == d.s && d.s <= 2 && run <= 32 && CO <= 64;
   uint8_t idx[64];
   for (int ch = 0; ch < 64; ch++)
     idx[ch] = ch < used ? (uint8_t)(ch / run * 32 + ch % run) : 255;
   uint8x16_t vi[4];
   for (int b = 0; b < 4; b++)
     vi[b] = vld1q_u8(idx + 16 * b);
+  //#### JO added (2026-12-15, -vta-conv0-rows): any R. A 16-channel block reads at most 4 rows (run 6 .. 16: 16 bytes at the
+  //#### pixel of each) or 2 rows (run 17 .. 32: 32 bytes of each): one vqtbl4q_u8 per block over the block's own rows
+  const bool tblR = !tbl && run >= 6 && run <= 32 && d.CB <= 16;
+  const int lane = run <= 16 ? 16 : 32, nl = 64 / lane;
+  uint8_t idxR[16][16];
+  int rowR[16];
+  for (int b = 0; tblR && b < d.CB; b++) {
+    rowR[b] = std::min(16 * b / run, d.R - 1);
+    for (int i = 0; i < 16; i++) {
+      const int ch = 16 * b + i;
+      idxR[b][i] = ch < used ? (uint8_t)((ch / run - rowR[b]) * lane + ch % run) : 255;
+    }
+  }
 #endif
 #pragma omp parallel
   {
     // s padded rows, 32 bytes to spare for the 16- / 32-byte reads at the last pixel
-    std::vector<int8_t> rows(d.s * rowBytes + 32, 0);
+    std::vector<int8_t> rows(d.R * rowBytes + 32, 0);
 #pragma omp for schedule(static)
     for (int q = q0; q < q1; q++) {
-      for (int dh = 0; dh < d.s; dh++) {
+      for (int dh = 0; dh < d.R; dh++) {
         int8_t *dst = rows.data() + dh * rowBytes;
         const int h = d.s * q + dh - pad;
         if (h < 0 || h >= H)
@@ -2243,7 +2264,7 @@ static void conv0packRows(int8_t *output, int n, int H, int pad, const Conv0Pack
       //#### row 0 bytes 0-8 + row 1 bytes 0-6 (one vext + vbsl), 16-17 = row 1 bytes 7-8 (vext + vand); the vqtbl4q path
       //#### below costs two 4-register lookups per pixel. Board bench of the MobileNetV2 conv0 pack (input not in the cache, OMP 1):
       //#### 1.24 ms before, 0.86 ms with this, the prefetch below and preprocessQuant16Mul
-      if (d.s == 2 && run == 9 && CO == 32) {
+      if (d.R == 2 && d.s == 2 && run == 9 && CO == 32) {
         const uint8_t *r0 = (const uint8_t *)rows.data(), *r1 = r0 + rowBytes;
         const int W2 = d.W2;
         static const uint8_t m9[16] = {255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0};
@@ -2254,6 +2275,29 @@ static void conv0packRows(int8_t *output, int n, int H, int pad, const Conv0Pack
           const uint8x16_t a = vld1q_u8(r0), b = vld1q_u8(r1);
           vst1q_u8(o0 + 16 * x, vbslq_u8(k9, a, vextq_u8(z, b, 7)));
           vst1q_u8(o1 + 16 * x, vandq_u8(vextq_u8(b, z, 7), k2));
+        }
+        continue;
+      }
+      if (tblR) {
+        const int W2 = d.W2, step = d.s * C;
+        for (int b = 0; b < d.CB; b++) {
+          const uint8_t *r[4];
+          for (int i = 0; i < nl; i++)
+            r[i] = (const uint8_t *)rows.data() + (size_t)std::min(rowR[b] + i, d.R - 1) * rowBytes;
+          const uint8x16_t ix = vld1q_u8(idxR[b]);
+          uint8_t *o = (uint8_t *)out + (size_t)b * plane;
+          if (lane == 16)
+            for (int x = 0; x < W2; x++) {
+              const size_t at = (size_t)x * step;
+              uint8x16x4_t t = {{vld1q_u8(r[0] + at), vld1q_u8(r[1] + at), vld1q_u8(r[2] + at), vld1q_u8(r[3] + at)}};
+              vst1q_u8(o + 16 * x, vqtbl4q_u8(t, ix));
+            }
+          else
+            for (int x = 0; x < W2; x++) {
+              const size_t at = (size_t)x * step;
+              uint8x16x4_t t = {{vld1q_u8(r[0] + at), vld1q_u8(r[0] + at + 16), vld1q_u8(r[1] + at), vld1q_u8(r[1] + at + 16)}};
+              vst1q_u8(o + 16 * x, vqtbl4q_u8(t, ix));
+            }
         }
         continue;
       }
@@ -2280,7 +2324,7 @@ static void conv0packRows(int8_t *output, int n, int H, int pad, const Conv0Pack
       int8_t v[1024];
       memset(v, 0, sizeof(v));
       for (int x = 0; x < d.W2; x++) {
-        for (int dh = 0; dh < d.s; dh++)
+        for (int dh = 0; dh < d.R; dh++)
           memcpy(v + dh * run, rows.data() + dh * rowBytes + (size_t)d.s * x * C, run);
         for (int b = 0; b < d.CB; b++)
           memcpy(out + b * plane + (size_t)x * 16, v + 16 * b, 16);
@@ -2289,19 +2333,26 @@ static void conv0packRows(int8_t *output, int n, int H, int pad, const Conv0Pack
   }
 }
 void conv0pack_nhwc2vtaio(const int8_t *input, int8_t *output, int N, int H, int W, int C, int KH, int KW, int stride,
-                          int pad, int CO, int padEnd) {
-  const Conv0PackDims d(H, W, KH, KW, stride, pad, CO, padEnd);
-  assert(CO <= 1024 && CO % 16 == 0 && stride * KW * C <= CO);
+                          int pad, int CO, int padEnd, int rowsPer) {
+  const Conv0PackDims d(H, W, KH, KW, stride, pad, CO, padEnd, rowsPer);
+  assert(CO <= 1024 && CO % 16 == 0 && d.R * KW * C <= CO);
   const int w1 = std::min(W, d.PW - pad);
   for (int n = 0; n < N; n++)
     conv0packRows(output, n, H, pad, d, KW, C, CO, [&](int h, int8_t *dst) {
       memcpy(dst, input + ((size_t)n * H + h) * W * C, (size_t)w1 * C);
     });
 }
+//#### JO added (2026-12-15, -vta-conv0-rows): the form with rowsPer (vta/vtalib's VTABundle.h, which this file is built with,
+//#### declares the one without)
+void preprocess_conv0pack_rows(const float *input, int8_t *output, int N, int H, int W, int C, int nchw, float scale,
+                               int32_t offset, const int8_t *lut, int KH, int KW, int stride, int pad, int CO, int q0,
+                               int q1, int padEnd, int rowsPer);
 // with the quantize / table of preprocess_nhwc2vtaio_zerofill (findInputPreprocess) written into the padded rows
 void preprocess_conv0pack(const float *input, int8_t *output, int N, int H, int W, int C, int nchw, float scale,
-                          int32_t offset, const int8_t *lut, int KH, int KW, int stride, int pad, int CO, int padEnd) {
-  preprocess_conv0pack_rows(input, output, N, H, W, C, nchw, scale, offset, lut, KH, KW, stride, pad, CO, 0, -1, padEnd);
+                          int32_t offset, const int8_t *lut, int KH, int KW, int stride, int pad, int CO, int padEnd,
+                          int rowsPer) {
+  preprocess_conv0pack_rows(input, output, N, H, W, C, nchw, scale, offset, lut, KH, KW, stride, pad, CO, 0, -1, padEnd,
+                            rowsPer);
 }
 //#### JO changed (2026-11-25): the quantize of one image row in its own function (PreprocessRow), shared by the pack of a
 //#### float input and preprocess_quantize_input (the int8 input made outside the bundle: the same bytes by the same code)
@@ -2385,9 +2436,9 @@ struct PreprocessRow {
 // packed rows q0 .. q1 - 1 (-1 = all) of every image
 void preprocess_conv0pack_rows(const float *input, int8_t *output, int N, int H, int W, int C, int nchw, float scale,
                                int32_t offset, const int8_t *lut, int KH, int KW, int stride, int pad, int CO, int q0,
-                               int q1, int padEnd) {
-  const Conv0PackDims d(H, W, KH, KW, stride, pad, CO, padEnd);
-  assert(CO <= 1024 && CO % 16 == 0 && stride * KW * C <= CO);
+                               int q1, int padEnd, int rowsPer) {
+  const Conv0PackDims d(H, W, KH, KW, stride, pad, CO, padEnd, rowsPer);
+  assert(CO <= 1024 && CO % 16 == 0 && d.R * KW * C <= CO);
   const PreprocessRow pr(input, H, W, C, nchw, scale, offset, lut);
   const int w1 = std::min(W, d.PW - pad);  // image columns the packed input reads
   for (int n = 0; n < N; n++)
@@ -2396,9 +2447,9 @@ void preprocess_conv0pack_rows(const float *input, int8_t *output, int N, int H,
 //#### JO added (2026-11-25): the int8 input (VTABundle.h VTASetInputInt8): input = what preprocess_quantize_input wrote,
 //#### N x C x H x W (nchw) or N x H x W x C bytes; the pack only moves bytes (no float read, no quantize)
 void preprocess_conv0pack_rows_i8(const int8_t *input, int8_t *output, int N, int H, int W, int C, int nchw, int KH,
-                                  int KW, int stride, int pad, int CO, int q0, int q1, int padEnd) {
-  const Conv0PackDims d(H, W, KH, KW, stride, pad, CO, padEnd);
-  assert(CO <= 1024 && CO % 16 == 0 && stride * KW * C <= CO);
+                                  int KW, int stride, int pad, int CO, int q0, int q1, int padEnd, int rowsPer) {
+  const Conv0PackDims d(H, W, KH, KW, stride, pad, CO, padEnd, rowsPer);
+  assert(CO <= 1024 && CO % 16 == 0 && d.R * KW * C <= CO);
   const int w1 = std::min(W, d.PW - pad);
   const size_t plane = (size_t)H * W;
   for (int n = 0; n < N; n++)

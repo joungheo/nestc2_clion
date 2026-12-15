@@ -80,6 +80,12 @@ puts "RTL store residual add (store_dma RES) $st_res"
 #### JO added (2026-12-13, docs/resnet50_optimization.md §5.22): Makefile SPOOL=1 -> store_dma POOL = 1 (the max pool in the store)
 set st_pool [expr {$rtl_store && [info exists ::env(VTA_STORE_POOL)] && $::env(VTA_STORE_POOL) eq "1"}]
 puts "RTL store max pool (store_dma POOL) $st_pool"
+#### JO added (2026-12-15, docs/resnet50_optimization.md §5.26): Makefile ST2=1 -> the store with two lanes (rtl/store_dma2.v, "_s2"):
+#### store_0 = store_dma2_bd; lane 0 as the store before (m_axi_data_port -> axi_smc2 -> HP1, out through st_out), lane 1's write
+#### channels (m_axi_w1) -> axi_smc1 -> HP3 (DDR port 5, beside the weight LOADs' reads), its residual read (m_axi_r1) -> axi_smc3 ->
+#### HP2 (DDR port 4), its out read port -> gemm_2clk_bd st_out1 (half 1). Needs STHP1, LOAD2P and O2.
+set st_2l [expr {$rtl_store && [info exists ::env(VTA_STORE_2L)] && $::env(VTA_STORE_2L) eq "1"}]
+puts "RTL store with two lanes (store_dma2) $st_2l"
 set grqa [expr {[info exists ::env(VTA_GRQA)] && $::env(VTA_GRQA) eq "1" ? 1 : 0}]
 #### JO added (2026-12-11): Makefile INP2P=1 -> load_dma2p_bd IP2: the inp LOAD bursts alternate over m_axi_data_port (HP0) and
 #### m_axi_wgt_port (HP3) too
@@ -204,6 +210,7 @@ if {$systolic} {
   if {$g2clk} { add_files -norecurse [list $rtl_dir/sa_uexp.v $rtl_dir/gemm_2clk.v $rtl_dir/gemm_2clka.v $rtl_dir/gemm_2clk_bd.v \
                                            $rtl_dir/sa_pe_pk.v $rtl_dir/sa_array_pk.v] }
   if {$rtl_store} { add_files -norecurse [list $rtl_dir/store_dma.v $rtl_dir/store_dma_bd.v] }
+  if {$st_2l} { add_files -norecurse [list $rtl_dir/store_dma2.v $rtl_dir/store_dma2_bd.v] }   ;#### JO added (2026-12-15)
   if {$sa_mx} { add_files -norecurse [list $rtl_dir/sa_pe_px.v $rtl_dir/sa_array_px.v $rtl_dir/sa_ctrl_px.v $rtl_dir/gemm_sa_mx.v \
                                            $rtl_dir/sa_mem_mx.v $rtl_dir/gemm_sa_mx_bd.v] }
   update_compile_order -fileset sources_1
@@ -298,6 +305,14 @@ if {$load_2p} {
   set_property -dict [ list CONFIG.NUM_MI {1} CONFIG.NUM_SI {1} ] $axi_smc1
   if {$hp_split} { set_property CONFIG.NUM_CLKS {2} $axi_smc1 }
 }
+#### JO added (2026-12-15): ST2: axi_smc1 takes the store's lane 1 writes too; axi_smc3 (lane 1's residual read -> HP2)
+if {$st_2l} {
+  if {!($st_hp1 && $load_2p && $o2)} { puts "ERROR: ST2=1 needs STHP1=1, LOAD2P=1 and O2=1"; exit 1 }
+  set_property CONFIG.NUM_SI {2} $axi_smc1
+  set axi_smc3 [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 axi_smc3 ]
+  set_property -dict [ list CONFIG.NUM_MI {1} CONFIG.NUM_SI {1} ] $axi_smc3
+  if {$hp_split} { set_property CONFIG.NUM_CLKS {2} $axi_smc3 }
+}
 
 # Create instance: axi_xbar, and set properties
 set axi_xbar \
@@ -351,7 +366,8 @@ set_property -dict [ list \
 #### JO changed (2026-12-01, docs/evta_dma.md): Makefile DMA=2 (env VTA_RTL_STORE) -> the RTL store (rtl/store_dma_bd.v), which
 #### sends the write bursts of the next rows without waiting for the write responses; the same interfaces as the HLS store
 if {$rtl_store} {
-  set store_0 [ create_bd_cell -type module -reference store_dma_bd store_0 ]
+  #### JO changed (2026-12-15): ST2 -> store_dma2_bd (two lanes)
+  set store_0 [ create_bd_cell -type module -reference [expr {$st_2l ? "store_dma2_bd" : "store_dma_bd"}] store_0 ]
   set_property -dict [ list CONFIG.AXI_CACHE [expr 0b$axi_cache] CONFIG.AXI_PROT [expr 0b$axi_prot] CONFIG.MAX_OUT $dma_maxout ] $store_0
   #### JO added (2026-12-11): STRES
   if {$st_res} { set_property CONFIG.RES 1 $store_0 }
@@ -408,6 +424,9 @@ if {$systolic} {
     if {$dw2} { set_property CONFIG.DW2 1 $gemm_sa_0 }
     connect_bd_intf_net [get_bd_intf_pins store_0/out_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/st_out]
     set_property CONFIG.RD_LAT 2 $store_0
+    if {$st_2l} {   #### JO added (2026-12-15): lane 1 reads half 1
+      connect_bd_intf_net [get_bd_intf_pins store_0/out_mem1_V_PORTA] [get_bd_intf_pins gemm_sa_0/st_out1]
+    }
   } else {
   set acc_mem [ create_bd_cell -type ip -vlnv xilinx.com:ip:blk_mem_gen:8.4 acc_mem ]
   [ init_bram_property $acc_mem 512 $out_mem_depth true ]
@@ -592,6 +611,9 @@ if { $device_family eq "zynq-7000" } {
   if {$st_hp1} {   #### JO added (2026-12-11): S_AXI_HP1_FPD = S_AXI_GP3
     set_property -dict [ list CONFIG.PSU__USE__S_AXI_GP3 {1} CONFIG.PSU__SAXIGP3__DATA_WIDTH {128} ] $processing_system
   }
+  if {$st_2l} {   #### JO added (2026-12-15): S_AXI_HP2_FPD = S_AXI_GP4
+    set_property -dict [ list CONFIG.PSU__USE__S_AXI_GP4 {1} CONFIG.PSU__SAXIGP4__DATA_WIDTH {128} ] $processing_system
+  }
   set ps_clk    [get_bd_pins processing_system/pl_clk0]
   set ps_rstn   [get_bd_pins processing_system/pl_resetn0]
   set maxi_clk  [get_bd_pins processing_system/maxihpm0_fpd_aclk]
@@ -675,6 +697,11 @@ if {$load_2p} {
   connect_bd_intf_net -intf_net load_0_m_axi_wgt_port [get_bd_intf_pins axi_smc1/S00_AXI] [get_bd_intf_pins load_0/m_axi_wgt_port]
   connect_bd_intf_net -intf_net axi_smc1_M00_AXI [get_bd_intf_pins axi_smc1/M00_AXI] [get_bd_intf_pins processing_system/S_AXI_HP3_FPD]
 }
+if {$st_2l} {   #### JO added (2026-12-15)
+  connect_bd_intf_net -intf_net store_0_m_axi_w1 [get_bd_intf_pins axi_smc1/S01_AXI] [get_bd_intf_pins store_0/m_axi_w1]
+  connect_bd_intf_net -intf_net store_0_m_axi_r1 [get_bd_intf_pins axi_smc3/S00_AXI] [get_bd_intf_pins store_0/m_axi_r1]
+  connect_bd_intf_net -intf_net axi_smc3_M00_AXI [get_bd_intf_pins axi_smc3/M00_AXI] [get_bd_intf_pins processing_system/S_AXI_HP2_FPD]
+}
 #### JO changed (2026-10-28, systolic D8): above 333 MHz (hp_split) the 128 -> 32 bit downsizing of the register port is done by
 #### reg_dwc on the PS clock, before axi_xbar; inside axi_xbar it sat after the clock converter on the EVTA clock and was the
 #### worst path at 400 MHz (-0.112 ns). The PS side stays 128 bits (its port width comes from the boot image, not the bitstream).
@@ -753,8 +780,13 @@ if {$st_hp1} {   #### JO added (2026-12-11)
   connect_bd_net -net processing_system_clk [get_bd_pins axi_smc2/aclk]
   connect_bd_net -net proc_sys_reset_peripheral_aresetn [get_bd_pins axi_smc2/aresetn]
 }
+if {$st_2l} {   #### JO added (2026-12-15)
+  connect_bd_net -net processing_system_clk [get_bd_pins axi_smc3/aclk]
+  connect_bd_net -net proc_sys_reset_peripheral_aresetn [get_bd_pins axi_smc3/aresetn]
+}
 if {!$hp_split} {
   connect_bd_net -net processing_system_clk $saxi_clk
+  if {$st_2l} { connect_bd_net -net processing_system_clk [get_bd_pins processing_system/saxihp2_fpd_aclk] }
   if {$load_2p} { connect_bd_net -net processing_system_clk [get_bd_pins processing_system/saxihp3_fpd_aclk] }
   if {$st_hp1} { connect_bd_net -net processing_system_clk [get_bd_pins processing_system/saxihp1_fpd_aclk] }
 } else {
@@ -769,6 +801,7 @@ if {!$hp_split} {
   connect_bd_net -net hp_rstn [get_bd_pins hp_rst/peripheral_aresetn]
   if {$load_2p} { connect_bd_net -net hp_clk [get_bd_pins axi_smc1/aclk1] [get_bd_pins processing_system/saxihp3_fpd_aclk] }
   if {$st_hp1} { connect_bd_net -net hp_clk [get_bd_pins axi_smc2/aclk1] [get_bd_pins processing_system/saxihp1_fpd_aclk] }
+  if {$st_2l} { connect_bd_net -net hp_clk [get_bd_pins axi_smc3/aclk1] [get_bd_pins processing_system/saxihp2_fpd_aclk] }
 }
 #### JO added (systolic Phase D): gemm_sa_0 on the EVTA clock and the peripheral reset, like compute_0
 if {$systolic} {
@@ -858,6 +891,10 @@ if { $device_family eq "zynq-7000" } {
   }
   if {$load_2p} {
     create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces load_0/m_axi_wgt_port] [get_bd_addr_segs processing_system/SAXIGP5/HP3_DDR_LOW] SEG_processing_system_HP3_DDR_LOW
+  }
+  if {$st_2l} {   #### JO added (2026-12-15)
+    create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces store_0/m_axi_w1] [get_bd_addr_segs processing_system/SAXIGP5/HP3_DDR_LOW] SEG_processing_system_HP3_DDR_LOW
+    create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces store_0/m_axi_r1] [get_bd_addr_segs processing_system/SAXIGP4/HP2_DDR_LOW] SEG_processing_system_HP2_DDR_LOW
   }
 } elseif { $device_family eq "zynq-ultrascale+"} {
   create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces fetch_0/Data_m_axi_ins_port] [get_bd_addr_segs processing_system/SAXIGP0/HPC0_DDR_LOW] SEG_processing_system_HPC0_DDR_LOW
@@ -1021,7 +1058,10 @@ if {[info exists ::env(VTA_INCR_DCP)] && $::env(VTA_INCR_DCP) ne ""} {
   }
   puts "incremental from $::env(VTA_INCR_DCP)"
 }
-launch_runs impl_1 -to_step write_bitstream -jobs $num_threads
+#### JO added (2026-12-15): VTA_IMPL_TO_STEP=opt_design -> stop after that step (vta.runs/impl_1/vta_wrapper_opt.dcp for
+#### scripts/incr_impl.tcl / impl_var.tcl; no bitstream, so make bin ends with an error)
+set to_step [expr {[info exists ::env(VTA_IMPL_TO_STEP)] && $::env(VTA_IMPL_TO_STEP) ne "" ? $::env(VTA_IMPL_TO_STEP) : "write_bitstream"}]
+launch_runs impl_1 -to_step $to_step -jobs $num_threads
 wait_on_run impl_1
 
 # Export hardware description file and bitstream files to export/ dir

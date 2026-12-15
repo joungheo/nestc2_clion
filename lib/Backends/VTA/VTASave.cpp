@@ -127,6 +127,16 @@ static llvm::cl::opt<bool> vtaConv0Pack(
                    "filter columns in the channels) instead of the channels zero-filled to 16"),
     llvm::cl::init(true));
 
+//#### JO added (2026-12-15, docs/resnet50_optimization.md §5.29): R image rows per packed row of -vta-conv0-pack instead of the
+//#### stride s (0). The packed conv then has ceil(KH / R) taps, R / s packed rows apart: 7 x 7 / 2 with R = 4 is a 3 x 1 conv
+//#### over 96 channels whose middle kernel row is 0 (vtalib-systolic leaves all-zero kernel rows out: 5 GEMM steps per output
+//#### on the 32 x 32 GEMM instead of 8), 3 x 3 / 2 with R = 3 a 1 x 1 conv over 32 channels. The packed input is R / s times
+//#### the bytes. R must be a multiple of s or >= KH (else s is used). Needs a vtalib with VTA_CONV0_ROWS (vtalib-systolic).
+static llvm::cl::opt<unsigned> vtaConv0Rows(
+    "vta-conv0-rows",
+    llvm::cl::desc("Image rows per packed row of the packed first conv (0 = its stride)"),
+    llvm::cl::init(0));
+
 //#### JO added (2026-12-09): the multi-EVTA bundles' conv schedules (VTASchedules.h, the list under vtaSchedMulti, found with
 //#### sched_search.py with 4 copies at once on the multi4 bitstream: 16 x 16 GEMM and the smaller multi buffers) before the
 //#### single ones; gen_multi4_bundles.sh passes it
@@ -1677,8 +1687,10 @@ static void getConvSchedule(int N, int H, int W, int C, int KN, int KH, int KW, 
 //#### (dh * KW + j) * C + c) = (s * k + dh, j, c), 0 where s * k + dh >= KH. Same sums, so the same output. Used when the
 //#### schedule of the packed conv divides the output and its input tile fits half of the inp SRAM of the multi-EVTA
 //#### buffers (1024 entries), else the zero-filled conv.
+//#### JO changed (2026-12-15, -vta-conv0-rows): R image rows per packed row (dh < R), taps t = 0 .. nT - 1 at kernel rows t * D
 struct Conv0Pack {
   int H2, W2, CO, KH2;
+  int R, nT, D;
 };
 static bool getConv0Pack(const glow::ConvolutionInst *Inst, Conv0Pack *p) {
   if (!vtaConv0Pack)
@@ -1701,8 +1713,13 @@ static bool getConv0Pack(const glow::ConvolutionInst *Inst, Conv0Pack *p) {
   int outH = destDims[1], outW = destDims[2];
   if ((H + pad + padEnd - KH) / s + 1 != outH || (W + pad + padEnd - KW) / s + 1 != outW)
     return false;
-  p->KH2 = (KH + s - 1) / s;
-  p->CO = (s * KW * C + 15) / 16 * 16;
+  // p->KH2 = (KH + s - 1) / s;
+  // p->CO = (s * KW * C + 15) / 16 * 16;
+  p->R = (int)vtaConv0Rows > s && ((int)vtaConv0Rows % s == 0 || (int)vtaConv0Rows >= KH) ? (int)vtaConv0Rows : s;
+  p->nT = (KH + p->R - 1) / p->R;
+  p->D = p->R >= KH ? 1 : p->R / s;
+  p->KH2 = (p->nT - 1) * p->D + 1;
+  p->CO = (p->R * KW * C + 15) / 16 * 16;
   p->H2 = outH + p->KH2 - 1;
   p->W2 = outW;
   //#### JO changed (2026-11-09): up to 1024 channels (DeiT patch embedding 16x16 / 16 over 3 channels: a 1x1 conv over 768;
@@ -1730,14 +1747,16 @@ static void writeConv0PackFilter(const glow::ConvolutionInst *Inst, const Tensor
   int s = Inst->getStrides()[0], CB = p.CO / 16;
   auto handle = tensor->getHandle<int8_t>();
   std::vector<int8_t> out((size_t)KN * p.KH2 * p.CO, 0);
+  //#### JO changed (2026-12-15, -vta-conv0-rows): tap t at kernel row t * D reads the filter rows R * t + dh (was k, s * k + dh)
+  (void)s;
   for (int o = 0; o < KN; o++)
-    for (int k = 0; k < p.KH2; k++)
-      for (int dh = 0; dh < s && s * k + dh < KH; dh++)
+    for (int t = 0; t < p.nT; t++)
+      for (int dh = 0; dh < p.R && p.R * t + dh < KH; dh++)
         for (int j = 0; j < KW; j++)
           for (int c = 0; c < C; c++) {
-            int ch = (dh * KW + j) * C + c;
+            int ch = (dh * KW + j) * C + c, k = t * p.D;
             size_t idx = ((((size_t)(o / 16) * CB + ch / 16) * p.KH2 + k) * 16 + o % 16) * 16 + ch % 16;
-            out[idx] = handle.at({(dim_t)o, (dim_t)(s * k + dh), (dim_t)j, (dim_t)c});
+            out[idx] = handle.at({(dim_t)o, (dim_t)(p.R * t + dh), (dim_t)j, (dim_t)c});
           }
   ctx->getWeightFileStream()->write((const char *)out.data(), out.size());
   addConstantSymbolEntrySized(Inst->getFilter(), out.size(), ctx);
@@ -2528,8 +2547,12 @@ void generateFirstBNNInputTranspose(const glow::ConvolutionInst *Inst,
         bundle->append(std::to_string(v));
       }
       //#### JO added (2026-11-07): the bottom / right pad when it is not the top / left one (padEnd, getConv0Pack)
-      if (Inst->getPads()[2] != Inst->getPads()[0])
+      //#### JO changed (2026-12-15, -vta-conv0-rows): + the rows per packed row when not the stride (after padEnd)
+      // if (Inst->getPads()[2] != Inst->getPads()[0])
+      if (Inst->getPads()[2] != Inst->getPads()[0] || pack.R != (int)Inst->getStrides()[0])
         bundle->append(", " + std::to_string(Inst->getPads()[2]));
+      if (pack.R != (int)Inst->getStrides()[0])
+        bundle->append(", " + std::to_string(pack.R));
     };
 
   #ifdef VTA_PROFILE
@@ -9826,6 +9849,9 @@ static std::string vtaOptionsComment() {
     const bool v = static_cast<llvm::cl::opt<bool> *>(it->second)->getValue();
     s += std::string("\n//   -") + name + "=" + (v ? "1" : "0");
   }
+  //#### JO added (2026-12-15): -vta-conv0-rows (a number; only when set, so the other bundles' text stays as it was)
+  if (vtaConv0Rows)
+    s += "\n//   -vta-conv0-rows=" + std::to_string((unsigned)vtaConv0Rows);
   return s + "\n";
 }
 

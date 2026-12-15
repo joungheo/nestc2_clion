@@ -155,6 +155,7 @@ module tb_g2sys;
   wire [511:0] aa_din, ab_din, aa_dout, ab_dout; wire [127:0] o_din, i_din, i_dout;
   wire [31:0] w_addr [0:NWG-1]; wire w_en [0:NWG-1]; wire [127:0] w_dout [0:NWG-1];
   reg [31:0] so_addr = 0; reg so_en = 0; wire [127:0] so_dout;   // #### JO added (2026-12-07, O2): the store's read port
+  reg [31:0] so1_addr = 0; reg so1_en = 0; wire [127:0] so1_dout; integer e0, e1, pe0, pe1;   // #### JO added (2026-12-15): the store's lane 1 port (half 1)
   gemm_2clk_bd #(.DW(12), .SW(12), .WW(11), .UB(UB), .DWU(1), .ASYNC(ASYNC), .LH(LH), .BN(BN), .K2(K2), .O2(O2), .PK(PK), .OPG(OPG), .BF(BF)) g (
     .clk(clk_s), .clk_f(clk_f), .rstn(rstn),
     .s_uop_tdata(c_uop_d), .s_uop_tvalid(c_uop_v), .s_uop_tready(c_uop_r),
@@ -175,6 +176,7 @@ module tb_g2sys;
     .mem_inp_addr(i_addr), .mem_inp_clk(), .mem_inp_din(), .mem_inp_dout(i_dout), .mem_inp_en(i_en), .mem_inp_we(), .mem_inp_rst(),
     .ld_inp_addr(32'd0), .ld_inp_clk(clk_s), .ld_inp_din(128'd0), .ld_inp_dout(), .ld_inp_en(1'b0), .ld_inp_we(16'd0), .ld_inp_rst(1'b0),
     .st_out_addr(so_addr), .st_out_clk(clk_s), .st_out_din(128'd0), .st_out_dout(so_dout), .st_out_en(so_en), .st_out_we(16'd0), .st_out_rst(1'b0),
+    .st_out1_addr(so1_addr), .st_out1_clk(clk_s), .st_out1_din(128'd0), .st_out1_dout(so1_dout), .st_out1_en(so1_en), .st_out1_we(16'd0), .st_out1_rst(1'b0),
 `define MW(k) .mem_wgt``k``_addr(w_addr[k]), .mem_wgt``k``_clk(), .mem_wgt``k``_din(), .mem_wgt``k``_dout(w_dout[k]), .mem_wgt``k``_en(w_en[k]), .mem_wgt``k``_we(), .mem_wgt``k``_rst()
     `MW(0), `MW(1), `MW(2), `MW(3), `MW(4), `MW(5), `MW(6), `MW(7), `MW(8), `MW(9), `MW(10), `MW(11), `MW(12), `MW(13), `MW(14), `MW(15));
 
@@ -287,6 +289,19 @@ module tb_g2sys;
         if (k >= 1 && so_dout !== out_exp[k-1]) begin if (errs < 8) $display("ERR st_out[%0d] dut %h exp %h", k-1, so_dout, out_exp[k-1]); errs = errs + 1; es = es + 1; end
       end
       so_en <= 0;
+      //#### JO added (2026-12-15, store_dma2.v): both ports at once: st_out reads half 0 (entry bit 11 clear), st_out1 the same
+      //#### row of half 1
+      for (k = 0; k < NO / 2 + 1; k = k + 1) begin
+        e0 = (((k % (NO / 2)) >> 11) << 12) | (k & 2047); e1 = e0 | 2048;
+        so_addr <= e0 * 16; so_en <= 1; so1_addr <= e1 * 16; so1_en <= 1;
+        @(posedge clk_s); #0.01;
+        if (k >= 1 && (so_dout !== out_exp[pe0] || so1_dout !== out_exp[pe1])) begin
+          if (errs < 8) $display("ERR st_out / st_out1 [%0d / %0d] dut %h %h exp %h %h", pe0, pe1, so_dout, so1_dout, out_exp[pe0], out_exp[pe1]);
+          errs = errs + 1; es = es + 1;
+        end
+        pe0 = e0; pe1 = e1;
+      end
+      so_en <= 0; so1_en <= 0;
     end
     for (k = 0; k < 4096; k = k + 1) begin
       if (acc.m[k] !== acc_exp[k]) begin if (ea < 6) $display("ERR acc[%0d] dut %h exp %h", k, acc.m[k], acc_exp[k]); errs = errs + 1; ea = ea + 1; end

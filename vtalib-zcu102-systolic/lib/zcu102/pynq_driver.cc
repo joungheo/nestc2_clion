@@ -228,29 +228,44 @@ static int CheckLoadedBitstream(int index) {
 //#### timeout): VGG16 multi4 _dma2 484 -> 590 images/s. Default: 0,7,7,0 on a bitstream with 4 EVTAs, else 7,7,7,7
 //#### (the boot value). EVTA_AFI_QOS=<hp0>,<hp1>,<hp2>,<hp3> sets these instead, EVTA_AFI_QOS=keep leaves the registers.
 //#### Written once per process (the registers stay after it: every EVTA executable writes them).
+//#### JO changed (2026-12-15, docs/resnet50_optimization.md §5.25): the write QoS apart from the read QoS. On a single-EVTA bitstream
+//#### the store's port HP1 gets write QoS 0 (read 7 as before): the DDR controller then takes its writes as normal priority (NPW)
+//#### instead of variable priority (VPW, which expires after PCFGWQOS1's timeout and then cuts into the reads). Fewer read / write
+//#### turns: STORE + residual 3.94 -> 4.92 GB/s, STORE during an inp LOAD 2.81 -> 4.85 GB/s, Resnet50Tv 10.45 -> 10.32 ms.
+//#### EVTA_AFI_WQOS=<hp0>,<hp1>,<hp2>,<hp3>: the write values (EVTA_AFI_QOS alone sets read and write to the same values).
 static void SetAfiQos(int nEvta) {
   static std::once_flag once;
   std::call_once(once, [nEvta] {
     const char *e = getenv("EVTA_AFI_QOS");
+    const char *ew = getenv("EVTA_AFI_WQOS");
     if (e && !strcmp(e, "keep")) return;
-    unsigned q[4] = {7, 7, 7, 7};
+    unsigned q[4] = {7, 7, 7, 7}, w[4] = {7, 7, 7, 7};
     if (e && *e) {
       if (sscanf(e, "%u,%u,%u,%u", &q[0], &q[1], &q[2], &q[3]) != 4 || q[0] > 15 || q[1] > 15 || q[2] > 15 || q[3] > 15) {
         fprintf(stderr, "EVTA_AFI_QOS=%s: give 4 values 0..15 (HP0..HP3) or keep\n", e);
         exit(3);
       }
+      for (int i = 0; i < 4; i++) w[i] = q[i];
     } else if (nEvta == 0) {
-      return;   // EVTA_NO_BIT_CHECK: the EVTA count is not known
+      if (!(ew && *ew)) return;   // EVTA_NO_BIT_CHECK: the EVTA count is not known
     } else if (nEvta >= 4) {
       //#### JO changed (2026-12-03): 4 EVTAs only (was >= 3). A 3-EVTA bitstream (multi3 p2c2, vivado.tcl VTA_HP_MAP=0,1,3) uses
       //#### HP0 / HP1 / HP3 = DDR ports 3 / 4 / 5, none shared: all 7
-      q[0] = q[3] = 0;
+      q[0] = q[3] = 0; w[0] = w[3] = 0;
+    } else if (nEvta == 1) {
+      w[1] = w[3] = 0;   //#### JO added (2026-12-15): the single EVTA's store ports (STHP1; "_s2": lane 1 writes on HP3)
+    }
+    if (ew && *ew) {
+      if (sscanf(ew, "%u,%u,%u,%u", &w[0], &w[1], &w[2], &w[3]) != 4 || w[0] > 15 || w[1] > 15 || w[2] > 15 || w[3] > 15) {
+        fprintf(stderr, "EVTA_AFI_WQOS=%s: give 4 values 0..15 (HP0..HP3)\n", ew);
+        exit(3);
+      }
     }
     for (int i = 0; i < 4; i++) {
       volatile uint32_t *r = static_cast<volatile uint32_t *>(VTAMapRegister(0xFD380000u + i * 0x10000u));
       if (r == MAP_FAILED) return;
       r[0x08 / 4] = q[i];
-      r[0x1C / 4] = q[i];
+      r[0x1C / 4] = w[i];
       VTAUnmapRegister((void *)r);
     }
   });

@@ -1,10 +1,12 @@
-# 12-11 ~ 12 코드 리뷰: run 잇기, STORE에서 residual, 겹치기, out 두 page, bias 합치기
+# 12-11 ~ 15 코드 리뷰: run 잇기, STORE에서 residual, 겹치기, out 두 page, bias 합치기, STORE pool, STORE lane 둘, run 끝 겹치기, conv0 / fc
 
 <style>table { border-collapse: collapse; } th, td { border: 1px solid #888; padding: 3px 6px; }</style>
 
 2026-12-13. [evta_2b_rqa_code_review.md](evta_2b_rqa_code_review.md)가 gsi(commit `893d86b`, 12-11)까지 다뤘다. 이 문서는 그 뒤 코드를 다룬다.
 - commit 6개(`6bc5708` ~ `5afbfa3`, 12-11 ~ 12)
 - 아직 commit하지 않은 시간 측정 스위치 둘(`EVTA_TIME_BATCH2`, `EVTA_TIME_NO_POOL`)
+- 12-14 ~ 15에 더한 것(§12–15): DRAM 처리량 시험 `drambench`(`f01001b`), HP 포트 쓰기 QoS, STORE lane 둘(`ST2`, `_s2`), 불량 행을 피하는 배치 스크립트. 뒤의 셋은 2026-12-15 작업 트리에 있고 아직 commit하지 않았다
+- 12-15에 더한 vtalib 일(§16–19): run 끝 STORE 겹치기, 다음 장의 conv0 입력 미리 묶기, conv0의 0인 탭 건너뛰기와 `-vta-conv0-rows`, fc 짝 step. 모두 작업 트리에 있다. 이 넷으로 Resnet50Tv는 10.32 → 9.84 ms다
 
 single EVTA Resnet50Tv는 gsi 15.15 ms(처리량)에서 시작했다. 이 기간에 **11.10 ms**가 됐다. DPU S(12.51 ms, 같은 2,048 MAC)보다 빠르다. 단계별 시간과 측정은 [resnet50_optimization.md](resnet50_optimization.md) §5.12–5.21에 있다.
 
@@ -41,6 +43,14 @@ single EVTA Resnet50Tv는 gsi 15.15 ms(처리량)에서 시작했다. 이 기간
 | 1×1 weight를 GEMM과 겹침 `EVTA_WGT_PP` | `5afbfa3` | vtalib | 11.76 → 11.31 | 중 2 |
 | 시간 측정 스위치 5개 | `8dc8b77` ~ 작업 트리 | vtalib | – | 하 2 |
 | max pool을 STORE에서 `SPOOL`(§11) | `c7d8cbf` | ISA, RTL store, vtalib | 11.11 → 10.45 | 중 2, 하 2 |
+| DRAM 처리량 시험 `drambench`(§12) | `f01001b`, 작업 트리 | 보드 시험 프로그램 | – | 하 2 |
+| HP 포트 쓰기 QoS 0 `EVTA_AFI_WQOS`(§13) | 작업 트리 | vtalib driver | 10.45 → 10.32 | 중 1, 하 1 |
+| STORE lane 둘 `ST2`, `_s2`(§14) | 작업 트리 | ISA, RTL store / GEMM, vtalib | 10.75 → 10.55<br>(378 MHz 판; `_sp` 403 MHz는 10.32) | 중 3, 하 2 |
+| 불량 행을 피하는 배치 스크립트(§15) | 작업 트리 | Vivado tcl | – | 중 1, 하 1 |
+| run 끝 STORE 겹치기 `EVTA_RUN_TAIL`(§16) | 작업 트리 | vtalib queue, `conv_kernel` | 10.32 → 10.09 | 중 2 |
+| 다음 장의 conv0 입력 미리 묶기 `EVTA_INPUT_PRE`(§17) | 작업 트리 | vtalib queue / bundle, 공통 main | 9.95 → 9.84 | 상 1, 중 3, 하 1 |
+| conv0의 0인 탭 건너뛰기 `EVTA_TAP_SKIP`,<br>`-vta-conv0-rows`(§18) | 작업 트리 | vtalib, 컴파일러 | 9.89 → 9.84<br>(`-vta-conv0-rows=4`는 느려서 기본 끔) | 중 3, 하 2 |
+| fc 짝 step `EVTA_FC_PAIR`(§19) | 작업 트리 | vtalib | 9.93 → 9.84 | 중 2, 하 2 |
 
 - ms는 처리량(`THROUGHPUT 1`, 장끼리 겹치지 않아 1장 지연과 같음)이다. 클럭이 바뀐 줄은 클럭 손해가 들어 있다.
 - 모든 단계에서 출력 byte가 같았다. 7개 모델 conv dump 1,267개, Resnet50Tv / Resnet18 / Resnet50 / MobileNetV2Tf 300장 출력 hash로 확인했다.
@@ -238,6 +248,16 @@ single EVTA Resnet50Tv는 gsi 15.15 ms(처리량)에서 시작했다. 이 기간
 | 하 | 시간 측정 스위치가 기본 경로에 있음 | 이름 규칙 |
 | 중 | STORE pool: emit 수와 x / y가 어긋나면 멈춤, 하드웨어 검사 없음(§11) | vtalib이 `ConvPool`에서만 만듦 |
 | 중 | STORE pool 줄 버퍼 64 entry(§11) | vtalib `ptw <= 64` |
+| 중 | 쓰기 QoS 레지스터는 보드 전체의 것이고 프로세스가 끝나도 남음(§13) | 실행 파일마다 다시 씀, `EVTA_AFI_QOS=keep` |
+| 중 | lane 둘: 두 lane의 STORE가 같은 DRAM 영역을 쓰면 순서가 뒤바뀜, 하드웨어 검사 없음(§14) | vtalib이 half 하나에 드는 STORE에만 `par`를 붙임 |
+| 중 | lane 둘: `par`가 붙은 STORE가 실제로 두 half에 걸치면 lane 0이 틀린 entry를 읽음(§14) | vtalib `Store2D`의 half 검사 한 곳 |
+| 중 | lane 둘: 403 / 580 MHz 배치가 아직 없음(§14) | 클럭이 맞는 판이 나올 때까지 `SYS_BIN`은 `_sp` |
+| 중 | incremental 배치는 pblock을 넘겨 셀을 놓을 수 있음(§15) | 스크립트의 `PROHIBIT`과 끝의 `CHK Y219` 줄 |
+| 중 | run 끝 겹치기: tail 상태마다 replay 기록이 따로 생김(§16) | `EVTA_REPLAY_MB` 한도, 넘으면 기록하지 않고 돎 |
+| 상 | 미리 묶기: `VTAInputNextReady(1)` 뒤에 main이 입력 메모리를 바꾸면 옛 그림이 들어감(§17) | 공통 main은 같은 입력을 되풀이할 때만 부름. 새 main은 API 주석의 규칙을 지킬 것 |
+| 중 | 미리 묶기: hook이 pool mutex를 잡은 기다림 안에서 불림(§17, 멈춤 버그가 났던 곳) | hook에서 alloc하지 않음 |
+| 중 | 탭 건너뛰기와 bias 합치기(`_bf`)의 조건이 서로 다른 곳에 있음(§18) | KH ≥ 2 대 1×1이라 겹치지 않음 |
+| 중 | fc 짝 step: 자리 표와 명령 루프가 같은 식을 두 번 씀(§19) | `EVTA_RES_CHECK=1` |
 
 ## 11. max pool을 STORE에서 (`SPOOL=1`, `_sp`, `c7d8cbf`, 12-13 더함)
 
@@ -268,3 +288,260 @@ single EVTA Resnet50Tv는 gsi 15.15 ms(처리량)에서 시작했다. 이 기간
 - **중: 줄 버퍼 64 entry를 넘는 폭은 vtalib이 막는다(`pool->ptw <= 64`).** RTL은 j를 6 bit로 세서 넘으면 겹쳐 쓴다.
 - **하: 처음 시험에서 pool 파이프라인 valid 비트에 reset이 없어 X가 `pq_n`으로 번져 멈췄다.** 고쳤다. testbench에 전체 watchdog(5 M cycle)을 넣어, 명령을 받지 않는 멈춤도 이제 보고한다.
 - **하: 통상 배치로는 GEMM이 −0.075 ns 아래로 가지 않았다.** `_bf` 판에서 incremental로 403 / 580을 맞췄다. 다음 판도 같은 기준 판에서 이을 수 있지만, HLS가 다시 스케줄되면 셀 이름이 바뀌어 80 % 조건을 넘지 못한다(`_opg` 판 기준이 그랬다).
+
+## 12. DRAM 처리량 시험 (`hwtest/drambench`, `f01001b`, 12-14 ~ 15 더함)
+
+**왜.** STORE와 LOAD가 포트 한계에 얼마나 가까운지를 모델 실행 시간에서 떼어 재야 했다([resnet50_optimization.md](resnet50_optimization.md) §5.24). GEMM 없이 LOAD / STORE 명령만 든 run을 돌려 GB/s를 낸다.
+
+**무엇을.**
+- `vtabundles_xcmpl/hwtest/drambench.cpp`: vtalib 없이 `/dev/mem`으로 명령을 직접 쓴다(`rawtest2.cpp`와 같은 방식). 명령은 비트 자리로 만든다. 그래서 vtalib 판과 무관하다.
+- 한 run은 명령 n개와 2n개로 두 번 돈다. 처리량은 (2n의 byte − n의 byte) ÷ (2n의 시간 − n의 시간)이다. 시작 / fetch / 끝의 고정 시간이 빠진다.
+- 종류: `w` weight LOAD, `i` 입력 LOAD, `s` STORE, `r` residual을 더하는 STORE, `p` / `q`는 `s` / `r`에 `par` 비트를 붙여 out half를 번갈아 쓴다(`drambench.cpp:149`, §14의 lane 둘 시험). 대문자는 배경으로 같이 돈다.
+- `DRAMBENCH_CHK=1`(`drambench.cpp:188`, 12-15): run 전에 대상 버퍼를 0xA5로 채우고, 시간 초과 때 STORE마다 DRAM에 닿은 byte 수를 낸다.
+- `run_drambench.sh`: bitstream을 올리고 기본 경우들을 차례로 돈다.
+
+**확인.**
+- `_sp` 판: weight LOAD 10.22, 입력 LOAD 6.35, STORE 5.33, residual STORE 3.93 GB/s(§5.24).
+- `DRAMBENCH_CHK`로 §14의 첫 `_s2` 판에서 lane 1이 0 byte를 쓴 것을 가려냈다(half 0의 STORE는 모두 닿음).
+
+**리뷰.**
+- **하: 명령 큐가 512개라 종류마다 250개까지다.** 넘기면 fetch가 막혀 두 종류가 동시에 돌지 않는다. 프로그램은 막지 않고 주석에만 있다.
+- **하: 시간 초과 뒤에는 bitstream을 다시 올려야 한다.** `run_drambench.sh`가 그 경우에서 멈추고 알린다.
+
+## 13. HP 포트의 쓰기 QoS 0 (`EVTA_AFI_WQOS`, 12-15, 작업 트리)
+
+**왜.** residual STORE가 포트 한계의 74 %에 머물고, 입력 LOAD와 겹치면 STORE가 2.81 GB/s로 떨어졌다. DDR controller가 QoS 4 이상의 쓰기를 "기다리면 급해지는 줄"로 다뤄, 읽기 사이에 쓰기가 끼어들며 방향을 자주 바꾸기 때문이었다([resnet50_optimization.md](resnet50_optimization.md) §5.25).
+
+**무엇을.** `L/lib/zcu102/pynq_driver.cc:236` `SetAfiQos`.
+- 전: 포트마다 값 하나를 읽기(`0x08`)와 쓰기(`0x1C`) 레지스터에 같이 썼다.
+- 지금: 읽기 `q[4]`와 쓰기 `w[4]`를 따로 둔다. EVTA 1개인 판은 `w[1] = w[3] = 0`이다(`:256`; HP1은 STORE, HP3은 `_s2` 판의 lane 1 쓰기). 읽기는 7 그대로다.
+- `EVTA_AFI_WQOS=<hp0>,<hp1>,<hp2>,<hp3>`은 쓰기 값만 바꾼다. `EVTA_AFI_QOS`는 전처럼 읽기와 쓰기를 같은 값으로 한다. `keep`은 레지스터를 건드리지 않는다.
+
+```cpp
+    } else if (nEvta == 1) {
+      w[1] = w[3] = 0;   // the single EVTA's store ports
+    }
+    ...
+      r[0x08 / 4] = q[i];
+      r[0x1C / 4] = w[i];      // was q[i]
+```
+
+**확인.** `_sp` 판, bitstream과 bundle은 그대로, 실행 파일만 다시 빌드.
+- drambench: residual STORE 3.94 → 4.92 GB/s, 입력 LOAD와 겹친 STORE 2.81 → 4.85 GB/s.
+- 처리량: Resnet50Tv 10.448 → 10.320 ms(−1.2 %), Resnet18 4.418 → 4.408, MobileNetV2Tf 4.953 → 4.936 ms. 결과 class 같음, conv dump 500개 checksum 같음.
+
+**리뷰.**
+- **중: 이 레지스터는 PS의 것이라 프로세스가 끝나도 남고, 보드를 같이 쓰는 다른 프로그램의 HP1 / HP3 쓰기에도 적용된다.** EVTA 실행 파일은 시작할 때마다 자기 값을 다시 쓴다. 다른 사용자의 설계가 HP1 쓰기에 높은 QoS를 기대하면 값을 되돌려야 한다(`EVTA_AFI_WQOS=7,7,7,7`).
+- **하: EVTA 4개 판의 값(0, 7, 7, 0)은 읽기와 쓰기를 같이 둔 채다.** 쓰기만 따로 재 보지 않았다.
+
+## 14. STORE lane 둘 (`ST2=1`, `_s2`, 12-15, 작업 트리)
+
+**왜.** STORE는 out entry를 사이클마다 하나(16 byte) 읽어 포트 하나로 쓴다(5.33 GB/s). out 버퍼는 32 × 32 GEMM(O2) 때부터 half 둘, 곧 따로 떨어진 BRAM 둘이다. 두 half를 같은 사이클에 하나씩 읽어 포트 둘로 쓰면 STORE가 두 배가 된다([resnet50_optimization.md](resnet50_optimization.md) §5.26). out 두 page(`OPG`)와는 무관하다. page는 half 안의 주소 한 비트다.
+
+**무엇을.**
+- `X/rtl/store_dma2.v`(새 파일): `store_dma` 둘(lane)과 그 앞의 나눔 회로다.
+  - 나눔 회로: 명령을 하나 받아 `pop_prev_dep`이면 g2s token을 꺼내고, lane의 FIFO(16칸씩)에 넣는다.
+    - `par`(명령 비트 241)가 있고 pool STORE가 아니면 lane = 그 STORE의 half(SRAM 주소 비트 11).
+    - 아니면 lane 0에 혼자 넣는다. lane 1이 빌 때까지 기다리고, 그 명령이 끝날 때까지 lane 1에 아무것도 주지 않는다(`excl`).
+  - token: `push_prev_dep`이 있는 명령마다 "그때까지 lane 0, lane 1에 준 명령 수"를 적어 둔다. 두 lane이 그만큼 끝내면 s2g token을 낸다. token 앞의 STORE가 모두 DRAM에 있다는 뜻은 lane 하나일 때와 같다.
+- `X/rtl/store_dma.v:87` `insn_done`: 명령 하나의 쓰기 응답이 모두 오면 한 번 뛴다. lane 1은 pool reader 없이(`POOL` 0) 만든다.
+- `X/rtl/gemm_2clk_bd.v:370` `st_out1`: half 1의 읽기 주소를 lane 1이 읽는 사이클에는 lane 1의 것으로 바꾼다.
+
+```verilog
+    wire [OA-1:0] sra1 = !st_out1_en ? sra : OPG ? {st_out1_addr[DW+4], st_out1_addr[DW+2:4]} : st_out1_addr[DW+2:4];
+    always @(posedge clk) begin
+      s0r <= om0[sra]; s0q <= s0r;
+      s1r <= om1[sra1]; s1q <= s1r;      // was om1[sra]
+```
+
+- `X/scripts/vivado.tcl` `VTA_STORE_2L`: lane 1의 쓰기는 `axi_smc1`(weight LOAD와 같이)을 지나 HP3으로, residual 읽기는 새 `axi_smc3`을 지나 HP2로 간다. Makefile `ST2=1`은 `STHP1`, `LOAD2P`, `O2`가 있어야 한다.
+- vtalib `Q:243`: STORE의 out entry가 모두 half 하나에 들면 `par`를 붙인다. `Q:260` `Store2()`는 bitstream 이름의 `_s2_` 또는 `EVTA_STORE2=0|1`로 정한다.
+
+```cpp
+    if (Store2() && !(spool_ >> 31 & 1) && src_memory_type == VTA_MEM_ID_OUT) {
+      const uint32_t H = VTA_ACC_BUFF_DEPTH / 2, n = x_size * y_size;
+      if (n == 0 || src_sram_index / H == (src_sram_index + n - 1) / H) insn->pad_1 |= 1ull << 49;
+    }
+```
+
+**같이 고친 것.** `store_dma.v:407`: 명령이 끝났는지를 `answered >= 명령의 burst 수`로 비교했다. 두 카운터는 32 bit라 bitstream을 올린 뒤 burst 2^32개를 넘으면 돌아서, 그때 걸쳐 있는 명령의 token이 오지 않는다. 차의 부호 비트로 비교하게 바꿨다(`tq_d[31]`). 시험으로 찾은 것이 아니라 읽다가 찾았다. 2^32개는 STORE만 5.33 GB/s로 쉬지 않고 약 55분 보낸 양이다(4 KB burst 기준 계산). run 스크립트는 실행마다 bitstream을 다시 올려 카운터가 0에서 시작한다.
+
+**확인.**
+- `rtl/tb/run_store_dma2.sh`(xsim): 무작위 명령 300개씩. 기본 판 seed 4개, `RES=1 POOL=1` seed 6개 모두 PASS(par 217–242개, pool 94–105개, token마다 그 앞의 쓰기가 DRAM 모델에 있는지 검사).
+- 같은 testbench의 속도 시험: 두 half에 256 byte 8줄씩, `par` 있음 15.88, 없음 10.45 byte / cycle. residual 포함 12.92.
+- 보드 359 MHz 판과 378 MHz 판: drambench STORE 5.33 → 10.64 GB/s, residual STORE 4.91 → 5.31–5.34 GB/s. conv dump 500개 checksum이 `_sp` 판과 같다(`EVTA_STORE2=0`도 같음). 멈춘 run 0.
+
+**리뷰.**
+- **중: 두 lane의 STORE는 서로 다른 DRAM 영역을 써야 한다.** lane 1의 명령이 먼저 받은 lane 0의 명령보다 앞서 끝날 수 있다. 같은 주소를 쓰면 나중 것이 이긴다는 순서가 깨진다. 하드웨어에는 검사가 없다. vtalib의 conv 출력은 kernel마다 출력 블록이 half 하나에 있어 겹치지 않는다. residual 읽기도 같은 규칙이다(다른 lane이 아직 쓰지 않은 곳을 읽으면 안 됨).
+- **중: `par`가 붙었는데 entry가 두 half에 걸치면 틀린 값을 쓴다.** lane 0은 half 1을 `st_out1`이 쉬는 사이클에만 바르게 읽는다. 검사는 vtalib `Store2D` 한 곳이다. 명령을 직접 만드는 시험 프로그램(`drambench` `p` / `q`)은 x × y ≤ 2048을 스스로 지킨다.
+- **중: 403 / 580 MHz에 맞는 배치가 아직 없다.** LUT가 70.3k → 79.1k(+8.8k)로 늘고, 울타리(불량 행 아래) 안 CLB가 89.2 → 94.5 % 찼다. 같은 클럭에서 얻는 1.0–4.3 %보다 클럭 손해가 크다(§5.26). 클럭이 맞기 전에는 `SYS_BIN`으로 쓰지 않는다.
+- **하: lane 1에는 pool reader가 없다.** pool STORE는 lane 0에 혼자 들어간다(전과 같은 속도). conv0 + pool의 STORE는 장당 한 층이다.
+- **하: 나눔 회로의 명령 수 카운터는 16 bit, token 표는 16칸이다.** 동시에 걸쳐 있는 명령은 FIFO 16 + 16칸으로 묶여 있어 넘지 않는다. FIFO 깊이를 키우면 같이 봐야 한다.
+
+## 15. 불량 행을 피하는 배치 스크립트 (`incr_impl.tcl`, `impl_var.tcl`, 12-15, 작업 트리)
+
+**왜.** 이 보드의 PL은 SLICE Y219 행이 고장이다. 설계는 pblock(`pb_below_y219`, `CONTAIN_ROUTING`)으로 그 아래에 가둔다. 그런데 §14의 첫 `_s2` bitstream은 lane 1이 멈췄다. incremental 배치(`read_checkpoint -incremental`)와 그 뒤의 `phys_opt_design`이 pblock을 넘겨 셀을 놓았기 때문이다.
+
+| 판 | Y219 행의 셀 | Y219 행에서 꺾이는 net |
+|---|---|---|
+| 처음부터 배치(`v_Explore`) | 0 | 0 |
+| incremental, 금지 없음(`v_incr_bf`) | 218 | 245 |
+| incremental, SLICE만 금지(`w_bf`) | 0 | 9 |
+| incremental, SLICE만 금지(`w_rt`, `w_sp`) | 0 | 0 |
+| incremental, SLICE + BRAM + DSP 금지(`x_bf`) | 0 | 0 |
+
+- `v_incr_bf`의 218개는 `axi_smc1`과 store lane 1의 셀이었다.
+- `w_bf`의 9개는 행 위쪽에 놓인 BRAM 하나(`RAMB36_X5Y44`)로 가는 net이었다. 그 net만 다시 배선해도 6개가 남았다.
+
+**무엇을.** 두 스크립트 모두 `open_checkpoint` 바로 뒤에 site를 금지한다.
+
+```tcl
+set_property PROHIBIT true [get_sites -regexp {SLICE_X\d+Y(219|2[2-9]\d|[3-9]\d\d)}]
+set_property PROHIBIT true [get_sites -regexp {(RAMB36_X\d+Y(4[3-9]|[5-9]\d|\d{3})|(RAMB18|DSP48E2)_X\d+Y(8[6-9]|9\d|\d{3}))}]
+```
+
+끝에서 Y219 행의 셀 수와 그 행 tile에 PIP이 있는 net 수를 `CHK Y219 cells <n> nets <n>`으로 낸다. 둘 다 0이어야 보드에 쓴다.
+
+**리뷰.**
+- **중: 기준 checkpoint에 이미 금지 자리에 놓인 셀이 있으면 incremental이 그 자리를 다시 쓴다.** `w_bf`를 기준으로 한 `x_wbf_ro`는 BRAM이 그대로 남아 net 9개가 다시 나왔고, `x_wbf`는 배치 초기화에서 오류로 끝났다. 기준은 Y219가 깨끗한 판만 쓴다.
+- **하: 금지 범위의 숫자(SLICE Y219, RAMB36 Y43, RAMB18 / DSP Y86)가 `fence_y219.xdc`의 pblock 범위와 따로 적혀 있다.** pblock을 바꾸면 같이 바꿔야 한다. incremental이 왜 pblock을 넘기는지는 밝히지 못했다.
+- 전에 incremental로 만든 `_sp` 기본 판(`rt_v_incr2`)은 다시 확인해 0 / 0이었다.
+
+## 16. run 끝의 STORE를 다음 run과 겹치기 (`EVTA_RUN_TAIL`, 12-15, 작업 트리)
+
+기능과 측정은 [resnet50_optimization.md](resnet50_optimization.md) §5.27에 있다. 여기는 코드와 위험만 적는다.
+
+**바뀐 곳.**
+
+| 파일 | 내용 |
+|---|---|
+| `include/zcu102/cmd_queue.h` | `TailOn` / `TailTake` / `TailSet` / `DrainTail`, `Synchronize`의 store 장벽 건너뛰기(`sync_keep_`),<br>replay key에 tail 붙이기, `Replay.tout_n` / `tout_info` / `store_bufs`, `WaitPendingFor`의 tail 검사 |
+| `include/zcu102/dat_queue.h` | `PrependStorePops`(run의 첫 명령 앞에 store token을 받는 NOP) |
+| `lib/Bundle/VTABundle.cpp` | `conv_kernel`: group 시작의 `VTATailTake`, `tailPop`, 입력 LOAD를 thread 0 weight LOAD 뒤로(`inpLate`),<br>마지막 group의 `VTATailSet` |
+| `lib/zcu102/api.cc`, 두 `runtime.h`,<br>`lib/simulator/runtime.cc` | `VTATailOn` / `VTATailTake` / `VTATailSet`(시뮬레이터는 항상 꺼짐) |
+
+**token 순서가 맞는 까닭.**
+- compute → load token은 서로 구별되지 않는다. 먼저 온 token을 먼저 받는다.
+- `tailPop`(앞 run의 store token을 받고 load에 token을 하나 줌) 앞에 주는 token은 thread 0의 reset token 하나뿐이다.
+- 입력 LOAD 앞에서 token을 받는 LOAD도 thread 0의 첫 weight LOAD 하나뿐이다.
+- 그래서 입력 LOAD가 받는 token은 `tailPop`의 것이거나 그 뒤의 것이다. 앞 run의 STORE가 끝나기 전에는 입력 LOAD가 시작하지 않는다.
+
+**위험.**
+
+| 위험 | 지금의 방어 | 남은 것 |
+|---|---|---|
+| 기록과 다른 tail 상태에서 replay | tail(token 수, page)이 replay key에 들어감 | key가 늘어 기록 수가 늘 수 있음(`EVTA_REPLAY_MB` 한도) |
+| CPU가 STORE 중인 버퍼를 읽음 | `WaitPendingFor`가 `DrainTail`을 부름.<br>버퍼를 모르면 항상 기다림 | conv 명령을 만드는 도중(token을 넘겨받은 뒤) CPU가 앞 출력을 읽는 경로는 없다고 보았음(검사: hash 300장) |
+| 다음 run이 out의 같은 page에 씀 | 넘겨받은 token을 group의 pending STORE로 넣어 기존 page 규칙을 그대로 씀 | out page가 아닌 mode는 넘기지 않음 |
+| out page가 아닌 다음 run | conv: group 시작에서 모두 받음.<br>그 밖: `Synchronize`가 첫 명령 앞에 받는 NOP을 넣음(reloc의 명령 번호도 옮김) | 없음 |
+| run이 FINISH로 끝난 뒤 STORE가 계속 돎 | 기록할 때(첫 장)만 그렇다. 다음 run의 입력 LOAD는 token을 기다림 | STORE 중 `RunStart`가 쓰는 레지스터는 같은 값(0)임 |
+
+**검사.** 300장 출력 hash 4개 모델 차이 0, conv dump 500개 md5 같음, 모델마다 1,000장 멈춤 없음, PC 시뮬레이터 시험 2개 통과.
+
+
+## 17. 다음 장의 conv0 입력을 미리 묶기 (`EVTA_INPUT_PRE`, 12-15, 작업 트리)
+
+기능과 측정은 [resnet50_optimization.md](resnet50_optimization.md) §5.28에 있다. 여기는 코드와 위험만 적는다.
+
+**바뀐 곳.**
+
+| 파일 | 내용 |
+|---|---|
+| `Q` | `SetPreWaitHook`, `WaitPending` 맨 앞에서 hook을 한 번 부름(`pre_wait_hook_`) |
+| `L/lib/zcu102/api.cc`, 두 `runtime.h`,<br>`L/lib/simulator/runtime.cc` | `VTASetPreWaitHook`(시뮬레이터는 0을 돌려줌: 꺼짐) |
+| `L/include/Bundle/VTAInputInt8.h` | `VTA_INPUT_NEXT`, `VTAInputNextReady(ready, src)` |
+| `B` | `InputStream.wr`(실제로 쓰는 버퍼) / `first`(첫 run의 줄 수), `InputPre`, `inputPreHook`,<br>`preprocess_conv0pack_stream`이 미리 묶은 줄을 넘겨받음, `convolution_wo_tr_impl`이 hook을 걺 |
+| 공통 main 15개 | `m.run()` 앞에 `VTAInputNextReady(1)`(같은 입력을 되풀이할 때만) |
+
+**핵심 코드(`Q` `WaitPending`).**
+
+```cpp
+if (pend_chain_ && pre_wait_hook_) {       // chain으로 이어진 run들이 도는 중
+  void (*h)(void *) = pre_wait_hook_;
+  pre_wait_hook_ = nullptr;                // 한 번만
+  h(pre_wait_ctx_);                        // CPU가 다음 장의 줄을 묶음(EVTA는 돌고 있음)
+  if (!pending_) return;                   // hook 안에서 기다림이 끝났으면 그만
+}
+```
+
+**버퍼 둘을 번갈아 쓰는 규칙.**
+- bundle의 packed 입력 버퍼(`buf`)와 vtalib이 만든 같은 크기의 버퍼(`alt`)가 있다. conv0은 `InputStream.wr`이 가리키는 쪽을 읽는다.
+- `otherFree`: 지금 conv0이 읽는 버퍼가 아닌 쪽을 EVTA가 더는 읽지 않는다는 표시다. 그 버퍼를 읽은 conv0 뒤에 기다림(`WaitPending`)이 한 번 있었으면 참이다.
+- replay 기록은 버퍼 주소마다 따로 생긴다(conv0 기록이 둘).
+- 넘겨받는 조건: bundle 버퍼, 입력 주소, 모든 인수(모양, pad, stride, `rowsPer`)가 미리 묶을 때와 같아야 한다. 다르면 버리고 처음부터 묶는다.
+
+**위험.**
+
+| 무게 | 위험 | 지금의 방어 | 남은 것 |
+|---|---|---|---|
+| 상 | main이 `VTAInputNextReady(1)`을 부른 뒤 입력 메모리를 바꾸면 옛 그림이 들어감 | main은 같은 입력을 되풀이할 때만 부름.<br>eval main(그림이 매번 다름)은 부르지 않음 | 규칙이 API 주석에만 있음.<br>카메라 입력에 쓰려면 `src`를 주고 그 메모리를 다음 `run`까지 그대로 둬야 함 |
+| 중 | hook이 `VTABufferAlloc` 안에서 불림(pool mutex를 잡은 채 기다림).<br>hook에서 다시 alloc하면 멈춤(실제로 났던 버그) | 두 번째 버퍼는 conv0 호출이 만들고 hook은 쓰기만 함 | hook에서 mutex를 잡는 vtalib 함수를 부르지 말 것(주석) |
+| 중 | 미리 묶은 줄을 다른 conv0이 받음 | 인수와 주소를 모두 비교 | 한 thread에 streamed conv0이 둘인 모델은 미리 묶지 않음(크기가 다르면 건너뜀) |
+| 중 | 미리 묶는 CPU 시간(Resnet 0.44 ms)이 남은 run보다 길면 CPU가 결과를 늦게 읽음 | 세 모델에서 모든 줄(`=2`)이 첫 줄만(`=1`)보다 느리지 않았음(§5.28 표) | DeiT(패치 임베딩 768채널)는 켜고 끈 차이가 0.1 ms(66.63 / 66.76 ms) |
+| 하 | CMA 버퍼 하나 더(Resnet 0.7 MB) | `EVTA_INPUT_PRE=0` | – |
+
+**검사.** conv dump 500개 md5 같음(미리 묶은 장 포함), 300장 출력 hash 4개 모델 차이 0(eval main: 이 경로를 타지 않음), 1,000장 연속 멈춤 없음. 버리는 경로(인수가 다른 경우)는 시험하지 않았다.
+
+## 18. conv0의 0인 탭 건너뛰기, packed 줄에 입력 여러 줄 (`EVTA_TAP_SKIP`, `-vta-conv0-rows`, 12-15, 작업 트리)
+
+기능과 측정은 [resnet50_optimization.md](resnet50_optimization.md) §5.29에 있다.
+
+**바뀐 곳.**
+
+| 파일 | 내용 |
+|---|---|
+| `B` | `gemmop_mxn.tap_skip_`(uop를 만들 때 그 kernel 줄을 건너뜀), `convTapSkipScan`(filter에서 0인 줄 찾기),<br>`conv_kernel`이 입력 블록(짝)마다 mask를 넣음 |
+| `lib/Backends/VTA/VTASave.cpp` | `-vta-conv0-rows`, `Conv0Pack.R / nT / D`, `writeConv0PackFilter`, 호출 인수에 `rowsPer` |
+| `L/lib/Bundle/CPUBundle_generic.cpp` | `Conv0PackDims.R`, `conv0packRows`의 줄 R개 루프와 NEON 경로 `tblR` |
+| `L/include/Bundle/VTABundle.h`,<br>`VTAInputInt8.h` | `VTA_CONV0_ROWS`, pack 함수들의 끝 인수 `rowsPer = 0` |
+| `include/Backends/VTA/VTASchedules.h` | R = 4 / 3 모양의 schedule 두 줄(기본 bundle에는 쓰이지 않음) |
+
+**탭 건너뛰기가 맞는 까닭.**
+- packed conv0의 kernel 줄 수는 ceil(KH / s)다. KH = 7, s = 2면 4줄 × 2 = 8칸인데 원래 kernel은 7줄이라 한 칸의 weight가 모두 0이다.
+- weight가 0인 GEMM step은 acc에 0을 더한다. 빼도 결과가 같다.
+- mask는 filter 버퍼를 직접 읽어 만든다(컴파일러가 알려 주는 것이 아니다). K2 짝 step은 두 블록 모두 0일 때만 뺀다.
+- 모든 줄이 0이면 빼지 않는다(reset이 첫 GEMM에 있을 수 있다).
+
+**위험.**
+
+| 무게 | 위험 | 지금의 방어 | 남은 것 |
+|---|---|---|---|
+| 중 | bias를 첫 GEMM에 넣는 판(`_bf`)에서 첫 step이 빠짐 | bias 합치기는 1×1 conv에만 쓰고, 탭 건너뛰기는 KH ≥ 2에만 씀 | 두 조건이 다른 곳에 있음 |
+| 중 | filter가 실행 중에 바뀌는 호출(matmul)에서 mask가 낡음 | streamed 첫 conv(상수 filter)에서만 scan | scan 조건(`stream && !dw`) 한 곳 |
+| 하 | `tap_skip_`가 uop 기록의 비교 키에 들어가 기록이 늘어남 | conv0 하나뿐 | – |
+| 중 | `-vta-conv0-rows`: 컴파일러(`getConv0Pack`)와 vtalib(`Conv0PackDims`)의 KH2 / CO 식이 따로 있음 | R = 4 / 3 bundle의 분류 결과와 confidence가 기본과 같음(보드) | conv dump는 층 모양이 달라 비교하지 못함.<br>기본 0이라 bundle은 그대로 |
+| 하 | `-vta-conv0-rows`는 더 느려서 쓰지 않는 옵션임 | 기본 0, 설명서에 적음 | conv0에 LOAD / GEMM 겹침이 생기면 다시 잼 |
+
+**검사.** 탭 건너뛰기: conv dump md5 같음, 300장 hash 차이 0. `-vta-conv0-rows`: Resnet50Tv / Resnet18(R = 4), MobileNetV2Tf(R = 3) 100장 결과와 confidence 같음.
+
+## 19. fc를 짝 step으로 (`EVTA_FC_PAIR`, 12-15, 작업 트리)
+
+기능과 측정은 [resnet50_optimization.md](resnet50_optimization.md) §5.30에 있다.
+
+**바뀐 곳.** `B`만: `fcPairOn`, `fcPairPos`, `gemm_fc_pair`, `fc_evta_core_pair`, `fullyconnected_evta_packed`의 입력 / 출력 복사와 replay key.
+
+**핵심 코드.**
+
+```cpp
+VTAUopLoopBegin(cmdh, p->cin_ / 2, 0, 1, 2);        // 입력 짝마다: inp +1 entry, wgt +2 entry
+for (uint32_t i = 0; i < p->hi_; i++)               // 출력 블록 둘 × 입력 블록 둘
+  VTAUopPushO2(cmdh, p->acc_ + i, 0, w(i), w(i) + 1, 1);
+if (p->lo_ > p->hi_)                                // 홀수면 남은 블록 하나 × 입력 블록 둘
+  VTAUopPushK2(cmdh, p->acc_ + p->hi_, 0, w(hi_), w(hi_) + 1);
+```
+
+**자리 규칙.**
+- 입력: `b.in`에 짝수 블록들을 먼저, 홀수 블록들을 뒤에 둔다. 앞 반은 inp entry의 아래 half, 뒤 반은 위 half로 LOAD한다.
+- weight: DRAM 배치는 그대로([출력 블록][입력 블록])다. 묶음의 앞 반 블록은 wgt 아래 half, 뒤 반은 위 half의 같은 entry에 LOAD한다.
+- 출력: 묶음마다 앞 반은 acc 아래 half, 뒤 반은 위 half다. STORE는 아래 자리들, 위 자리들 순서로 쓰고 CPU가 `fcPairPos` 표로 제자리에 옮긴다.
+
+**위험.**
+
+| 무게 | 위험 | 지금의 방어 | 남은 것 |
+|---|---|---|---|
+| 중 | weight −128: O2 step은 DSP 패킹이라 −127로 잘림 | load가 모든 weight를 잘라서 넣는 판(`_o2pkh`)이라 plain step도 같은 값을 씀.<br>300장 hash가 앞 실행 파일과 같음 | `EVTA_RES_CHECK`의 기준(CPU)은 자르지 않음: −128이 있는 모델에서는 두 경로 모두 다르게 나옴(이 변경 전과 같음) |
+| 중 | 자리 표(`fcPairPos`)와 명령을 만드는 루프가 같은 식을 두 번 씀 | 같은 함수로 nLo를 구함, 홀수 묶음이 세 모델에 모두 있음 | – |
+| 하 | 홀수 CIN, CIN > 512는 plain step으로 감 | `fcPairOn` | – |
+| 하 | 1×1 conv를 fc로 돌리는 경로(`saveEvtaConvAsFc`)도 같은 함수라 같이 바뀜 | MobileNetV2 / MobileNetV2Tf logits로 확인 | – |
+
+**검사.** `EVTA_RES_CHECK=1`: Resnet50Tv(2048 → 1000), Resnet18(512 → 1000), MobileNetV2Tf(1280 → 1001) 차이 0. 300장 hash 4개 모델 차이 0. 시뮬레이터에는 `_k2` / `_o2` 판 감지가 환경 변수라 기본으로 plain step이 돈다(시뮬레이터에서 짝 경로는 시험하지 않았다).

@@ -311,6 +311,13 @@ TVM_DLL void VTARequantAcc(VTACommandHandle cmd, int en);
 //#### `page` (0 / 1): out entry dst + page x VTA_ACC_BUFF_DEPTH, where a STORE reads it ("_opg" bitstreams; the simulator always).
 //#### The ALU writes page 0 only: no ALU instruction may be pushed while page 1 is set (abort).
 TVM_DLL void VTASetOutPage(VTACommandHandle cmd, int page);
+//#### JO added (2026-12-15, EVTA_RUN_TAIL, zcu102/cmd_queue.h TailTake): the store tokens a run leaves to the next run. On: 1 when
+//#### the runtime keeps them (chained runs on the board; the simulator: 0). Take: the tokens set aside in this run (from_prev 0)
+//#### or left by the last run (1; only before this run's first instruction), 0 if none; the caller pops them. Set: this run
+//#### ends with n store tokens not popped (info: the caller's note of them)
+TVM_DLL int VTATailOn(VTACommandHandle cmd);
+TVM_DLL uint32_t VTATailTake(VTACommandHandle cmd, uint64_t *info, int *from_prev);
+TVM_DLL void VTATailSet(VTACommandHandle cmd, uint32_t n, uint64_t info);
 //#### JO added (2026-12-12, docs/resnet50_optimization.md §5.18): the GEMM instructions pushed from now on (en 1) start each step from
 //#### acc[base + it_out] in the acc half of dst instead of acc[dst] (bias_add; "_bf" bitstreams, the simulator always): the bias row of
 //#### the kernel when it_out counts the kernels. en 0 turns it off again.
@@ -360,6 +367,9 @@ void VTAReplayEnd(VTACommandHandle cmdH, int ok);
 //#### VTASetSegmentTag(t) keep t; a replay calls hook(ctx, t) of run 0 before it and of run s + 1 while run s runs
 void VTASetSegmentTag(VTACommandHandle cmdH, int tag);
 void VTASetSegmentHook(VTACommandHandle cmdH, void (*hook)(void *ctx, int tag), void *ctx);
+//#### JO added (2026-12-15, EVTA_INPUT_PRE): hook(ctx) once before the next wait for chained runs (the next image's first conv0
+//#### rows packed meanwhile); 0 = no chained runs here (not set)
+int VTASetPreWaitHook(VTACommandHandle cmdH, void (*hook)(void *ctx), void *ctx);
 #ifdef __cplusplus
 }
 #endif
