@@ -432,12 +432,45 @@ set_property PROHIBIT true [get_sites -regexp {(RAMB36_X\d+Y(4[3-9]|[5-9]\d|\d{3
 |---|---|---|
 | 기록과 다른 tail 상태에서 replay | tail(token 수, page)이 replay key에 들어감 | key가 늘어 기록 수가 늘 수 있음(`EVTA_REPLAY_MB` 한도) |
 | CPU가 STORE 중인 버퍼를 읽음 | `WaitPendingFor`가 `DrainTail`을 부름.<br>버퍼를 모르면 항상 기다림 | conv 명령을 만드는 도중(token을 넘겨받은 뒤) CPU가 앞 출력을 읽는 경로는 없다고 보았음(검사: hash 300장) |
-| 다음 run이 out의 같은 page에 씀 | 넘겨받은 token을 group의 pending STORE로 넣어 기존 page 규칙을 그대로 씀 | out page가 아닌 mode는 넘기지 않음 |
-| out page가 아닌 다음 run | conv: group 시작에서 모두 받음.<br>그 밖: `Synchronize`가 첫 명령 앞에 받는 NOP을 넣음(reloc의 명령 번호도 옮김) | 없음 |
+| 다음 run이 out의 같은 page에 씀 | 넘겨받은 token을 group의 pending STORE로 넣어 기존 page 규칙을 그대로 씀 | out page가 아닌 mode는 page 0의 STORE로 적어 넘김(12-16, 아래) |
+| out page가 아닌 다음 run | conv: thread 0의 reset 앞에서 받음(12-16, 아래; 앞: group 시작).<br>그 밖: `Synchronize`가 첫 명령 앞에 받는 NOP을 넣음(reloc의 명령 번호도 옮김) | 없음 |
 | run이 FINISH로 끝난 뒤 STORE가 계속 돎 | 기록할 때(첫 장)만 그렇다. 다음 run의 입력 LOAD는 token을 기다림 | STORE 중 `RunStart`가 쓰는 레지스터는 같은 값(0)임 |
 
 **검사.** 300장 출력 hash 4개 모델 차이 0, conv dump 500개 md5 같음, 모델마다 1,000장 멈춤 없음, PC 시뮬레이터 시험 2개 통과.
 
+**12-16: out page와 상관없는 규칙(`EVTA_RUN_TAIL_ANY`, `EVTA_RUN_TAIL_PRE`, [resnet50_optimization.md](resnet50_optimization.md) §5.31).**
+
+```cpp
+// 주는 쪽. 앞: tailKeep = closeOut && ahead && pp && opgOn && ...
+const bool tailPg = pp && opgOn;
+bool tailKeep = closeOut && ahead && (tailPg || tailAny) && ...;   // tailPg가 아니면 info: STORE는 page 0, 다음 page 1
+
+// 받는 쪽. 앞: tailInp가 아니면 group 시작에서 모두 pop
+if (tailPreOn && fromPrev && tokIn && !(res && res->add)) tailPreN = tn;   // 지금 pop하지 않음
+auto tailPreAt = [&](uint32_t t) {          // thread 0의 첫 reset 바로 앞
+  if (!tailPreN || t != 0) return;
+  VTADepPush(vtaCmdH, 2, 1);                // weight LOAD가 받을 token (bias LOAD 또는 NOP에 붙음)
+  for (k < tailPreN) VTADepPop(vtaCmdH, 3, 2);   // 다음 compute 명령(reset)이 STORE를 기다림
+};
+const bool inpLate = (tailInp || tailPre) && channelIdx == 0 && ...;   // 입력 LOAD를 weight LOAD 뒤로
+```
+
+- 주는 쪽이 맞는 까닭: out page를 쓰지 않는 group은 `outOff`가 0이라 GEMM, ALU, STORE가 모두 out의 page 0만 쓴다. 한 run 안의 앞 group들이 남긴 STORE는
+  그 mode에서는 다음 group 시작에서 이미 받았으므로 마지막 group의 것만 남는다.
+- 받는 쪽이 맞는 까닭(token 순서): compute가 load에 주는 token은 차례로 ① `tailPreAt`의 것, ② thread 0 reset의 것, ③ 다음 thread reset의 것이다.
+  load가 받는 차례는 ① thread 0의 weight LOAD, ② 첫 입력 LOAD, ③ 다음 thread의 LOAD다. ②와 ③은 STORE token을 받은 뒤에 나오므로 입력 LOAD와
+  다음 thread의 LOAD(depthwise는 thread마다 입력을 읽는다)는 STORE 뒤에 시작한다. weight LOAD가 없는 group(weight가 남아 있음)은 ①을 NOP이 받는다.
+- reset 앞의 bias LOAD는 acc에만 쓴다. reset과 GEMM은 token 뒤다. reset이 없는 conv(bias를 첫 GEMM에)는 `tailPreAt`이 token을 받는 NOP을 만들고 그 NOP이 ②를 준다.
+
+| 위험 | 지금의 방어 | 남은 것 |
+|---|---|---|
+| thread 0의 reset 앞에 out을 쓰는 compute 명령이 생김 | 지금은 bias LOAD와 uop LOAD뿐 | `conv_kernel`에 reset 앞 명령을 더할 때 `tailPreAt` 위치를 다시 볼 것 |
+| ALU epilogue의 residual LOAD(자기 token) | `res && res->add`이면 `tailPre`를 쓰지 않음 | 없음 |
+| out page를 쓰지 않으면서 out의 page 1을 읽는 STORE | 지금은 없음(page 1은 `outOff`로만 씀) | 새 STORE mode를 만들 때 |
+| replay key | tail(token 수, info)이 key에 들어감. 변수는 기록할 때만 읽음 | 없음 |
+
+- 검사: 기본 설정 6개 모델과 `EVTA_OUT_PAGE=0` 3개 모델의 conv dump md5 차이 0, 두 설정에서 1,000장 × 3 모델 멈춤 없음, 300장 hash 4개 모델 차이 0.
+  PC 시뮬레이터에서는 run 끝 겹치기가 꺼져 있어 이 경로를 시험하지 못한다.
 
 ## 17. 다음 장의 conv0 입력을 미리 묶기 (`EVTA_INPUT_PRE`, 12-15, 작업 트리)
 

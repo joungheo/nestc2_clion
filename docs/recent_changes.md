@@ -25,6 +25,10 @@
 
 ---
 
+### 2026-12-16 ubuntu2 — run 끝 STORE 겹치기를 out page와 상관없는 규칙으로(`EVTA_RUN_TAIL_ANY`, `EVTA_RUN_TAIL_PRE`, vtalib 기본)
+- **바뀐 것:** vtalib-systolic `conv_kernel`: 어느 conv run이든 끝 STORE를 넘기고, 다음 run은 weight / bias LOAD를 그 STORE와 겹친다(reset / GEMM / 입력 LOAD는 STORE 뒤; 다른 out page면 reset까지). 결과는 같고 MobileNetV2Tf 4.650 → 4.614 ms, Resnet은 그대로([resnet50_optimization.md](resnet50_optimization.md) §5.31).
+- **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir). bundle과 bitstream은 그대로.
+
 ### 2026-12-15 저녁 ubuntu2 — conv0 입력 미리 묶기(`EVTA_INPUT_PRE`), 0인 탭 건너뛰기(`EVTA_TAP_SKIP`), fc 짝 step(`EVTA_FC_PAIR`), 이 파일 정리
 - **바뀐 것**(모두 vtalib-systolic 기본, bitstream과 bundle은 그대로, 결과 같음. Resnet50Tv 10.09 → 9.84 ms):
   - 다음 장의 conv0 입력을 앞 장의 끝과 겹쳐 묶는다. 공통 main이 `VTAInputNextReady(1)`을 부른다([resnet50_optimization.md](resnet50_optimization.md) §5.28).

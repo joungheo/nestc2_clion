@@ -247,7 +247,11 @@ make ip && make bin                    # ~30 min; PROFILE=1 adds compute counter
   image's last runs run; the common main calls `VTAInputNextReady(1)`, a pre-wait hook in `cmd_queue.h` `WaitPending`; the hook must not allocate
   VTA buffers: it runs inside `VTABufferAlloc`'s wait), `EVTA_TAP_SKIP` (the packed conv0's all-zero kernel rows get no GEMM steps), `EVTA_FC_PAIR`
   (the EVTA fc with K2 + O2 paired steps, a quarter of the steps). model-compiler `-vta-conv0-rows=<R>` (R input rows per packed conv0 row) exists
-  but is slower (input LOAD x 1.5, CPU pack x 3): default 0.
+  but is slower (input LOAD x 1.5, CPU pack x 3): default 0. 12-16 the run tail no longer depends on the out pages (§5.31): any conv run leaves its last STOREs
+  (`EVTA_RUN_TAIL_ANY`), the next conv run overlaps thread 0's weight / bias LOADs with them and does its reset, GEMMs and input LOAD after them
+  (`EVTA_RUN_TAIL_PRE`; the reset too only when it writes the other out page): MobileNetV2Tf 4.650 -> 4.614 ms, Resnet unchanged, with
+  `EVTA_OUT_PAGE=0` Resnet50Tv 10.56 -> 10.41 ms; depthwise groups still wait for the STOREs inside a run (the ALU writes out page 0 only,
+  bound -0.22 ms with an ALU `out_page` bit).
 - Sources: [vta-hw-zcu102-single/](vta-hw-zcu102-single/) (vta-hw Xilinx flow with vtalib's 256-bit
   `hw_spec.h`, `zcu102` target in `config/`, `config/vta_config.json` = 16/16/19/18).
 - Output: `build/hardware/xilinx/vivado/<CONF>[_prof]/export/vtahw_<CONF>[_prof].{bit,bin,hwh,xsa}` plus

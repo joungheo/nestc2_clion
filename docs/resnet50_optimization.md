@@ -1533,8 +1533,9 @@ out SRAM ─(16 B/cycle)─> 가로 max 3 ─(emit 열만)─> 세로 max(줄 �
 
 - token: load / compute / store 모듈이 서로 "끝났다"를 알리는 신호다. 받는 쪽은 token이 올 때까지 기다린다.
 - 입력 LOAD는 기다려야 한다. 앞 run의 STORE가 쓴 DRAM을 읽기 때문이다.
-- out page(§5.17)가 있어야 겹칠 수 있다. 앞 run의 STORE가 읽는 out page와 다른 page에 다음 run이 쓴다. page는 run을 넘어서도 번갈아 쓴다.
-- out page를 쓰지 않는 run(depthwise, epilogue가 있는 conv, conv가 아닌 호출)은 run의 첫 명령 앞에서 token을 받는다. 앞과 같은 동작이다.
+- reset과 GEMM까지 겹치려면 out page(§5.17)가 있어야 한다. 앞 run의 STORE가 읽는 out page와 다른 page에 다음 run이 쓴다. page는 run을 넘어서도 번갈아 쓴다.
+- weight / bias LOAD는 out을 건드리지 않으므로 out page와 상관없이 겹칠 수 있다. 12-15의 코드는 이 경우를 만들지 않았고(out page를 쓰지 않는 run은
+  첫 명령 앞에서 token을 받았다), 12-16에 규칙을 일반으로 바꿨다(§5.31).
 
 **코드.**
 - `cmd_queue.h`: `TailSet` / `TailTake` / `DrainTail`. 넘긴 token 수는 replay key에 들어간다(같은 conv라도 넘겨받은 token이 다르면 다른 기록). `WaitPendingFor`는 STORE가 쓰는 버퍼를 CPU가 건드릴 때만 기다린다.
@@ -1692,6 +1693,78 @@ out SRAM ─(16 B/cycle)─> 가로 max 3 ─(emit 열만)─> 세로 max(줄 �
 **작업 중 고친 결함.** 미리 묶기의 hook이 `VTABufferAlloc` 안의 기다림에서 불렸고, hook이 다시 버퍼를 할당해 같은 mutex에서 멈췄다(MobileNetV2Tf 한 번). vtalib의 버퍼를 conv0 호출이 미리 만들게 고쳤다.
 
 **자원.** 하드웨어 변경 없음(LUT / FF / BRAM / DSP 0).
+
+### 5.31 run 끝 STORE 겹치기를 out page와 상관없는 규칙으로 (`EVTA_RUN_TAIL_ANY`, `EVTA_RUN_TAIL_PRE`, vtalib, 12-16)
+
+**규칙.** §5.27은 out page를 쓰는 conv에서만 겹쳤다. 그것은 원리가 아니라 구현의 제한이었다. 앞 run의 STORE와 부딪히는 것은 다음뿐이다.
+
+| 다음 run의 일 | 쓰는 곳 | 앞 run의 STORE(out을 읽고 DRAM에 씀)와 |
+|---|---|---|
+| weight LOAD | wgt | 부딪히지 않음 |
+| bias LOAD | acc | 부딪히지 않음 |
+| reset, GEMM | acc, out | 같은 out page면 부딪힘 |
+| 입력 LOAD | inp (DRAM에서 읽음) | 부딪힘 (STORE가 쓰는 DRAM을 읽음) |
+
+그래서 규칙을 이렇게 정했다.
+- 어느 conv run이든 끝의 STORE를 기다리지 않고 token을 다음 run에 넘긴다.
+- 다음 conv run은 thread 0의 weight / bias LOAD를 STORE와 같이 한다. reset, GEMM, 입력 LOAD는 STORE가 끝난 뒤에 한다.
+- 다른 out page에 쓸 수 있을 때만 reset과 첫 GEMM까지 겹친다(§5.27의 동작, 그대로).
+
+**지금 판(`_sp`)에서 out page를 쓰지 않는 group**(보드 로그 `EVTA_AHEAD_LOG=1`):
+
+| 모델 | conv group 수 | out page를 쓰는 group | 쓰지 않는 group |
+|---|---|---|---|
+| Resnet50Tv | 268 | 268 | 0 |
+| Resnet18 | 55 | 55 | 0 |
+| MobileNetV2Tf | 421 | 153 | 268 (depthwise) |
+
+- group: conv 한 번을 출력 채널 묶음으로 나눈 한 토막이다. run 하나에 group이 여럿 들어간다.
+- depthwise는 채널별 shift를 ALU로 하고 ALU는 out의 page 0에만 쓴다. 그래서 out page를 번갈아 쓰지 못한다.
+
+**코드(`conv_kernel`).**
+- 주는 쪽(`tailKeep`, `EVTA_RUN_TAIL_ANY=0`이면 앞과 같음): out page를 쓰지 않는 group도 token을 넘긴다. 그 STORE는 page 0만 읽으므로
+  "page 0의 STORE, 다음 page는 1"이라고 적는다. 다음 run이 out page를 쓰면 page 1에 쓰면서 §5.27대로 겹친다.
+- 받는 쪽(`tailPre`, `EVTA_RUN_TAIL_PRE=0`이면 앞과 같음): 다른 page에 쓸 수 없는 group(out page 없음, depthwise)은
+  - thread 0의 bias LOAD 뒤, 첫 reset 앞에서 token을 받는다(`tailPreAt`). reset이 없는 conv(§5.18)는 token만 받는 NOP을 둔다.
+  - 그 앞에 compute → load token을 하나 주어 thread 0의 weight LOAD가 먼저 가게 한다.
+  - 첫 입력 LOAD는 그 weight LOAD 뒤로 옮기고 reset의 token을 받는다(`inpLate`, depthwise는 `dwIn`).
+- ALU epilogue의 residual LOAD가 있는 group은 예전대로 첫 명령 앞에서 받는다(자기 token 순서가 따로 있다).
+
+**보드(`_sp` 403.1 / 579.4 MHz, 처리량 ms, 번갈아 2번 × 100장; MobileNetV2Tf와 DeiT는 5번 더):**
+
+| 모델 | §5.30까지 | 주는 쪽 | 주는 쪽 + 받는 쪽 |
+|---|---|---|---|
+| Resnet50Tv | 9.840 | 9.842 | 9.842 |
+| Resnet18 | 4.140 | 4.139 | 4.139 |
+| MobileNetV2Tf | 4.650 | 4.627 | **4.614** |
+| MobileNetV2 | 4.647 | 4.625 | 4.611 |
+| VGG16 | 1.884 | 1.885 | 1.885 |
+| DeiT | 66.65 | 66.58 | 66.65 |
+
+- Resnet50Tv는 모든 conv가 out page로 reset까지 겹치고 있어 그대로다. 바뀌는 것은 depthwise가 있는 MobileNetV2다(−0.8 %).
+- DeiT의 차이는 측정 흩어짐(5번에 0.16 ms) 안이다.
+
+**out page를 끈 설정(`EVTA_OUT_PAGE=0`)**. out page를 없앤 판의 모습이다.
+
+| 모델 | run 끝 겹치기 끔<br>(`EVTA_RUN_TAIL=0`) | 12-15 코드 | 일반 규칙 |
+|---|---|---|---|
+| Resnet50Tv | 10.564 | 10.563 | **10.414** |
+| Resnet18 | 4.493 | 4.493 | **4.457** |
+| MobileNetV2Tf | 4.758 | 4.760 | **4.716** |
+
+- 12-15 코드는 out page가 없으면 run 끝 겹치기가 동작하지 않았다. 일반 규칙은 Resnet50Tv에서 −0.15 ms다.
+- out page가 있을 때의 이득은 −0.23 ms(§5.27)였다. 그 가운데 약 2/3가 weight / bias LOAD의 몫이고 나머지가 reset과 첫 GEMM의 몫이다.
+- out page의 값은 일반 규칙 기준 Resnet50Tv 10.414 → 9.842 ms(−0.57 ms)다. 대부분 run 안에서 group 사이의 STORE를 겹치는 몫이다(§5.17).
+
+**검사.**
+- conv dump md5: 기본 설정 6개 모델 차이 0(Resnet50Tv 212, Resnet18 80, MobileNetV2Tf 208, DeiT 295, MobileNetV2 208, VGG16 52개), `EVTA_OUT_PAGE=0` 3개 모델 차이 0.
+- 1,000장 연속: 기본 설정과 `EVTA_OUT_PAGE=0` 각각 3개 모델, 멈춤과 틀린 결과 없음.
+- 300장 출력 hash: Resnet50Tv, Resnet18, Resnet50, MobileNetV2Tf 차이 0.
+- 자원: 소프트웨어만 바뀌었다. LUT / FF / BRAM / DSP 0.
+
+**남은 것.** depthwise의 큰 몫은 run 안에 있다. depthwise group은 앞 group의 STORE가 끝나야 계산을 시작한다. 그 대기를 없앤 상한(`EVTA_TIME_STORE_NOWAIT=2`,
+결과는 틀림)은 MobileNetV2Tf 4.628 → 4.405 ms(−0.22 ms)다. ALU가 out page를 고를 수 있어야 얻는다(RTL: ALU 명령에 `out_page` 비트). conv가 아닌 호출
+(avg pool, fc, layer norm)은 여전히 첫 명령 앞에서 token을 받는다.
 
 ## 6. EVTA 4개 처리량의 변화
 

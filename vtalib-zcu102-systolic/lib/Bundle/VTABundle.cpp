@@ -2106,6 +2106,13 @@ void conv_kernel(uint32_t sizeOutTileH,
     //#### STOREs write the DRAM it reads): thread 0's bias / weight LOADs and reset overlap the run before's last STOREs. Not
     //#### taken in this way (all popped here, as a run's end did): a group that is not an out page one, depthwise, tokens set
     //#### aside earlier in this same run
+    //#### JO added (2026-12-16, docs/resnet50_optimization.md 5.31): tailPre: a group that cannot write another out page than the
+    //#### STOREs read (no out pages, depthwise, the same page) still overlaps what does not touch out: the tokens are popped
+    //#### before thread 0's first reset (tailPreAt below; thread 0's bias LOADs before it), a compute -> load token pushed
+    //#### before those pops lets thread 0's weight LOAD go, and the first input LOAD (behind that weight LOAD, inpLate) takes
+    //#### the reset's token. Not with an ALU epilogue's residual LOADs (their own tokens). EVTA_RUN_TAIL_PRE=0: popped here as before
+    static const bool tailPreOn = !getenv("EVTA_RUN_TAIL_PRE") || atoi(getenv("EVTA_RUN_TAIL_PRE")) != 0;
+    uint32_t tailPreN = 0;
     bool tailInp = false;
     if (gAhead.nSt == 0 && VTATailOn(vtaCmdH)) {
       uint64_t info = 0;
@@ -2117,8 +2124,16 @@ void conv_kernel(uint32_t sizeOutTileH,
           gAhead.st[i] = {(uint32_t)(info >> (3 + 5 * i) & 15), (uint32_t)(info >> (7 + 5 * i) & 1), true, true};
         if (fromPrev) gAhead.par = (uint32_t)(info >> 2 & 1);
         tailInp = fromPrev && tokIn && pp && opgOn && !dw;
+        //#### JO added (2026-12-16): a page group whose page the STOREs read gets nothing from tailInp: tailPre too
+        if (tailInp) {
+          bool other = false;
+          for (uint32_t i = 0; i < gAhead.nSt; i++) other = other || gAhead.st[i].par != gAhead.par;
+          if (!other && tailPreOn) tailInp = false;
+        }
         if (!tailInp) {
-          for (uint32_t k = 0; k < tn; k++) VTADepPop(vtaCmdH, 3, 2);
+          //for (uint32_t k = 0; k < tn; k++) VTADepPop(vtaCmdH, 3, 2);
+          if (tailPreOn && fromPrev && tokIn && !(res && res->add)) tailPreN = tn;
+          else for (uint32_t k = 0; k < tn; k++) VTADepPop(vtaCmdH, 3, 2);
           gAhead.nSt = 0;
         }
       }
@@ -2155,6 +2170,14 @@ void conv_kernel(uint32_t sizeOutTileH,
       gAhead.nSt = 0;
       VTADepPush(vtaCmdH, 2, 1);
     };
+    //#### JO added (2026-12-16, tailPre): before thread 0's first instruction that writes out (or its reset token when there is none)
+    auto tailPreAt = [&](uint32_t t) {
+      if (!tailPreN || t != 0) return;
+      VTADepPush(vtaCmdH, 2, 1);
+      for (uint32_t k = 0; k < tailPreN; k++) VTADepPop(vtaCmdH, 3, 2);
+      tailPreN = 0;
+    };
+    const bool tailPre = tailPreN != 0;
     if (outOff) VTASetOutPage(vtaCmdH, 1);   //#### JO added (2026-12-12, opgOn): back to 0 before the STOREs
 
     //#### JO changed (2026-11-16, EVTA_LOAD_AHEAD): the inp half alternates across the groups of a run (was: channel 0
@@ -2255,12 +2278,14 @@ void conv_kernel(uint32_t sizeOutTileH,
             if (!accKeepHit(idEVTA, keepT(threadIdx), h ? 2 : 0, vta_bias_buf, bOff + h * nP, nInHalf(h), sram_offset + h * ACC_MEM_ENTRY))
               VTALoadBuffer2D(vtaCmdH, (int32_t *)vta_bias_buf, bOff + h * nP, nInHalf(h), 1, 16 * nInHalf(h), 0, 0, 0, 0,
                               sram_offset + h * ACC_MEM_ENTRY, 3);
+            if (!o2m && !skipBR) tailPreAt(threadIdx);   //#### JO added (2026-12-16)
             if (!o2m && !skipBR)
               pushBiasReset(vtaCmdH, idEVTA, outputSramBaseAddr + h * ACC_MEM_ENTRY, sram_offset + h * ACC_MEM_ENTRY, T,
                             nInHalf(h), 1);
           }
           if (o2m && !skipBR) {   //#### JO added (2026-12-08): one bias reset for both halves
             gHalf = resetHalf;   //#### JO: resetHalf (2026-12-09)
+            tailPreAt(threadIdx);   //#### JO added (2026-12-16)
             pushBiasReset(vtaCmdH, idEVTA, outputSramBaseAddr, sram_offset, T, nP, 1);
             gHalf = HalfSpec();
           }
@@ -2268,8 +2293,10 @@ void conv_kernel(uint32_t sizeOutTileH,
         if (!accKeepHit(idEVTA, keepT(threadIdx), 0, vta_bias_buf, bOff, R * nFilterinLoop, sram_offset))
           VTALoadBuffer2D(vtaCmdH, (int32_t *)vta_bias_buf, bOff,
                           R * nFilterinLoop, 1, 16 * R * nFilterinLoop, 0, 0, 0, 0, sram_offset, 3);
+        if (!skipBR) tailPreAt(threadIdx);   //#### JO added (2026-12-16)
         if (!skipBR) pushBiasReset(vtaCmdH, idEVTA, outputSramBaseAddr, sram_offset, T, nFilterinLoop, R);
         }
+        tailPreAt(threadIdx);   //#### JO added (2026-12-16): no reset (skipBR): the pops on a NOP that pushes the token below
         if (tokIn) VTADepPush(vtaCmdH, 2, 1);   //#### JO: tokIn (2026-11-16, EVTA_LOAD_AHEAD)
         if (tailInp && !tailAll && threadIdx == 0) tailPop();   //#### JO added (2026-12-15, EVTA_RUN_TAIL)
         continue;
@@ -2277,6 +2304,7 @@ void conv_kernel(uint32_t sizeOutTileH,
       //#### JO changed (2026-12-07, O2): a reset per half
       //#### JO changed (2026-12-08): o2m: one reset for both halves (gHalf)
       if (o2m) gHalf = resetHalf;   //#### JO: resetHalf (2026-12-09)
+      tailPreAt(threadIdx);   //#### JO added (2026-12-16)
       for (uint32_t h = 0; h < (o2 && !o2m ? 2u : 1u); h++) {
       ResetAcc reset;
       reset.base_ = outputSramBaseAddr + h * ACC_MEM_ENTRY;
@@ -2504,11 +2532,13 @@ void conv_kernel(uint32_t sizeOutTileH,
         uint32_t weightSramBaseAddr =
             threadIdx * (WGT_MEM_ENTRY / nVirtualThread);
         VTADepPop(vtaCmdH, 2, 1);
-        const bool inpLate = tailInp && channelIdx == 0 && (threadIdx == 0 || tailAll);   //#### JO added (2026-12-15, EVTA_RUN_TAIL)
+        //const bool inpLate = tailInp && channelIdx == 0 && (threadIdx == 0 || tailAll);   //#### JO added (2026-12-15, EVTA_RUN_TAIL)
+        const bool inpLate = (tailInp || tailPre) && channelIdx == 0 && (threadIdx == 0 || tailAll);   //#### JO: + tailPre (2026-12-16)
         if (resPre && channelIdx == 0)   //#### JO added (2026-11-15): the residual with the tile's first input
           resPreLoad(threadIdx);
         //#### JO added (2026-11-08, depthwise): each output block's own input block, into the thread's inp half
-        if (dw) {
+        //#### JO changed (2026-12-16, tailPre): dwIn; thread 0's after its weight LOAD when inpLate
+        auto dwIn = [&] {
           const uint32_t inTile = resizedInTileH * resizedInTileW;
           for (uint32_t fIdx = 0; fIdx < nFilterinLoop; fIdx++) {
             const uint32_t blk = (filterIdx * nVirtualThread + threadIdx) * nFilterinLoop + fIdx;
@@ -2521,6 +2551,9 @@ void conv_kernel(uint32_t sizeOutTileH,
                             threadIdx * (INP_MEM_ENTRY / nVirtualThread) + (fIdx % nP) * inTile |
                                 (fIdx >= nP ? 1u << VTA_INP_HI_BIT : 0u), 2);
           }
+        };
+        if (dw) {
+          if (!inpLate) dwIn();
         } else
         //#### JO changed (2026-12-15, EVTA_RUN_TAIL): inpLate: after the thread's weight LOADs, with the tail pop's token (below)
         //if(threadIdx==0) {
@@ -2578,6 +2611,7 @@ void conv_kernel(uint32_t sizeOutTileH,
         const bool lateAll = tailAll && channelIdx == 0;   // the input LOAD after the last thread's weights, then every token
         if (inpLate && (!lateAll || threadIdx == nVirtualThread - 1)) {   //#### JO added (2026-12-15, EVTA_RUN_TAIL): the first input LOAD, after the STOREs of the run before
           VTADepPop(vtaCmdH, 2, 1);
+          if (dw) dwIn(); else   //#### JO added (2026-12-16, tailPre)
           loadBuffer2D(vtaCmdH, vta_input_buf, src_offset, x_size, y_size, inputWStride, x_pad_before, y_pad_before,
                        resizedInTileW - x_pad_before - x_size, resizedInTileH - y_pad_before - y_size, inputSramBaseAddr, 2);
           if (pr)
@@ -3195,14 +3229,23 @@ void conv_kernel(uint32_t sizeOutTileH,
     //#### JO changed (2026-12-15, EVTA_RUN_TAIL): a run's last out page group leaves them to the next run (VTATailSet: counts,
     //#### pages and the next page; taken at the next group's start above, also if that group is still in this run)
     static const int stNoWaitT = getenv("EVTA_TIME_STORE_NOWAIT") ? atoi(getenv("EVTA_TIME_STORE_NOWAIT")) : 0;
-    bool tailKeep = closeOut && ahead && pp && opgOn && !stNoWaitT && gAhead.nSt > 0 && VTATailOn(vtaCmdH);
+    //bool tailKeep = closeOut && ahead && pp && opgOn && !stNoWaitT && gAhead.nSt > 0 && VTATailOn(vtaCmdH);
+    //for (uint32_t i = 0; tailKeep && i < gAhead.nSt; i++)
+    //  tailKeep = gAhead.st[i].pp && gAhead.st[i].opg && gAhead.st[i].n < 16;
+    //#### JO changed (2026-12-16, docs/resnet50_optimization.md 5.31): also a group that does not use the out pages (depthwise, an
+    //#### ALU epilogue; EVTA_RUN_TAIL_ANY=0: as before). Its STOREs read out page 0 only (outOff 0), so they are left as page 0
+    //#### STOREs and the next page is 1: a next run on the out pages writes page 1 and overlaps them as it does a page run's
+    //#### (its input LOAD after them, tailInp); any other next run pops them before its first instruction as before
+    static const bool tailAny = !getenv("EVTA_RUN_TAIL_ANY") || atoi(getenv("EVTA_RUN_TAIL_ANY")) != 0;
+    const bool tailPg = pp && opgOn;
+    bool tailKeep = closeOut && ahead && (tailPg || tailAny) && !stNoWaitT && gAhead.nSt > 0 && VTATailOn(vtaCmdH);
     for (uint32_t i = 0; tailKeep && i < gAhead.nSt; i++)
-      tailKeep = gAhead.st[i].pp && gAhead.st[i].opg && gAhead.st[i].n < 16;
+      tailKeep = (!tailPg || (gAhead.st[i].pp && gAhead.st[i].opg)) && gAhead.st[i].n < 16;
     if (tailKeep) {
-      uint64_t info = gAhead.nSt | (uint64_t)((gAhead.par ^ 1) & 1) << 2;
+      uint64_t info = gAhead.nSt | (uint64_t)(tailPg ? (gAhead.par ^ 1) & 1 : 1) << 2;
       uint32_t tn = 0;
       for (uint32_t i = 0; i < gAhead.nSt; i++) {
-        info |= (uint64_t)(gAhead.st[i].n | (gAhead.st[i].par & 1) << 4) << (3 + 5 * i);
+        info |= (uint64_t)(gAhead.st[i].n | (tailPg ? gAhead.st[i].par & 1 : 0) << 4) << (3 + 5 * i);
         tn += gAhead.st[i].n;
       }
       VTATailSet(vtaCmdH, tn, info);
