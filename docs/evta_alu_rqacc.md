@@ -7,7 +7,7 @@ Resnet50의 residual conv에서 conv 출력을 int8로 바꾸는 ALU 세 단계(
 ## 목표
 
 1. **호환 모델 1개 이상:** DPU S가 600 GOPS를 넘는 Model Zoo 모델 가운데 ResNet50(`pt_resnet50`)을 같은 float 모델로 돌린다([resnet50_optimization.md](resnet50_optimization.md)).
-2. **속도:** EVTA 4개로 **689 GOPS** 이상. DPU S 79.92 fps × 8.2 GOP = 655.3 GOPS의 105 %(688.1)다. 우리 GOPS는 bundle 연산량 8.178 GOP로 세므로 84.25 fps, copy 하나 47.48 ms다.
+2. **속도:** EVTA 4개로 **687 GOPS** 이상. 같은 모델이므로 1장 연산량은 양쪽 모두 우리 bundle 값 8.178 GOP로 센다. DPU S 79.92 fps × 8.178 GOP = 653.6 GOPS의 105 %(686.3)다. 84.0 fps, copy 하나 47.62 ms다(AMD 표는 8.2 GOP로 세어 655.3 GOPS).
 3. **같은 MAC 수:** DPU S와 같은 2,048 MAC / 클럭(밖 클럭 기준)으로 한다.
 
 이 변경 전에는 682 GOPS(83.4 fps, copy 47.96 ms)였다. 0.48 ms(1.0 %)가 모자랐다.
@@ -126,7 +126,7 @@ Resnet50의 residual conv에서 conv 출력을 int8로 바꾸는 ALU 세 단계(
 
 - 클럭당 MAC은 4 × 512(밖 클럭 기준, GEMM 클럭을 2배로 셈)이다. top-1은 dump가 같아 g2b와 같다(Resnet50Tv ImageNet val 76.15 → 75.29 %).
 - GOPS = 한 장의 GOP × fps(`run_prof.sh`가 찍는 값: Resnet50 / Resnet50Tv 8.178, Resnet18 3.700, VGG16 0.630, MobileNetV2 0.658, DeiT 2.182 GOP; [evta_perf_latest.md](evta_perf_latest.md)).
-- **목표 2:** Resnet50Tv 706 GOPS가 689 GOPS(DPU S 655.3 GOPS의 105 %)를 넘는다(107.8 %). fps로 DPU S의 108.1 %다. HP 282 판으로도 693 GOPS로 넘었다.
+- **목표 2:** Resnet50Tv 706 GOPS가 687 GOPS(DPU S 653.6 GOPS의 105 %)를 넘는다. GOPS와 fps 모두 DPU S의 108.1 %다. HP 282 판으로도 693 GOPS로 넘었다.
 - **클럭 350 / 525:** HP 333 판의 배치 / 배선을 그대로 두고 MMCM만 바꾼 판이 4개 동시 Resnet50Tv 86.2 → **89.2 fps(729 GOPS)**, Resnet50 85.4 → 88.3, Resnet18 223.9 → 234.7, VGG16 663.0 → 668.8, MobileNetV2Tf 373.2 → 380.1, DeiT 48.6 → 48.9 fps(번갈아 3번, dump = g2b)다. 이것이 multi4 기본이다. 344 / 537.5와 338.5 / 550은 GEMM −0.027 / −0.070 ns로 못 맞췄다.
 - **550 MHz 시도(모두 실패):** `FREQ=340 GFREQ=550`으로 다시 빌드(`m4_build.sh g5`; HLS 목표 클럭은 `FREQ`와 상관없어 HLS IP는 그대로)하고, 같은 opt dcp로 여섯 갈래를 동시에 돌렸다(EVTA 340.0 / GEMM 552.4 MHz).
 

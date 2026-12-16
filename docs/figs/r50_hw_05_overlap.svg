@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="640" viewBox="0 0 1180 640" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif">
+<title>GEMM 밖의 일을 GEMM과 겹치기: 1 × 1 conv의 group 둘</title>
+<defs><marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker><marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f5f98"/></marker><marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c06a10"/></marker><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3c8a35"/></marker><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker><marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6d4596"/></marker><marker id="agr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888888"/></marker></defs>
+<rect x="0" y="0" width="1180" height="640" fill="#ffffff"/>
+<text x="590.0" y="32" font-size="19" fill="#333333" text-anchor="middle" font-weight="bold">GEMM 밖의 일을 GEMM과 겹치기: 1 × 1 conv의 group 둘</text>
+<text x="20" y="82" font-size="15" fill="#333333" text-anchor="start" font-weight="bold">앞 (2b)</text>
+<text x="116" y="82" font-size="12.5" fill="#888888" text-anchor="start" font-weight="normal">한 group의 일이 차례로 돌고, 다음 group은 STORE가 끝난 뒤에 시작</text>
+<rect x="150" y="96" width="1010" height="34" fill="#f7f7f7" stroke="#dddddd" stroke-width="1"/>
+<text x="140" y="117.76" font-size="12.5" fill="#333333" text-anchor="end" font-weight="normal">load 모듈</text>
+<rect x="150" y="138" width="1010" height="34" fill="#f7f7f7" stroke="#dddddd" stroke-width="1"/>
+<text x="140" y="159.76" font-size="12.5" fill="#333333" text-anchor="end" font-weight="normal">compute 모듈</text>
+<rect x="150" y="180" width="1010" height="34" fill="#f7f7f7" stroke="#dddddd" stroke-width="1"/>
+<text x="140" y="201.76" font-size="12.5" fill="#333333" text-anchor="end" font-weight="normal">store 모듈</text>
+<rect x="150" y="99" width="86" height="28" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="193.0" y="117.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">weight LOAD</text>
+<rect x="238" y="99" width="62" height="28" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="269.0" y="117.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">입력 LOAD</text>
+<rect x="302" y="141" width="48" height="28" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="326.0" y="159.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">reset</text>
+<rect x="352" y="141" width="128" height="28" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="416.0" y="159.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">GEMM n</text>
+<rect x="482" y="141" width="76" height="28" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="520.0" y="159.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">ALU rq 3단계</text>
+<rect x="560" y="183" width="86" height="28" rx="6" fill="#f1eaf8" stroke="#6d4596" stroke-width="1.6"/>
+<text x="603.0" y="201.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">STORE n</text>
+<rect x="650" y="99" width="86" height="28" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="693.0" y="117.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">weight LOAD</text>
+<rect x="738" y="99" width="62" height="28" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="769.0" y="117.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">입력 LOAD</text>
+<rect x="802" y="141" width="48" height="28" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="826.0" y="159.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">reset</text>
+<rect x="852" y="141" width="128" height="28" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="916.0" y="159.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">GEMM n + 1</text>
+<rect x="982" y="141" width="76" height="28" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="1020.0" y="159.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">ALU rq 3단계</text>
+<rect x="1060" y="183" width="86" height="28" rx="6" fill="#f1eaf8" stroke="#6d4596" stroke-width="1.6"/>
+<text x="1103.0" y="201.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">STORE n + 1</text>
+<line x1="648" y1="92" x2="648" y2="222" stroke="#888888" stroke-width="1.2" stroke-dasharray="5,4"/>
+<text x="400" y="234" font-size="12" fill="#888888" text-anchor="middle" font-weight="normal">group n</text>
+<text x="900" y="234" font-size="12" fill="#888888" text-anchor="middle" font-weight="normal">group n + 1</text>
+<text x="20" y="278" font-size="15" fill="#333333" text-anchor="start" font-weight="bold">지금</text>
+<text x="56" y="278" font-size="12.5" fill="#888888" text-anchor="start" font-weight="normal">같은 일이 겹쳐 돌고, compute 모듈은 GEMM만 잇달아 돈다</text>
+<rect x="150" y="292" width="1010" height="34" fill="#f7f7f7" stroke="#dddddd" stroke-width="1"/>
+<text x="140" y="313.76" font-size="12.5" fill="#333333" text-anchor="end" font-weight="normal">load 모듈</text>
+<rect x="150" y="334" width="1010" height="34" fill="#f7f7f7" stroke="#dddddd" stroke-width="1"/>
+<text x="140" y="355.76" font-size="12.5" fill="#333333" text-anchor="end" font-weight="normal">compute 모듈</text>
+<rect x="150" y="376" width="1010" height="34" fill="#f7f7f7" stroke="#dddddd" stroke-width="1"/>
+<text x="140" y="397.76" font-size="12.5" fill="#333333" text-anchor="end" font-weight="normal">store 모듈</text>
+<rect x="150" y="337" width="150" height="28" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="225.0" y="355.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">GEMM n (bias, rq 포함)</text>
+<rect x="302" y="337" width="150" height="28" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="377.0" y="355.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">GEMM n + 1 (bias, rq 포함)</text>
+<rect x="454" y="337" width="150" height="28" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="529.0" y="355.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">GEMM n + 2 (bias, rq 포함)</text>
+<rect x="150" y="295" width="70" height="28" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="185.0" y="313.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">입력</text>
+<rect x="222" y="295" width="78" height="28" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="261.0" y="313.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">weight n + 1</text>
+<rect x="302" y="295" width="70" height="28" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="337.0" y="313.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">입력</text>
+<rect x="374" y="295" width="78" height="28" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="413.0" y="313.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">weight n + 2</text>
+<rect x="454" y="295" width="70" height="28" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="489.0" y="313.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">입력</text>
+<rect x="302" y="379" width="88" height="28" rx="6" fill="#f1eaf8" stroke="#6d4596" stroke-width="1.6"/>
+<text x="346.0" y="397.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">STORE n</text>
+<rect x="454" y="379" width="88" height="28" rx="6" fill="#f1eaf8" stroke="#6d4596" stroke-width="1.6"/>
+<text x="498.0" y="397.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">STORE n + 1</text>
+<rect x="606" y="379" width="88" height="28" rx="6" fill="#f1eaf8" stroke="#6d4596" stroke-width="1.6"/>
+<text x="650.0" y="397.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">STORE n + 2</text>
+<rect x="606" y="295" width="88" height="28" rx="6" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="650.0" y="313.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">다음 run의 LOAD</text>
+<rect x="696" y="337" width="94" height="28" rx="6" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="743.0" y="355.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">다음 run의 GEMM</text>
+<line x1="605" y1="288" x2="605" y2="418" stroke="#888888" stroke-width="1.2" stroke-dasharray="5,4"/>
+<text x="612" y="430" font-size="12" fill="#888888" text-anchor="start" font-weight="normal">run의 끝</text>
+<circle cx="185" cy="290" r="10" fill="#c0392b"/>
+<text x="185" y="294.5" font-size="12.5" fill="#ffffff" text-anchor="middle" font-weight="bold">1</text>
+<circle cx="261" cy="290" r="10" fill="#c0392b"/>
+<text x="261" y="294.5" font-size="12.5" fill="#ffffff" text-anchor="middle" font-weight="bold">2</text>
+<circle cx="164" cy="334" r="10" fill="#c0392b"/>
+<text x="164" y="338.5" font-size="12.5" fill="#ffffff" text-anchor="middle" font-weight="bold">3</text>
+<circle cx="290" cy="334" r="10" fill="#c0392b"/>
+<text x="290" y="338.5" font-size="12.5" fill="#ffffff" text-anchor="middle" font-weight="bold">4</text>
+<circle cx="346" cy="412" r="10" fill="#c0392b"/>
+<text x="346" y="416.5" font-size="12.5" fill="#ffffff" text-anchor="middle" font-weight="bold">5</text>
+<circle cx="650" cy="290" r="10" fill="#c0392b"/>
+<text x="650" y="294.5" font-size="12.5" fill="#ffffff" text-anchor="middle" font-weight="bold">6</text>
+<rect x="810" y="292" width="350" height="118" rx="6" fill="#ffffff" stroke="#bbbbbb" stroke-width="1"/>
+<text x="985" y="326" font-size="13.5" fill="#333333" text-anchor="middle" font-weight="bold">같은 시간에 group 둘 → 셋쯤</text>
+<text x="985" y="350" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">compute 모듈이 기다리던 시간이</text>
+<text x="985" y="369" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">load / store와 겹쳐 사라졌다</text>
+<text x="985" y="394" font-size="11.5" fill="#888888" text-anchor="middle" font-weight="normal">(시간 축은 개념도, 비례가 아님)</text>
+<text x="60" y="470" font-size="13.5" fill="#333333" text-anchor="start" font-weight="bold">무엇으로 겹쳤나</text>
+<text x="870" y="470" font-size="13.5" fill="#333333" text-anchor="start" font-weight="bold">Resnet50Tv 1장</text>
+<circle cx="42" cy="488" r="10" fill="#c0392b"/>
+<text x="42" y="492.5" font-size="12.5" fill="#ffffff" text-anchor="middle" font-weight="bold">1</text>
+<text x="60" y="492" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">입력 LOAD를 한 블록 더 앞서 보냄 (EVTA_INP2, vtalib)</text>
+<text x="870" y="492" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">14.24 → 13.48 ms</text>
+<circle cx="42" cy="512" r="10" fill="#c0392b"/>
+<text x="42" y="516.5" font-size="12.5" fill="#ffffff" text-anchor="middle" font-weight="bold">2</text>
+<text x="60" y="516" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">1 × 1 conv의 weight를 GEMM 도는 동안 받음 (EVTA_WGT_PP, vtalib)</text>
+<text x="870" y="516" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">아래 3과 합쳐</text>
+<circle cx="42" cy="536" r="10" fill="#c0392b"/>
+<text x="42" y="540.5" font-size="12.5" fill="#ffffff" text-anchor="middle" font-weight="bold">3</text>
+<text x="60" y="540" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">bias를 첫 GEMM이 더함: reset 바퀴 없음 (_bf)</text>
+<text x="870" y="540" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">11.76 → 11.10 ms</text>
+<circle cx="42" cy="560" r="10" fill="#c0392b"/>
+<text x="42" y="564.5" font-size="12.5" fill="#ffffff" text-anchor="middle" font-weight="bold">4</text>
+<text x="60" y="564" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">requantize를 GEMM / ALU 한 번에: ALU 3단계 없음 (_rqa, _grqa)</text>
+<text x="870" y="564" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">21.28 → 19.70 ms</text>
+<circle cx="42" cy="584" r="10" fill="#c0392b"/>
+<text x="42" y="588.5" font-size="12.5" fill="#ffffff" text-anchor="middle" font-weight="bold">5</text>
+<text x="60" y="588" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">STORE를 다음 group의 GEMM과 겹침 (acc ping-pong, out 두 page _opg)</text>
+<text x="870" y="588" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">13.48 → 11.76 ms</text>
+<circle cx="42" cy="608" r="10" fill="#c0392b"/>
+<text x="42" y="612.5" font-size="12.5" fill="#ffffff" text-anchor="middle" font-weight="bold">6</text>
+<text x="60" y="612" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">run 끝의 STORE를 다음 run의 LOAD와 겹침 (EVTA_RUN_TAIL, vtalib)</text>
+<text x="870" y="612" font-size="13" fill="#333333" text-anchor="start" font-weight="normal">10.32 → 10.09 ms</text>
+</svg>

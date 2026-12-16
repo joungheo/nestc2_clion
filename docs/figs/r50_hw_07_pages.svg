@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="486" viewBox="0 0 1180 486" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif">
+<title>STORE와 다음 group의 GEMM이 부딪치지 않게: out 두 page</title>
+<defs><marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker><marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f5f98"/></marker><marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c06a10"/></marker><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3c8a35"/></marker><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker><marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6d4596"/></marker><marker id="agr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888888"/></marker></defs>
+<rect x="0" y="0" width="1180" height="486" fill="#ffffff"/>
+<text x="590.0" y="32" font-size="19" fill="#333333" text-anchor="middle" font-weight="bold">STORE와 다음 group의 GEMM이 부딪치지 않게: out 두 page</text>
+<rect x="16" y="50" width="566" height="330" rx="8" fill="#fafafa" stroke="#bbbbbb" stroke-width="1.2"/>
+<text x="299.0" y="76" font-size="16" fill="#333333" text-anchor="middle" font-weight="bold">앞: out 한 벌</text>
+<text x="299.0" y="97" font-size="12.5" fill="#888888" text-anchor="middle" font-weight="normal">다음 group의 GEMM이 STORE가 읽는 자리에 쓴다 → 기다림</text>
+<rect x="40" y="190" width="130" height="60" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="105.0" y="215.775" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">GEMM</text>
+<text x="105.0" y="233.32500000000002" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">group n + 1</text>
+<rect x="428" y="190" width="130" height="60" rx="6" fill="#f1eaf8" stroke="#6d4596" stroke-width="1.6"/>
+<text x="493.0" y="215.775" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">STORE</text>
+<text x="493.0" y="233.32500000000002" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">group n</text>
+<rect x="234" y="120" width="130" height="46" rx="6" fill="#ffffff" stroke="#333333" stroke-width="1.6"/>
+<text x="299.0" y="138.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">acc (int32)</text>
+<text x="299.0" y="155.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">한 벌</text>
+<polyline points="170,205 206,205 206,143 232,143" fill="none" stroke="#3c8a35" stroke-width="1.8" marker-end="url(#ag)"/>
+<rect x="234" y="196" width="130" height="70" rx="6" fill="#fbe9e7" stroke="#c0392b" stroke-width="1.6"/>
+<text x="299.0" y="218.5" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">out (int8)</text>
+<text x="299.0" y="235.375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">한 벌</text>
+<text x="299.0" y="252.25" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">group n의 결과</text>
+<polyline points="364,222 426,222" fill="none" stroke="#6d4596" stroke-width="1.8" marker-end="url(#ap)"/>
+<polyline points="170,236 232,236" fill="none" stroke="#c0392b" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#ar)"/>
+<text x="202" y="284" font-size="12" fill="#c0392b" text-anchor="middle" font-weight="normal">쓰면 안 됨</text>
+<text x="299.0" y="330" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">STORE n이 끝날 때까지 GEMM n + 1이 기다린다</text>
+<text x="299.0" y="352" font-size="12.5" fill="#888888" text-anchor="middle" font-weight="normal">1장에서 STORE 기다림 약 1.6 ms</text>
+<rect x="598" y="50" width="566" height="330" rx="8" fill="#fafafa" stroke="#bbbbbb" stroke-width="1.2"/>
+<text x="881.0" y="76" font-size="16" fill="#333333" text-anchor="middle" font-weight="bold">지금: out 두 page (_opg)</text>
+<text x="881.0" y="97" font-size="12.5" fill="#888888" text-anchor="middle" font-weight="normal">group마다 page를 바꿔 쓴다 → STORE와 GEMM이 같이 돈다</text>
+<rect x="622" y="190" width="130" height="60" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="687.0" y="215.775" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">GEMM</text>
+<text x="687.0" y="233.32500000000002" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">group n + 1</text>
+<rect x="1010" y="190" width="130" height="60" rx="6" fill="#f1eaf8" stroke="#6d4596" stroke-width="1.6"/>
+<text x="1075.0" y="215.775" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">STORE</text>
+<text x="1075.0" y="233.32500000000002" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">group n</text>
+<rect x="816" y="120" width="130" height="46" rx="6" fill="#ffffff" stroke="#333333" stroke-width="1.6"/>
+<text x="881.0" y="138.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">acc (int32)</text>
+<text x="881.0" y="155.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">한 벌</text>
+<polyline points="752,205 788,205 788,143 814,143" fill="none" stroke="#3c8a35" stroke-width="1.8" marker-end="url(#ag)"/>
+<rect x="816" y="186" width="130" height="46" rx="6" fill="#f1eaf8" stroke="#6d4596" stroke-width="1.6"/>
+<text x="881.0" y="204.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">out page 0</text>
+<text x="881.0" y="221.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">group n의 결과</text>
+<rect x="816" y="244" width="130" height="46" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="881.0" y="262.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">out page 1</text>
+<text x="881.0" y="279.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">group n + 1이 씀</text>
+<polyline points="946,209 1008,209" fill="none" stroke="#6d4596" stroke-width="1.8" marker-end="url(#ap)"/>
+<polyline points="752,236 788,236 788,267 814,267" fill="none" stroke="#3c8a35" stroke-width="1.8" marker-end="url(#ag)"/>
+<text x="881.0" y="330" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">GEMM 명령의 out_page bit가 page를 고른다</text>
+<text x="881.0" y="352" font-size="12.5" fill="#888888" text-anchor="middle" font-weight="normal">out 2 × 2,048 entry, BRAM 287 → 303개</text>
+<rect x="16" y="396" width="566" height="74" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="299.0" y="420.5" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">acc ping-pong (EVTA_ST_PP, vtalib만)</text>
+<text x="299.0" y="437.375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">1 × 1 conv: thread의 acc 몫을 반으로 나눠 group이 번갈아 씀</text>
+<text x="299.0" y="454.25" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">13.48 → 12.27 ms</text>
+<rect x="598" y="396" width="566" height="74" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="881.0" y="420.5" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">out 두 page (_opg, EVTA_OUT_PAGE)</text>
+<text x="881.0" y="437.375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">acc는 통째로 쓰므로 3 × 3 conv와 layer3 · 4도 겹친다</text>
+<text x="881.0" y="454.25" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">12.27 → 11.76 ms</text>
+</svg>

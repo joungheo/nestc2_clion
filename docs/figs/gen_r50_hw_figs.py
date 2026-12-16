@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# JO added (2026-12-16): the figures of docs/resnet50_optimization.md (5.34 and the summary).
+# JO added (2026-12-16): the figures of docs/resnet50_optimization.md (5.34 and the summary; 04 - 07: the earlier steps, 5.1 - 5.22).
 # usage: python3 docs/figs/gen_r50_hw_figs.py docs/figs        (style of gen_evta_stres_figs.py)
 import sys, html
 OUT = sys.argv[1]
@@ -175,4 +175,188 @@ def progress():
     f.save()
 
 
-ports(); rjoin(); progress()
+# ---------------------------------------------------------------- 4. the GEMM grown: A, B, K2, 2b  (5.1 - 5.4)
+def gemm():
+    f = Fig('r50_hw_04_gemm', 1180, 500, 'GEMM 키우기: 클럭당 MAC 256 → 2,048')
+    PW = 275
+    P = [('A: 16 × 16, 한 클럭', '밖 = GEMM 400 MHz', 1, 0, ['클럭당 256 MAC', 'DSP 256개', ''], '56.48 ms', '', 'grey'),
+         ('B: GEMM만 빠른 클럭', '밖 403 / GEMM 579 MHz', 1, 0, ['클럭당 512 MAC', 'DSP 256개 (그대로)', '점선 안: GEMM 클럭 579 MHz'], '41.34 ms', '−27 %', 'blue'),
+         ('K2: 32 × 16', '입력 블록 둘을 한 step에', 2, 0, ['클럭당 1,024 MAC', 'DSP 512개', '배열 둘이 입력 블록 짝을 계산'], '27.85 ms', '−33 %', 'green'),
+         ('2b: 32 × 32', 'DSP 하나에 weight 둘', 2, 1, ['클럭당 2,048 MAC', 'DSP 512개 (그대로)', '겹친 네모: 커널 k와 k + 1'], '21.28 ms', '−24 %', 'purple')]
+    for i, (nm, sub, na, pk, facts, ms, pc, col) in enumerate(P):
+        x = 16 + i * (PW + 16)
+        f.add(f'<rect x="{x}" y="50" width="{PW}" height="436" rx="8" fill="#fafafa" stroke="#bbbbbb" stroke-width="1.2"/>')
+        f.text(x + PW / 2, 76, nm, 16, INK, 'middle', True)
+        f.text(x + PW / 2, 97, sub, 12.5, GREY)
+        cx = x + PW / 2
+        if i >= 1:   # the GEMM clock domain
+            f.add(f'<rect x="{x + 22}" y="168" width="{PW - 44}" height="150" rx="8" fill="none" stroke="{MK["o"]}" stroke-width="1.4" stroke-dasharray="6,4"/>')
+        f.box(cx - 70, 116, 140, 34, 'grey', [f'inp: 입력 {16 * na}채널'], 12.5, bold0=False)
+        aw = 92
+        xs = [cx - aw / 2] if na == 1 else [cx - aw - 10, cx + 10]
+        for ax in xs:
+            if pk:
+                f.add(f'<rect x="{ax + 7}" y="183" width="{aw}" height="{aw}" rx="5" fill="{C["orange"][0]}" stroke="{C["orange"][1]}" stroke-width="1.4"/>')
+            f.box(ax, 190, aw, aw, col, ['16 × 16', '배열'], 12.5)
+            f.arrow([(ax + aw / 2, 150), (ax + aw / 2, 188)], 'k')
+            f.arrow([(ax + aw / 2, 282), (ax + aw / 2, 336)], 'k')
+        f.box(cx - 100, 338, 200, 34, 'grey', [f'acc: 출력 {32 if pk else 16}채널'], 12.5, bold0=False)
+        for j, t in enumerate(facts):
+            f.text(cx, 396 + j * 19, t, 13 if j < 2 else 12, INK if j < 2 else GREY)
+        f.text(cx - (26 if pc else 0), 470, ms, 17, INK, 'middle', True)
+        if pc:
+            f.text(cx + 52, 470, pc, 13.5, MK['g'], 'start', True)
+        if i < 3:
+            f.arrow([(x + PW + 1, 250), (x + PW + 15, 250)], 'gr', 2.2)
+    f.save()
+
+
+# ---------------------------------------------------------------- 5. one conv run before / after the overlaps  (5.8 - 5.19, 5.27)
+def overlap():
+    f = Fig('r50_hw_05_overlap', 1180, 640, 'GEMM 밖의 일을 GEMM과 겹치기: 1 × 1 conv의 group 둘')
+    X0, LH = 150, 34
+
+    def lanes(y, name, sub):
+        f.text(20, y - 14, name, 15, INK, 'start', True)
+        f.text(20 + len(name) * 15 + 6, y - 14, sub, 12.5, GREY, 'start')
+        for k, nm in enumerate(['load 모듈', 'compute 모듈', 'store 모듈']):
+            yy = y + k * (LH + 8)
+            f.add(f'<rect x="{X0}" y="{yy}" width="1010" height="{LH}" fill="#f7f7f7" stroke="#dddddd" stroke-width="1"/>')
+            f.text(X0 - 10, yy + LH * 0.64, nm, 12.5, INK, 'end')
+
+    def seg(y, lane, a, b, col, t, size=11.5):
+        f.box(X0 + a, y + lane * (LH + 8) + 3, b - a, LH - 6, col, [t], size, bold0=False)
+
+    def mark(x, y, n):
+        f.add(f'<circle cx="{x}" cy="{y}" r="10" fill="{MK["r"]}"/>')
+        f.text(x, y + 4.5, str(n), 12.5, '#ffffff', 'middle', True)
+
+    # ---- before: everything in a row
+    y = 96
+    lanes(y, '앞 (2b)', '한 group의 일이 차례로 돌고, 다음 group은 STORE가 끝난 뒤에 시작')
+    for g, o in ((0, 0), (1, 500)):
+        n = 'n' if g == 0 else 'n + 1'
+        seg(y, 0, o, o + 86, 'blue', 'weight LOAD'); seg(y, 0, o + 88, o + 150, 'blue', '입력 LOAD')
+        seg(y, 1, o + 152, o + 200, 'orange', 'reset'); seg(y, 1, o + 202, o + 330, 'green', f'GEMM {n}')
+        seg(y, 1, o + 332, o + 408, 'orange', 'ALU rq 3단계'); seg(y, 2, o + 410, o + 496, 'purple', f'STORE {n}')
+    f.line(X0 + 498, y - 4, X0 + 498, y + 3 * (LH + 8), 'gr', 1.2, True)
+    f.text(X0 + 250, y + 3 * (LH + 8) + 12, 'group n', 12, GREY); f.text(X0 + 750, y + 3 * (LH + 8) + 12, 'group n + 1', 12, GREY)
+
+    # ---- now: overlapped
+    y = 292
+    lanes(y, '지금', '같은 일이 겹쳐 돌고, compute 모듈은 GEMM만 잇달아 돈다')
+    G = [(0, 150, 'n'), (152, 302, 'n + 1'), (304, 454, 'n + 2')]
+    for a, b, n in G:
+        seg(y, 1, a, b, 'green', f'GEMM {n} (bias, rq 포함)')
+    seg(y, 0, 0, 70, 'blue', '입력'); seg(y, 0, 72, 150, 'blue', 'weight n + 1')
+    seg(y, 0, 152, 222, 'blue', '입력'); seg(y, 0, 224, 302, 'blue', 'weight n + 2')
+    seg(y, 0, 304, 374, 'blue', '입력')
+    seg(y, 2, 152, 240, 'purple', 'STORE n'); seg(y, 2, 304, 392, 'purple', 'STORE n + 1'); seg(y, 2, 456, 544, 'purple', 'STORE n + 2')
+    seg(y, 0, 456, 544, 'grey', '다음 run의 LOAD'); seg(y, 1, 546, 640, 'grey', '다음 run의 GEMM')
+    f.line(X0 + 455, y - 4, X0 + 455, y + 3 * (LH + 8), 'gr', 1.2, True)
+    f.text(X0 + 462, y + 3 * (LH + 8) + 12, 'run의 끝', 12, GREY, 'start')
+    mark(X0 + 35, y - 2, 1); mark(X0 + 111, y - 2, 2); mark(X0 + 14, y + LH + 8, 3); mark(X0 + 140, y + LH + 8, 4)
+    mark(X0 + 196, y + 2 * (LH + 8) + LH + 2, 5); mark(X0 + 500, y - 2, 6)
+    f.add(f'<rect x="{X0 + 660}" y="{y}" width="350" height="{3 * LH + 16}" rx="6" fill="#ffffff" stroke="#bbbbbb" stroke-width="1"/>')
+    f.text(X0 + 835, y + 34, '같은 시간에 group 둘 → 셋쯤', 13.5, INK, 'middle', True)
+    f.text(X0 + 835, y + 58, 'compute 모듈이 기다리던 시간이', 12.5, INK)
+    f.text(X0 + 835, y + 77, 'load / store와 겹쳐 사라졌다', 12.5, INK)
+    f.text(X0 + 835, y + 102, '(시간 축은 개념도, 비례가 아님)', 11.5, GREY)
+
+    # ---- legend
+    L = [(1, '입력 LOAD를 한 블록 더 앞서 보냄 (EVTA_INP2, vtalib)', '14.24 → 13.48 ms'),
+         (2, '1 × 1 conv의 weight를 GEMM 도는 동안 받음 (EVTA_WGT_PP, vtalib)', '아래 3과 합쳐'),
+         (3, 'bias를 첫 GEMM이 더함: reset 바퀴 없음 (_bf)', '11.76 → 11.10 ms'),
+         (4, 'requantize를 GEMM / ALU 한 번에: ALU 3단계 없음 (_rqa, _grqa)', '21.28 → 19.70 ms'),
+         (5, 'STORE를 다음 group의 GEMM과 겹침 (acc ping-pong, out 두 page _opg)', '13.48 → 11.76 ms'),
+         (6, 'run 끝의 STORE를 다음 run의 LOAD와 겹침 (EVTA_RUN_TAIL, vtalib)', '10.32 → 10.09 ms')]
+    yl = 478
+    f.text(60, yl - 8, '무엇으로 겹쳤나', 13.5, INK, 'start', True)
+    f.text(870, yl - 8, 'Resnet50Tv 1장', 13.5, INK, 'start', True)
+    for k, (n, t, ms) in enumerate(L):
+        yy = yl + 14 + k * 24
+        mark(42, yy - 4, n)
+        f.text(60, yy, t, 13, INK, 'start'); f.text(870, yy, ms, 13, INK, 'start')
+    f.save()
+
+
+# ---------------------------------------------------------------- 6. residual add and max pool in the store DMA  (5.13, 5.22)
+def store_ops():
+    f = Fig('r50_hw_06_store_ops', 1180, 610, 'ALU가 하던 일을 STORE DMA로: residual 더하기, max pool')
+
+    def chain(y, items, x=200, h=46):
+        px = None
+        for (w, col, ls, gap) in items:
+            if px is not None:
+                f.arrow([(px, y + h / 2), (x - 1, y + h / 2)], 'k')
+            f.box(x, y, w, h, col, ls, 12, bold0=False)
+            px = x + w
+            x += w + gap
+        return px
+
+    def row(y, title, a, b, note_a, note_b, res):
+        f.add(f'<rect x="16" y="{y}" width="1148" height="252" rx="8" fill="#fafafa" stroke="#bbbbbb" stroke-width="1.2"/>')
+        f.text(34, y + 26, title, 15.5, INK, 'start', True)
+        f.text(1146, y + 26, res, 13.5, MK['g'], 'end', True)
+        f.text(34, y + 78, '앞', 14, INK, 'start', True); f.text(34, y + 96, note_a, 11.5, GREY, 'start')
+        chain(y + 50, a)
+        f.line(34, y + 128, 1146, y + 128, 'gr', 1, True)
+        f.text(34, y + 172, '지금', 14, INK, 'start', True); f.text(34, y + 190, note_b, 11.5, GREY, 'start')
+        return chain(y + 150, b)
+
+    D, S, G, A, ST = 'grey', 'white', 'green', 'orange', 'purple'
+    row(50, 'residual 더하기 (bottleneck의 마지막 1 × 1 conv)',
+        [(92, D, ['DRAM', 'residual'], 22), (96, 'blue', ['load', '→ inp SRAM'], 22), (112, G, ['GEMM', '단위 행렬'], 22),
+         (116, A, ['ALU', 'ADD, rq'], 22), (86, S, ['out', 'SRAM'], 22), (96, ST, ['store', '쓰기만'], 22), (86, D, ['DRAM', '출력'], 0)],
+        [(112, G, ['conv GEMM', 'rq → out'], 22), (86, S, ['out', 'SRAM'], 22),
+         (330, ST, ['store DMA: out을 읽으며 byte마다', 'residual을 더하고 requantize'], 22), (86, D, ['DRAM', '출력'], 0)],
+        'compute 줄을 3번 지남', 'compute 줄은 conv만', '15.06 → 14.24 ms (_sr)')
+    # the residual read of the store DMA
+    f.box(452, 272, 150, 22, D, ['DRAM residual'], 11.5, bold0=False)
+    f.arrow([(527, 272), (527, 248)], 'p')
+    f.text(612, 288, 'store가 HP 포트로 직접 읽음: residual LOAD와 단위 행렬 GEMM이 없다', 12, MK['p'], 'start')
+
+    row(318, 'max pool 3 × 3 / 2 (conv0 뒤)',
+        [(112, G, ['conv0 GEMM'], 22), (86, S, ['acc', 'SRAM'], 22), (250, A, ['ALU MAX 패스 5개', '(가로 2, 세로 3), 장당 0.42 ms'], 22),
+         (86, S, ['out', 'SRAM'], 22), (96, ST, ['store', '쓰기만'], 22), (86, D, ['DRAM', '출력'], 0)],
+        [(112, G, ['conv0 GEMM', 'rq → out'], 22), (86, S, ['out', 'SRAM'], 22),
+         (370, ST, ['store DMA: conv tile을 줄 순서로 읽으며', '가로 max 3 → 세로 max (줄 버퍼) → 1/4 크기로 씀'], 22), (86, D, ['DRAM', '출력'], 0)],
+        'ALU가 tile을 5번 읽고 씀', 'ALU 패스 없음', '11.10 → 10.45 ms (_sp, 클럭 403 / 580 포함)')
+    f.text(590, 590, 'max와 requantize는 둘 다 단조라 순서를 바꿔도 출력 byte가 같다. 두 경우 모두 STORE가 GEMM과 겹쳐 돈다.', 12.5, GREY)
+    f.save()
+
+
+# ---------------------------------------------------------------- 7. acc ping-pong and the two out pages  (5.16, 5.17)
+def pages():
+    f = Fig('r50_hw_07_pages', 1180, 486, 'STORE와 다음 group의 GEMM이 부딪치지 않게: out 두 page')
+    PW = 566
+    for i, (nm, sub) in enumerate([('앞: out 한 벌', '다음 group의 GEMM이 STORE가 읽는 자리에 쓴다 → 기다림'),
+                                   ('지금: out 두 page (_opg)', 'group마다 page를 바꿔 쓴다 → STORE와 GEMM이 같이 돈다')]):
+        x = 16 + i * (PW + 16)
+        f.add(f'<rect x="{x}" y="50" width="{PW}" height="330" rx="8" fill="#fafafa" stroke="#bbbbbb" stroke-width="1.2"/>')
+        f.text(x + PW / 2, 76, nm, 16, INK, 'middle', True)
+        f.text(x + PW / 2, 97, sub, 12.5, GREY)
+        f.box(x + 24, 190, 130, 60, 'green', ['GEMM', 'group n + 1'], 13)
+        f.box(x + 412, 190, 130, 60, 'purple', ['STORE', 'group n'], 13)
+        f.box(x + 218, 120, 130, 46, 'white', ['acc (int32)', '한 벌'], 12.5)
+        f.arrow([(x + 154, 205), (x + 190, 205), (x + 190, 143), (x + 216, 143)], 'g')
+        if i == 0:
+            f.box(x + 218, 196, 130, 70, 'red', ['out (int8)', '한 벌', 'group n의 결과'], 12.5)
+            f.arrow([(x + 348, 222), (x + 410, 222)], 'p')
+            f.arrow([(x + 154, 236), (x + 216, 236)], 'r', 1.8, True)
+            f.text(x + 186, 284, '쓰면 안 됨', 12, MK['r'])
+            f.text(x + PW / 2, 330, 'STORE n이 끝날 때까지 GEMM n + 1이 기다린다', 13, INK)
+            f.text(x + PW / 2, 352, '1장에서 STORE 기다림 약 1.6 ms', 12.5, GREY)
+        else:
+            f.box(x + 218, 186, 130, 46, 'purple', ['out page 0', 'group n의 결과'], 12.5)
+            f.box(x + 218, 244, 130, 46, 'green', ['out page 1', 'group n + 1이 씀'], 12.5)
+            f.arrow([(x + 348, 209), (x + 410, 209)], 'p')
+            f.arrow([(x + 154, 236), (x + 190, 236), (x + 190, 267), (x + 216, 267)], 'g')
+            f.text(x + PW / 2, 330, 'GEMM 명령의 out_page bit가 page를 고른다', 13, INK)
+            f.text(x + PW / 2, 352, 'out 2 × 2,048 entry, BRAM 287 → 303개', 12.5, GREY)
+    f.box(16, 396, 566, 74, 'blue', ['acc ping-pong (EVTA_ST_PP, vtalib만)', '1 × 1 conv: thread의 acc 몫을 반으로 나눠 group이 번갈아 씀', '13.48 → 12.27 ms'], 12.5)
+    f.box(598, 396, 566, 74, 'blue', ['out 두 page (_opg, EVTA_OUT_PAGE)', 'acc는 통째로 쓰므로 3 × 3 conv와 layer3 · 4도 겹친다', '12.27 → 11.76 ms'], 12.5)
+    f.save()
+
+
+ports(); rjoin(); progress(); gemm(); overlap(); store_ops(); pages()
