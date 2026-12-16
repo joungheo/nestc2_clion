@@ -708,6 +708,15 @@ sudo /bin/sh -c "PROF_INPUT=/tmp/i8/cat_285.i8 hw_multievtax4/script/run_prof.sh
 - **Resnet50Tv: 9.879 ms = 101.2 fps = 828 GOPS, DPU S(12.51 ms, 79.92 fps)의 126.7 %다.** 이것이 DPU와 같은 범위의 값이다.
 - float 입력 대비 0.66 ms를 줄였다. int8 입력과의 차이는 Resnet50Tv만 0.14 ms이고 나머지 둘은 0.01 ms 안이다.
 - Resnet50Tv만 차이가 큰 까닭은 재지 않았다.
+- **나머지 모델(12-17, `_pcsysU8d`, `_st03j` 판, 번갈아 2번 평균, 1장 ms):** 일곱 모델 모두 표와 float 양자화가 같고(0 differ), int8 입력과 conv 출력 dump가 같고(Resnet50 212, MobileNetV2 208, VGG16 52, DeiT 295개), top-1과 confidence가 같다.
+
+| 모델 | int8<br>(`INPUT_UINT8=0`) | **uint8**<br>(기본) | float<br>(`INPUT_INT8=0`) |
+|---|---|---|---|
+| Resnet50 | 9.706 | **9.848** | 9.994 |
+| MobileNetV2 | 4.448 | **4.461** | 4.552 |
+| VGG16 (CIFAR-10, 32 × 32) | 1.881 | **1.881** | 1.881 |
+| DeiT-tiny (이 판은 ALU 확장이 없음) | 66.54 | **67.08** | 67.46 |
+
 - top-1(ImageNet val)은 출력 byte가 같으므로 그대로다(Resnet50Tv 76.15 → 75.29 %).
 - `EVAL_LIST`(정확도 측정)에는 `INPUT_UINT8`을 넣지 않았다(run 0이 float라 그림마다 쓸 수 없다).
 

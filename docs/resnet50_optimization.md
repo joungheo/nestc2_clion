@@ -2126,6 +2126,8 @@ MMCM은 VCO 하나를 EVTA는 ÷ O0, GEMM은 ÷ 2로 나눈다. O0은 0.125씩 �
 
 **구성.** ZCU102, EVTA 1개, 32 × 32 GEMM(클럭당 2,048 MAC, DPU S와 같음), Resnet50Tv(torchvision ResNet-50), 1코어, 1장씩.
 
+**이 판은 가장 빠른 single 판으로 기록해 두었다(12-17).** 앞으로 자원을 줄이면 조금씩 느려질 수 있어서, 소스(git tag `hw-single-best-st03j-261217`), bitstream과 checkpoint, 실행 파일 세트를 묶어 두었다([evta_hw_versions.md](evta_hw_versions.md) §3.1).
+
 ![Resnet50Tv 1장 시간](figs/r50_hw_03_progress.svg)
 
 | 판 | 더한 하드웨어 | 클럭<br>밖 / GEMM<br>MHz | LUT | BRAM36 | DSP | HP<br>포트 | 1장<br>ms | fps | GOPS | top-1 float → int8<br>% (%p) |

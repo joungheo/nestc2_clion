@@ -25,6 +25,11 @@
 
 ---
 
+### 2026-12-17 ubuntu2 — 가장 빠른 single 판을 기록(tag `hw-single-best-st03j-261217`)
+- **바뀐 것:** 지금의 single 기본 판(`_st03j` 403 / 580 MHz, Resnet50Tv 9.88 ms = DPU S의 127 %)을 자원을 줄이기 전의 성능 기준으로 묶어 두었다: git tag, 보드 보관 dir(`k_incr.dcp` 포함), 실행 파일 세트 `exe_261217_best_st03j`.
+- **다른 쪽이 할 일:** `git fetch --tags`. 이 판의 bitstream / 보관 dir / 실행 파일 세트는 지우지 않는다.
+- **자세히:** [evta_hw_versions.md](evta_hw_versions.md) §3.1
+
 ### 2026-12-17 ubuntu2 — 공통 main의 기본 입력이 uint8
 - **바뀐 것:** 공통 main 15개: `INPUT_UINT8`을 주지 않아도 uint8 입력(화소 → int8 변환이 재는 시간에 듦, DPU 벤치마크와 같은 범위)이다. Resnet50Tv 기본 9.88 ms(전의 기본 9.74). 출력은 같다.
 - **다른 쪽이 할 일:** 실행 파일을 다시 빌드하면 기본 값이 0.3–1.4 % 느리게 나온다(변환 시간이 든 것). 전의 값과 비교하려면 `INPUT_UINT8=0`(미리 만든 `.i8`)으로 잰다. `INPUT_INT8=0|1`, `INPUT_PIPELINE`, `EVAL_LIST`를 주면 전과 같다.
