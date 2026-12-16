@@ -691,6 +691,7 @@ sudo /bin/sh -c "PROF_INPUT=/tmp/i8/cat_285.i8 hw_multievtax4/script/run_prof.sh
 - **표 하나로 바꾼다.** main이 만드는 float 값은 화소 byte(0–255)와 채널만의 함수다. 그래서 채널마다 256가지 float를 bundle의 양자화(scale / offset / 컴파일러의 table)에 넣은 결과가 3 × 256 byte 표다.
 - **vtalib-systolic(`VTAInputInt8.h`):** `VTAInputU8Table`이 그 표를 만든다. float 묶기와 같은 코드(`preprocess_quantize_input`)에 256칸짜리 그림을 넣어 만들므로 byte가 같다. `VTASetInputU8` 뒤에는 conv0 입력 묶기가 uint8 화소를 표로 바꾸면서 옮긴다(`preprocess_conv0pack_rows_u8`, NEON `vqtbl4q` 16화소씩).
 - **공통 main:** `INPUT_UINT8=1`이면 PNG의 화소 byte를 입력 모양(NCHW / NHWC) 그대로 둔다. run 0은 float로 돌고(bundle이 양자화를 기록), run 1부터 표 입력이다. 표를 만든 뒤 한 번, 표로 바꾼 150,528 byte가 float 입력의 양자화와 같은지 세어 찍는다(다르면 float로 돈다).
+- **기본값(12-17):** `INPUT_UINT8`을 주지 않으면 uint8 입력이다(DPU S와 같은 범위가 기본). `INPUT_UINT8=0`이나 `INPUT_INT8=1`이면 전처럼 미리 만든 `.i8`, `INPUT_INT8=0`이면 float다. 기본일 때 run 0은 `.i8`(없으면 float)로 돌고, 표가 맞지 않거나 conv0 묶기가 없는 bundle은 그 입력으로 계속 돈다. 보드 확인(`_pcsysU8d`, 번갈아 2번): 기본 9.880 / 9.882, `INPUT_UINT8=0` 9.739 / 9.737, `INPUT_INT8=0` 10.536 / 10.535 ms, 결과 같음.
 - **시간에 든 것:** uint8 → int8 변환, conv0용 재배치, EVTA, 출력의 softmax와 argmax(`classify`)다. PNG 읽기는 없다. DPU의 `run()`과 같은 범위다.
 - **하드웨어와 bundle은 그대로다.** 다음 장의 conv0 입력 미리 묶기(`EVTA_INPUT_PRE`)도 그대로 돈다.
 
@@ -698,7 +699,7 @@ sudo /bin/sh -c "PROF_INPUT=/tmp/i8/cat_285.i8 hw_multievtax4/script/run_prof.sh
 
 **결과(`_st03j` 403.1 / 579.4 MHz, `run_prof.sh -s _pcsysU8 -n 100`, 입력을 번갈아 3번 평균, 1장 ms):**
 
-| 모델 | int8<br>(미리 바꿈, 기본) | **uint8**<br>(`INPUT_UINT8=1`) | float<br>(`INPUT_INT8=0`) | uint8 − int8 |
+| 모델 | int8<br>(미리 바꿈,<br>`INPUT_UINT8=0`) | **uint8**<br>(기본) | float<br>(`INPUT_INT8=0`) | uint8 − int8 |
 |---|---|---|---|---|
 | Resnet50Tv | 9.738 | **9.879** | 10.539 | +0.141 |
 | Resnet18 | 4.110 | **4.113** | 4.451 | +0.003 |
@@ -712,8 +713,9 @@ sudo /bin/sh -c "PROF_INPUT=/tmp/i8/cat_285.i8 hw_multievtax4/script/run_prof.sh
 
 ```bash
 # 보드, vtabundles_xcmpl에서 (root)
-env INPUT_UINT8=1 hw/script/run_prof.sh -s _pcsysU8 -n 100 Resnet50TvTest
-grep -a "INPUT_UINT8 copy\|THROUGHPUT" hw/Resnet50TvTest/pcsysU8.log
+hw/script/run_prof.sh -s _pcsysU8d -n 100 Resnet50TvTest                      # uint8 (기본)
+env INPUT_UINT8=0 hw/script/run_prof.sh -s _pcsysU8d -n 100 Resnet50TvTest    # 미리 만든 int8
+grep -a "INPUT_UINT8 copy\|THROUGHPUT" hw/Resnet50TvTest/pcsysU8d.log
 ```
 
 ## 7. 조건이 다른 점 (해석할 때 주의)

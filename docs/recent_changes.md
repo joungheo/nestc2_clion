@@ -25,6 +25,11 @@
 
 ---
 
+### 2026-12-17 ubuntu2 — 공통 main의 기본 입력이 uint8
+- **바뀐 것:** 공통 main 15개: `INPUT_UINT8`을 주지 않아도 uint8 입력(화소 → int8 변환이 재는 시간에 듦, DPU 벤치마크와 같은 범위)이다. Resnet50Tv 기본 9.88 ms(전의 기본 9.74). 출력은 같다.
+- **다른 쪽이 할 일:** 실행 파일을 다시 빌드하면 기본 값이 0.3–1.4 % 느리게 나온다(변환 시간이 든 것). 전의 값과 비교하려면 `INPUT_UINT8=0`(미리 만든 `.i8`)으로 잰다. `INPUT_INT8=0|1`, `INPUT_PIPELINE`, `EVAL_LIST`를 주면 전과 같다.
+- **자세히:** [evta_dpu_compare.md](evta_dpu_compare.md) §6.13
+
 ### 2026-12-16 저녁 ubuntu2 — uint8 입력(`INPUT_UINT8=1`): DPU와 같은 범위로 재기
 - **바뀐 것:** vtalib-systolic `VTAInputU8Table` / `VTASetInputU8` / `preprocess_conv0pack_rows_u8`(uint8 화소를 3 × 256 표로 int8로 바꾸며 conv0 입력을 묶음), 공통 main 15개에 `INPUT_UINT8=1`. 기본 동작(미리 만든 int8 입력)은 그대로다. Resnet50Tv 9.74(int8) / 9.88(uint8) / 10.54(float) ms, 출력 byte 같음. DPU S와의 비교는 uint8 값(127 %)으로 한다.
 - **다른 쪽이 할 일:** `INPUT_UINT8`을 쓰려면 실행 파일을 다시 빌드한다(`collect_hw_bundles.py`로 `hw/<Dir>/multi_threads_main.cpp`도 새로). 보드에는 `_pcsysU8` 셋(Resnet50Tv, Resnet18, MobileNetV2Tf)이 있다.

@@ -241,8 +241,15 @@ static Input loadAny(const char *filename) {
   //#### decoder gives them); vtalib's conv0 pack maps them to the int8 input through a C x 256 table (the quantize of the 256
   //#### floats a byte can become, per channel) in every run: the uint8 -> int8 conversion is in the time, as in the DPU's
   //#### benchmark. Run 0 is float (the bundle's pack records the quantize); the table input starts at run 1 (threadMain).
-  if (const char *u = getenv("INPUT_UINT8")) {
-    if (atoi(u) > 0) {
+  //#### JO changed (2026-12-17): uint8 is the default (the scope of the DPU's benchmark). INPUT_UINT8=0, or one of INPUT_INT8
+  //#### (0 float, 1 <name>.i8) / INPUT_PIPELINE / EVAL_LIST set: the modes below as before. With the default the <name>.i8 is
+  //#### still looked for below: it is the input of run 0 and of a bundle the uint8 input does not fit (threadMain).
+  // if (const char *u = getenv("INPUT_UINT8")) {
+  //   if (atoi(u) > 0) {
+  {
+    const char *u = getenv("INPUT_UINT8");
+    const bool u8def = !u && !getenv("INPUT_INT8") && !getenv("INPUT_PIPELINE") && !quiet;
+    if (u ? atoi(u) > 0 : u8def) {
       const size_t n = 3 * MODEL_HEIGHT * MODEL_WIDTH;
       float *b = loadInput(filename, true);
       x.u8data = static_cast<uint8_t *>(malloc(n));
@@ -260,8 +267,11 @@ static Input loadAny(const char *filename) {
           x.u8f[c * 256 + v] = f;
         }
       if (!quiet)
-        printf("Input: uint8 %s, INPUT_UINT8=1: mapped to int8 through a table in the conv0 pack of every run\n", filename);
-      return x;
+        printf("Input: uint8 %s (%s): mapped to int8 through a table in the conv0 pack of every run\n", filename,
+               u ? "INPUT_UINT8=1" : "the default, INPUT_UINT8=0: <name>.i8");
+      // return x;
+      if (u)
+        return x;
     }
   }
 #endif
@@ -582,7 +592,8 @@ static void *threadMain(void *a) {
     if (run == 1 && t->input->u8data) {
       VTAInputInt8 ud;
       if (!VTAInputInt8Info(&ud) || ud.C != 3 || (size_t)ud.N * ud.C * ud.H * ud.W != 3 * MODEL_HEIGHT * MODEL_WIDTH) {
-        printf("INPUT_UINT8: this bundle has no conv0 pack (preprocess_conv0pack_stream) of the image, float input\n");
+        printf("INPUT_UINT8: this bundle has no conv0 pack (preprocess_conv0pack_stream) of the image, %s input\n",
+               t->input->i8 ? "int8 (.i8)" : "float");
       } else {
         u8tab.resize(3 * 256);
         VTAInputU8Table(t->input->u8f, u8tab.data());
@@ -594,7 +605,7 @@ static void *threadMain(void *a) {
         for (size_t i = 0; i < nb; i++)
           differ += u8tab[(ud.nchw ? i / plane % 3 : i % 3) * 256 + t->input->u8data[i]] != q[i];
         printf("INPUT_UINT8 copy %d: %zu of %zu bytes differ from the float input's quantize%s\n", t->copy, differ, nb,
-               differ ? ": the float input is used" : "");
+               differ ? (t->input->i8 ? ": the int8 (.i8) input is used" : ": the float input is used") : "");
         if (!differ)
           VTASetInputU8(&ud, t->input->u8data, u8tab.data(), 1);
       }
