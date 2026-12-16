@@ -2475,6 +2475,59 @@ void preprocess_conv0pack_rows_i8(const int8_t *input, int8_t *output, int N, in
           row[(size_t)w * C + c] = p0[c * plane + w];
     }, q0, q1);
 }
+//#### JO added (2026-12-16): the uint8 input (VTAInputInt8.h VTASetInputU8): input = N x C x H x W (nchw) or N x H x W x C pixel
+//#### bytes, tab = C x 256 (the int8 the float pack writes for byte v of channel c): the pack maps the bytes while it moves them
+#if defined(__aarch64__)
+static inline int8x16_t preprocessTab16(uint8x16_t i, const uint8x16x4_t t[4]) {
+  const uint8x16_t d = vdupq_n_u8(64);
+  uint8x16_t r = vqtbl4q_u8(t[0], i);
+  r = vqtbx4q_u8(r, t[1], i = vsubq_u8(i, d));
+  r = vqtbx4q_u8(r, t[2], i = vsubq_u8(i, d));
+  r = vqtbx4q_u8(r, t[3], vsubq_u8(i, d));
+  return vreinterpretq_s8_u8(r);
+}
+#endif
+void preprocess_conv0pack_rows_u8(const uint8_t *input, int8_t *output, int N, int H, int W, int C, int nchw, int KH,
+                                  int KW, int stride, int pad, int CO, int q0, int q1, const int8_t *tab, int padEnd,
+                                  int rowsPer) {
+  const Conv0PackDims d(H, W, KH, KW, stride, pad, CO, padEnd, rowsPer);
+  assert(CO <= 1024 && CO % 16 == 0 && d.R * KW * C <= CO);
+  const int w1 = std::min(W, d.PW - pad);
+  const size_t plane = (size_t)H * W;
+#if defined(__aarch64__)
+  uint8x16x4_t t[3][4];
+  if (C == 3)
+    for (int c = 0; c < 3; c++)
+      for (int k = 0; k < 4; k++)
+        for (int j = 0; j < 4; j++)
+          t[c][k].val[j] = vld1q_u8((const uint8_t *)tab + c * 256 + k * 64 + j * 16);
+#endif
+  for (int n = 0; n < N; n++)
+    conv0packRows(output, n, H, pad, d, KW, C, CO, [&](int h, int8_t *row) {
+      const uint8_t *p0 = nchw ? input + (size_t)n * C * plane + (size_t)h * W : input + ((size_t)n * H + h) * W * C;
+      int w0 = 0;
+#if defined(__aarch64__)
+      if (C == 3 && nchw) {
+        const uint8_t *p1 = p0 + plane, *p2 = p1 + plane;
+        __builtin_prefetch(p0 + 2 * W), __builtin_prefetch(p1 + 2 * W), __builtin_prefetch(p2 + 2 * W);
+        for (; w0 + 16 <= w1; w0 += 16) {
+          int8x16x3_t q = {{preprocessTab16(vld1q_u8(p0 + w0), t[0]), preprocessTab16(vld1q_u8(p1 + w0), t[1]),
+                            preprocessTab16(vld1q_u8(p2 + w0), t[2])}};
+          vst3q_s8(row + (size_t)w0 * 3, q);
+        }
+      } else if (C == 3) {
+        for (; w0 + 16 <= w1; w0 += 16) {
+          const uint8x16x3_t v = vld3q_u8(p0 + (size_t)w0 * 3);
+          int8x16x3_t q = {{preprocessTab16(v.val[0], t[0]), preprocessTab16(v.val[1], t[1]), preprocessTab16(v.val[2], t[2])}};
+          vst3q_s8(row + (size_t)w0 * 3, q);
+        }
+      }
+#endif
+      for (int w = w0; w < w1; w++)
+        for (int c = 0; c < C; c++)
+          row[(size_t)w * C + c] = tab[c * 256 + (nchw ? p0[c * plane + w] : p0[(size_t)w * C + c])];
+    }, q0, q1);
+}
 //#### JO added (2026-11-25): the int8 input of preprocess_conv0pack_rows_i8: the quantize (+ table) of the float input,
 //#### in the input's own layout (NCHW stays NCHW), the bytes the float pack would write
 //#### JO changed (2026-11-27): rows r0 .. r1 - 1 of the N x H rows (INPUT_PIPELINE=2 quantizes a row per EVTA wait poll);

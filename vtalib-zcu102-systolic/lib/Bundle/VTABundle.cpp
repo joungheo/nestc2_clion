@@ -5093,6 +5093,7 @@ struct InputStream {
   void *wr;
   int first;
   int rowsPer;   //#### JO added (2026-12-15, -vta-conv0-rows): image rows per packed row (0 = stride)
+  const int8_t *u8tab;   //#### JO added (2026-12-16): input holds uint8 pixels, mapped through this C x 256 table (VTASetInputU8)
 };
 static thread_local InputStream gInputStream = {nullptr};
 
@@ -5160,6 +5161,7 @@ static const int8_t *gInputQLut = nullptr;
 static thread_local VTAInputInt8 gInputI8Desc;
 static thread_local bool gInputI8 = false, gInputI8HasFloat = false;
 static thread_local const int8_t *gInputI8Data = nullptr;
+static thread_local const int8_t *gInputU8Tab = nullptr;   //#### JO added (2026-12-16): VTASetInputU8
 static uint32_t inputLutHash(const int8_t *lut, int C) {
   if (!lut)
     return 0;
@@ -5205,6 +5207,25 @@ void VTASetInputInt8(const VTAInputInt8 *d, const int8_t *data, int hasFloat) {
     gInputI8Desc = *d;
   gInputI8Data = d ? data : nullptr;
   gInputI8HasFloat = d && hasFloat;
+  gInputU8Tab = nullptr;   //#### JO added (2026-12-16)
+}
+//#### JO added (2026-12-16): uint8 input (VTAInputInt8.h). The table = the float pack's own quantize of the 256 byte values per
+//#### channel (an N 1, H 1, W 256 NCHW image: the NEON path the real rows take).
+int VTAInputU8Table(const float *f, int8_t *tab) {
+  VTAInputInt8 q;
+  const int8_t *lut;
+  {
+    std::lock_guard<std::mutex> g(gInputQMutex);
+    if (!gInputQSet)
+      return 0;
+    q = gInputQ, lut = gInputQLut;
+  }
+  preprocess_quantize_input(f, tab, 1, 1, 256, q.C, 1, q.scale, q.offset, lut);
+  return q.C;
+}
+void VTASetInputU8(const VTAInputInt8 *d, const uint8_t *data, const int8_t *tab, int hasFloat) {
+  VTASetInputInt8(d, reinterpret_cast<const int8_t *>(data), hasFloat);
+  gInputU8Tab = d ? tab : nullptr;
 }
 
 //#### JO added (2026-11-25): EVTA_INPUT_STREAM_TIME=1 prints per stream the CPU time of the pack and of the flushes
@@ -5227,7 +5248,12 @@ static void inputStreamTo(InputStream *s, int rows) {
     return;
   const bool tm = inputStreamTimeOn();
   const double t0 = tm ? inputStreamNow() : 0;
-  if (s->i8)
+  //#### JO added (2026-12-16): uint8 pixels through the table
+  if (s->i8 && s->u8tab)
+    preprocess_conv0pack_rows_u8((const uint8_t *)s->input, (int8_t *)VTABufferGetVirtAddr(s->wr), s->N, s->H, s->W,
+                                 s->C, s->nchw, s->KH, s->KW, s->stride, s->pad, s->CO, s->done, rows, s->u8tab, s->padEnd,
+                                 s->rowsPer);
+  else if (s->i8)
     preprocess_conv0pack_rows_i8((const int8_t *)s->input, (int8_t *)VTABufferGetVirtAddr(s->wr), s->N, s->H, s->W,
                                  s->C, s->nchw, s->KH, s->KW, s->stride, s->pad, s->CO, s->done, rows, s->padEnd, s->rowsPer);
   else
@@ -5301,7 +5327,8 @@ void preprocess_conv0pack_stream(const float *input, void *buf, int N, int H, in
   //#### JO changed (2026-11-25): the int8 bytes from VTASetInputInt8's data when given
   const float *src = i8 && gInputI8Data ? reinterpret_cast<const float *>(gInputI8Data) : input;
   gInputStream = {buf, (H + pad + pe - KH) / stride + KH2, 0, (W + pad + pe - KW) / stride + 1, CO / 16,
-                  src, N, H, W, C, nchw, scale, offset, lut, KH, KW, stride, pad, CO, padEnd, i8, buf, 0, rowsPer};
+                  src, N, H, W, C, nchw, scale, offset, lut, KH, KW, stride, pad, CO, padEnd, i8, buf, 0, rowsPer,
+                  i8 && gInputI8Data ? gInputU8Tab : nullptr};
   //#### JO added (2026-12-15, EVTA_INPUT_PRE): the rows packed ahead for this call (same source, arguments and buffer)
   {
     InputPre &p = gInputPre;
@@ -5309,7 +5336,7 @@ void preprocess_conv0pack_stream(const float *input, void *buf, int N, int H, in
     if (on && N == 1 && a.done > 0 && a.buf == b.buf && a.input == b.input && a.rows == b.rows && a.W2 == b.W2 && a.CB == b.CB &&
         a.N == b.N && a.H == b.H && a.W == b.W && a.C == b.C && a.nchw == b.nchw && a.scale == b.scale && a.offset == b.offset &&
         a.lut == b.lut && a.KH == b.KH && a.KW == b.KW && a.stride == b.stride && a.pad == b.pad && a.CO == b.CO &&
-        a.padEnd == b.padEnd && a.i8 == b.i8 && a.rowsPer == b.rowsPer) {
+        a.padEnd == b.padEnd && a.i8 == b.i8 && a.rowsPer == b.rowsPer && a.u8tab == b.u8tab) {
       gInputStream.wr = a.wr;
       gInputStream.done = a.done;
     }

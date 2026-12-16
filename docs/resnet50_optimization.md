@@ -13,6 +13,7 @@ ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet50 1장을 줄인 과정
 - **run 끝의 STORE를 다음 run과 겹치기(12-15, §5.27):** vtalib만 고쳐(`EVTA_RUN_TAIL`, 기본 켬) 같은 `_sp` 판에서 Resnet50Tv **10.09 ms(99.1 fps, 811 GOPS)**, DPU S의 124 %다. 하드웨어 자원은 그대로다.
 - **conv0 입력 미리 묶기, 0인 탭 건너뛰기, fc 짝 step(12-15, §5.28–5.30):** vtalib만 고쳐 같은 `_sp` 판에서 Resnet50Tv **9.84 ms(101.6 fps, 832 GOPS)**, DPU S의 127 %다. 하드웨어 자원은 그대로다.
 - **STORE를 load의 두 HP 포트로(12-16, §5.34):** store가 load의 SmartConnect 입력을 같이 쓰게 해(`_st03j`) HP 포트 3 → 2개, LUT 70,290 → 69,694다. 클럭은 그대로 403 / 580 MHz, Resnet50Tv **9.73 ms(102.8 fps, 841 GOPS)**, DPU S의 129 %다. 클럭과 포트로 더 얻을 것은 거의 없다(§5.35–5.36).
+- **DPU와 같은 범위로 재기(12-16, [evta_dpu_compare.md](evta_dpu_compare.md) §6.13):** 위 값들은 미리 만든 int8 입력으로 잰 것이다. DPU 벤치마크처럼 uint8 화소 → int8 변환을 시간에 넣으면(`INPUT_UINT8=1`) Resnet50Tv **9.88 ms(101.2 fps, 828 GOPS)**, DPU S의 **127 %**다. 목표와의 비교는 이 값으로 한다.
 
 단계마다 왜 바꿨는지, 어떻게 바꿨는지, 얼마나 줄었는지, 어떻게 검증했는지를 적었다.
 
@@ -23,8 +24,8 @@ ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet50 1장을 줄인 과정
    - 표에는 ZCU102 값이 있는 모델이 122개 있고, 그중 52개가 600 GOPS를 넘는다([evta_dpu_compare.md](evta_dpu_compare.md) §2, `docs/ref/performance/DPU_AMD/dpu_3.0_performance_tops_0.6.xlsx`).
    - 우리가 같은 float 모델을 돌리는 것은 ResNet50(`pt_resnet50_imagenet_224_224_8.2G`, DPU S 표 값 655 GOPS, 우리 연산량으로 654 GOPS) **1개**다.
    - 표의 MobileNetV2는 163 GOPS라 600 GOPS 아래이고, Resnet18 / VGG16 CIFAR-10 / DeiT-tiny는 표에 없다.
-2. **속도: DPU S 연산 속도의 105 % = 687 GOPS 이상.** 같은 모델이므로 1장 연산량을 양쪽 모두 우리 bundle 값 **8.178 GOP**로 센다. DPU S는 79.92 fps × 8.178 GOP = 653.6 GOPS이고, 그 105 %는 686.3 GOPS라 목표는 **687 GOPS**다(84.0 fps, 1장 11.90 ms). 지금 EVTA 1개 **841 GOPS**(102.8 fps)로 **이뤘다**(DPU S의 129 %).
-3. **같은 ZCU102의 DPU S보다 fps 5 % 이상.** EVTA 1개 102.8 대 79.92 fps(129 %)로 **이뤘다**.
+2. **속도: DPU S 연산 속도의 105 % = 687 GOPS 이상.** 같은 모델이므로 1장 연산량을 양쪽 모두 우리 bundle 값 **8.178 GOP**로 센다. DPU S는 79.92 fps × 8.178 GOP = 653.6 GOPS이고, 그 105 %는 686.3 GOPS라 목표는 **687 GOPS**다(84.0 fps, 1장 11.90 ms). 지금 EVTA 1개 **828 GOPS**(101.2 fps)로 **이뤘다**(DPU S의 127 %). DPU의 벤치마크와 같은 범위(uint8 화소 입력 → int8 변환부터 softmax까지)로 잰 값이다.
+3. **같은 ZCU102의 DPU S보다 fps 5 % 이상.** EVTA 1개 101.2 대 79.92 fps(127 %)로 **이뤘다**.
 
 **DPU S와의 비교는 EVTA 1개로 한다.** DPU S가 B4096 core 1개이므로 우리도 EVTA 1개(single 기본 판 `_st03j`, §5.34)를 놓는다. MAC 수도 2,048로 같다.
 
@@ -32,16 +33,19 @@ ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet50 1장을 줄인 과정
 |---|---|---|---|
 | MAC 수 | 2,048 | 2,048 | 100 |
 | 클럭 밖 / GEMM (MHz) | 281 / 562 | 403.1 / 579.4 | 143 / 103 |
-| 처리량 (fps) | 79.92 | **102.8** | **129** |
-| 연산 속도 (GOPS) | 653.6 | **841** | **129** |
-| 1장 지연 (ms) | 12.51 | **9.73** | **78**<br>(22 % 짧음) |
+| 처리량 (fps) | 79.92 | **101.2** | **127** |
+| 연산 속도 (GOPS) | 653.6 | **828** | **127** |
+| 1장 지연 (ms) | 12.51 | **9.88** | **79**<br>(21 % 짧음) |
+| (참고) int8 입력을 미리 만들어 둘 때<br>1장 ms / fps | – | 9.74 / 102.7 | 129 |
 | top-1 float → int8 (%) | 76.1 → 76.0 | 76.15 → 75.29 | – |
 | LUT | 53,540 | 69,694 | 130 |
 | BRAM36 | 257 | 303 | 118 |
 | DSP | 562 | 605 | 108 |
 
-- **연산량:** 같은 모델이므로 DPU S도 우리 bundle 값 8.178 GOP로 셌다(79.92 fps × 8.178 = 653.6 GOPS). 그래서 GOPS와 fps의 비가 같다(102.8 / 79.92 = 128.6 %). AMD 표는 8.2 GOP로 세어 655.3 GOPS로 적는다.
-- **지연:** EVTA 1개는 장끼리 겹치지 않아 1장 지연 = 1 / fps다. 12.51 → 9.73 ms로 22 % 짧다(DPU S의 78 %).
+- **재는 범위를 DPU와 맞췄다(12-16, [evta_dpu_compare.md](evta_dpu_compare.md) §6.13, §7).** Vitis AI library의 벤치마크는 그림 읽기와 resize를 시간 밖에 두고, uint8 화소 → int8 입력 변환, DPU 실행, softmax와 top-K를 잰다(소스로 확인). 우리도 uint8 화소를 넣고(`INPUT_UINT8=1`) 실행마다 표로 int8로 바꾸며, 출력의 softmax와 argmax까지 잰다. 출력 byte는 int8 입력과 같다.
+- **(참고) 줄:** 이 문서의 다른 표와 단계별 기록은 미리 만든 int8 입력(변환이 시간 밖)으로 잰 값이다. 같은 판에서 9.74 ms이고, uint8 입력은 그보다 0.14 ms 길다. 단계 사이의 차이를 보는 데는 그대로 쓸 수 있다.
+- **연산량:** 같은 모델이므로 DPU S도 우리 bundle 값 8.178 GOP로 셌다(79.92 fps × 8.178 = 653.6 GOPS). 그래서 GOPS와 fps의 비가 같다(101.2 / 79.92 = 126.7 %). AMD 표는 8.2 GOP로 세어 655.3 GOPS로 적는다.
+- **지연:** EVTA 1개는 장끼리 겹치지 않아 1장 지연 = 1 / fps다. 12.51 → 9.88 ms로 21 % 짧다(DPU S의 79 %).
 - **BRAM36:** 우리 값은 BRAM36 300개 + BRAM18 6개를 BRAM36 303개로 셌다.
 - **EVTA 4개 판(multi4 `_rqa`, 89.2 fps, 729 GOPS, DPU S의 111 %)도 세 목표를 이뤘다.** 다만 EVTA 1개가 더 빠르고 자원이 적어 비교의 기준은 EVTA 1개다. multi4에는 `_rqa` 뒤의 하드웨어(§5.10–5.34)가 없다.
 
@@ -68,25 +72,25 @@ ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet50 1장을 줄인 과정
 | EVTA 1개<br>conv0 입력 미리 묶기, 0인 탭 건너뛰기,<br>fc 짝 step<br>(같은 `_sp` 판, vtalib 기본)<br>(12-15, §5.28–5.30) | 9.84 | 101.6 | (89.2) | 832(×1) | 127 | 같음 |
 | **지금(EVTA 1개)**<br>STORE를 load의 두 HP 포트로(`_st03j`):<br>HP 포트 3 → 2, LUT −596<br>(12-16, §5.34) | **9.73** | **102.8** | (89.2) | **841**(×1) | **129** | 같음 |
 
-- **열:** EVTA ×1 = EVTA 1개, OMP 1, 1장씩. 12-11부터는 `THROUGHPUT 1`(첫 장을 뺀 장당 시간)이다. 장끼리 겹치지 않으므로(`EVTA_ASYNC=0`도 11.10 ms) 1장 지연과 같다. 12-10까지의 1장 ms는 그 전 재는 법이라 1–2 ms 크다(같은 `_rqa` 판에서 19.70 대 17.21 ms, §5.11). EVTA ×4 = EVTA 4개에 bundle copy 4개를 동시에 돌린 처리량이다. 아래 네 줄의 ×4 열은 그대로다(multi4에는 12-11 이후 하드웨어가 아직 없다). 마지막 두 줄 GOPS는 EVTA 1개의 값이다. GOPS = 8.178 GOP × fps. DPU S의 GOPS도 같은 8.178 GOP × 79.92 fps = 653.6이다(AMD 표는 8.2 GOP로 655.3). 모델은 `Resnet50TvTest`(torchvision `IMAGENET1K_V1`, DPU `pt_resnet50`의 float 모델)이다.
+- **열:** EVTA ×1 = EVTA 1개, OMP 1, 1장씩. 이 표의 값은 모두 미리 만든 int8 입력이다(마지막 줄을 uint8 입력으로 재면 9.88 ms, 101.2 fps, 127 %; 위 비교 표). 12-11부터는 `THROUGHPUT 1`(첫 장을 뺀 장당 시간)이다. 장끼리 겹치지 않으므로(`EVTA_ASYNC=0`도 11.10 ms) 1장 지연과 같다. 12-10까지의 1장 ms는 그 전 재는 법이라 1–2 ms 크다(같은 `_rqa` 판에서 19.70 대 17.21 ms, §5.11). EVTA ×4 = EVTA 4개에 bundle copy 4개를 동시에 돌린 처리량이다. 아래 네 줄의 ×4 열은 그대로다(multi4에는 12-11 이후 하드웨어가 아직 없다). 마지막 두 줄 GOPS는 EVTA 1개의 값이다. GOPS = 8.178 GOP × fps. DPU S의 GOPS도 같은 8.178 GOP × 79.92 fps = 653.6이다(AMD 표는 8.2 GOP로 655.3). 모델은 `Resnet50TvTest`(torchvision `IMAGENET1K_V1`, DPU `pt_resnet50`의 float 모델)이다.
 - **top-1:** ImageNet val 50,000장. 속도 단계는 모두 EVTA conv 출력이 byte 단위로 같아 76.15 → 75.29 %가 그대로다. single 2b만 weight −128을 −127로 잘라 출력이 바뀐다. 그래서 val 앞 10,000장에서 K2 판(자르지 않음)과 견줬다(75.54 → 75.50 %, 50,000장은 안 잼).
 - **같은 MAC 수다.** DPU S는 데이터 클럭(281 MHz)마다 2,048 MAC다. 우리 EVTA ×4 g2b는 밖 클럭마다 4 × 512 = 2,048 MAC, EVTA ×1 2b도 2,048 MAC다(GEMM 클럭을 밖의 2배로 셈, §5).
 
 ![Resnet50Tv 1장 시간](figs/r50_hw_03_progress.svg)
 
 **강조할 점**
-- **EVTA 1개가 같은 MAC 수의 DPU S보다 연산 속도와 fps가 129 %다(128.6 %).** 841 대 654 GOPS, 102.8 대 79.9 fps다. 1장 지연도 12.5 → 9.73 ms로 22 % 짧다.
+- **EVTA 1개가 같은 MAC 수의 DPU S보다 연산 속도와 fps가 127 %다(126.7 %).** DPU와 같은 범위(uint8 입력)로 828 대 654 GOPS, 101.2 대 79.9 fps다. 1장 지연도 12.5 → 9.88 ms로 21 % 짧다. 미리 만든 int8 입력으로는 9.74 ms(129 %)다.
 - **EVTA 1개 1장은 68.4 → 9.73 ms(7.0배)다.** 시작(14.6 fps, DPU S의 18 %)에서 여기까지 왔다. Caffe2 Resnet50으로 센 처음 값은 160.3 ms다.
 - **절반은 GEMM을 키워서, 나머지는 GEMM 밖 시간을 겹쳐 숨겨서 얻었다.** 32 × 32 GEMM까지 68.4 → 21.3 ms, 그 뒤 LOAD / STORE / requantize / pool을 GEMM과 겹치거나 STORE DMA로 옮겨 21.3 → 9.73 ms다(§5.9–5.34).
 - **정확도는 속도 단계에서 바뀌지 않았다.** EVTA conv 출력이 byte 단위로 같다(weight를 −127로 자른 2b 한 번만 val 앞 10,000장 75.54 → 75.50 %).
 - **EVTA 4개로도 DPU S의 111 %다(729 GOPS, 89.2 fps).** 다만 EVTA 1개보다 느리고 자원이 많다.
 
 **불리한 점(그대로 적음)**
-- **자원이 DPU S보다 많다.** LUT 130 %, BRAM 118 %, DSP 108 %다. 속도는 129 %이므로 LUT당 속도는 거의 같다(99 %). 남은 하드웨어 일은 자원 줄이기다(§5.36).
+- **자원이 DPU S보다 많다.** LUT 130 %, BRAM 118 %, DSP 108 %다. 속도는 127 %이므로 LUT당 속도는 거의 같다(97 %). 남은 하드웨어 일은 자원 줄이기다(§5.36).
 - **EVTA 1개의 밖 클럭이 높다.** 밖 / GEMM 403.1 / 579.4 MHz 대 DPU 281 / 562 MHz다. GEMM 클럭은 3 % 차이지만 load / store / 명령은 우리가 1.43배 빠른 클럭에서 돈다.
 - **HP 포트를 2개 쓴다**(HP0, HP3). `_sp`까지는 3개였다(§5.34).
 - **양자화 손실이 크다**(−0.86 대 −0.1 %p). DPU 양자화기의 반올림, per-channel이 아닌 거듭제곱 scale 등 차이는 [evta_dpu_compare.md](evta_dpu_compare.md) §5에 있다.
-- **DPU T(B4096 3개, 189.7 fps)에는 EVTA 1개 54 %, EVTA 4개 47 %다.**
+- **DPU T(B4096 3개, 189.7 fps)에는 EVTA 1개 53 %, EVTA 4개 47 %다.**
 
 **관련 문서**
 - **자세한 기록:** `docs/evta_runtime_compare.md` §7.19, §7.29(소프트웨어), [evta_dpu_compare.md](evta_dpu_compare.md)(DPU 비교, torchvision 모델), [evta_dma.md](evta_dma.md), [evta_gemm_2clk.md](evta_gemm_2clk.md), [evta_gemm_32x32.md](evta_gemm_32x32.md)(하드웨어)
@@ -2138,7 +2142,7 @@ MMCM은 VCO 하나를 EVTA는 ÷ O0, GEMM은 ÷ 2로 나눈다. O0은 0.125씩 �
 
 - **열:** 1장 ms는 `_sr`부터 처리량(`THROUGHPUT 1`: 첫 장을 뺀 장당 시간, 장끼리 겹치지 않아 1장 지연과 같음)이다. 그 앞 두 줄은 그 전 재는 법이라 1 – 2 ms 크다(§5.11). 줄마다 그 판을 만든 때의 vtalib으로 잰 값이다(그 뒤 vtalib으로 다시 재지 않음). GOPS = 8.178 GOP × fps. BRAM36은 18 Kb 둘을 하나로 셈했다. "–"는 그 판의 보고서를 이 표에 옮기지 않은 칸이다.
 - **top-1:** ImageNet val 앞 10,000장에서 K2 판(weight를 자르지 않음)과 2b를 견준 값이다. 그 뒤 판은 모두 출력 byte가 2b와 같다. 50,000장의 float → int8은 76.15 → 75.29 %(−0.86 %p)다.
-- **DPU S 대비:** 같은 MAC 수로 fps 129 %(102.8 대 79.9), 1장 지연 9.73 대 12.5 ms다.
+- **DPU S 대비:** 같은 MAC 수로 fps 129 %(102.8 대 79.9), 1장 지연 9.73 대 12.5 ms다. 이 표는 미리 만든 int8 입력의 값이다. DPU와 같은 범위(uint8 입력, 맨 앞 목표 절)로는 9.88 ms, 101.2 fps, 127 %다.
 - **자원은 아직 DPU보다 많다:** LUT +30 %(mux판 앞 +31 %), BRAM +18 %, DSP +8 %. DPU 값은 PG338의 ZCU102 B4096 1개다([paper_related_work.md](paper_related_work.md) §3.1). fps / kLUT는 1.47 대 1.49로 거의 같아졌다.
 
 **읽을 것**
@@ -2339,7 +2343,8 @@ EVTA 4개에 bundle copy 4개를 동시에 돌린다(OMP 1, copy마다 CPU 1코�
 
 - **열:** DPU 수치는 AMD Model Zoo 3.0 표(`pt_resnet50_imagenet_224_224_8.2G`, ZCU102 `3* DPUCZDX8G B4096 @ 281MHz`의 Single Thread)다. DPU의 1장 ms는 1000 / 79.92다. GOPS는 DPU와 우리 모두 bundle의 8.178 GOP로 셈했다(AMD 표는 8.2 GOP로 655.3 GOPS). EVTA 4개의 1장 ms는 copy 하나의 시간(4 × 1000 / fps)이다. EVTA 4개 peak = 4 × 256 MAC × 2 × GEMM 클럭(525.0 MHz).
 - **top-1:** ImageNet val. EVTA 1개 2b 줄은 weight −128을 자른 판이라 val 앞 10,000장에서 자르지 않은 K2 판과 견준 값이다. 그 10,000장의 float는 재지 않았다.
-- **목표 줄:** DPU S 653.6 GOPS × 1.05 = 686.3 → 687 GOPS. 8.178 GOP로 84.0 fps, copy 하나 4,000 / 84.0 = 47.62 ms다. EVTA 4개는 44.84 ms로 2.78 ms 앞서고, EVTA 1개는 1장 11.90 ms 대 9.73 ms로 2.17 ms 앞선다.
+- **입력:** EVTA 줄은 미리 만든 int8 입력의 값이다. 마지막 EVTA 1개 줄을 DPU와 같은 범위(uint8 입력, `INPUT_UINT8=1`)로 재면 9.88 ms, 101.2 fps, 828 GOPS, 가동률 70 %, DPU S의 127 %다([evta_dpu_compare.md](evta_dpu_compare.md) §6.13).
+- **목표 줄:** DPU S 653.6 GOPS × 1.05 = 686.3 → 687 GOPS. 8.178 GOP로 84.0 fps, copy 하나 4,000 / 84.0 = 47.62 ms다. EVTA 4개는 44.84 ms로 2.78 ms 앞서고, EVTA 1개는 1장 11.90 ms 대 9.88 ms(uint8 입력)로 2.02 ms 앞선다.
 - **EVTA 1개 12-12 줄:** 1장 ms는 `THROUGHPUT 1`이다(장끼리 겹치지 않아 1장 지연과 같음, 목표 표의 열 설명). peak = 1,024 MAC × 2 × 564.3 MHz. EVTA 1개만으로 목표 2(687 GOPS), 3(84.0 fps)도 넘는다. multi4에는 12-11 이후의 하드웨어(`_sr`, `_opg`, `_bf`)가 아직 없다.
 
 **읽을 것**

@@ -24,6 +24,20 @@ int VTAInputQuantize(const float *in, int8_t *out);
 void VTASetInputInt8(const VTAInputInt8 *d, const int8_t *data = nullptr, int hasFloat = 0);
 void preprocess_conv0pack_rows_i8(const int8_t *input, int8_t *output, int N, int H, int W, int C, int nchw, int KH,
                                   int KW, int stride, int pad, int CO, int q0, int q1, int padEnd = -1, int rowsPer = 0);
+//#### JO added (2026-12-16, docs/evta_dpu_compare.md 6.13): uint8 input. A camera / decoder gives uint8 pixels; the float image
+//#### of a main is a function of the pixel byte and the channel, so the quantize (+ the bundle's table) of the 256 byte
+//#### values per channel is a C x 256 table and the conv0 pack maps the bytes through it while it moves them (the range of
+//#### the DPU's timed run(): uint8 pixels -> int8 input on the CPU). Same bytes as the float input.
+//#### VTAInputU8Table: f = the float value of pixel byte v in channel c at f[c * 256 + v] -> tab (C x 256) with the recorded
+//#### quantize (the code of the float pack); returns C, 0 = no quantize recorded yet.
+//#### VTASetInputU8: as VTASetInputInt8, data = N C H W uint8 bytes in the input's layout, mapped through tab (kept by the
+//#### caller while it is set). VTASetInputInt8 ends it.
+#define VTA_INPUT_UINT8 1
+int VTAInputU8Table(const float *f, int8_t *tab);
+void VTASetInputU8(const VTAInputInt8 *d, const uint8_t *data, const int8_t *tab, int hasFloat = 0);
+void preprocess_conv0pack_rows_u8(const uint8_t *input, int8_t *output, int N, int H, int W, int C, int nchw, int KH,
+                                  int KW, int stride, int pad, int CO, int q0, int q1, const int8_t *tab,
+                                  int padEnd = -1, int rowsPer = 0);
 //#### JO added (2026-12-15, -vta-conv0-rows): the float pack with rowsPer, declared here for vtalib's own VTABundle.cpp (built
 //#### with vta/vtalib's VTABundle.h, which has the 18-argument form: no default here, so a call is never ambiguous)
 void preprocess_conv0pack_rows(const float *input, int8_t *output, int N, int H, int W, int C, int nchw, float scale,

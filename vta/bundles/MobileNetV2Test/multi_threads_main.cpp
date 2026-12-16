@@ -67,6 +67,11 @@ static ModelCopy copies[] = MODEL_COPIES;
 static const int nCopies = sizeof(copies) / sizeof(copies[0]);
 static std::vector<std::string> inputImageFilenames;
 
+//#### JO added (2026-12-16): the float of pixel byte v (readPngImage, and the uint8 input's table: INPUT_UINT8)
+static inline float pngFloat(unsigned v, float lo, float hi) {
+  const double scale = (hi - lo) / 255.0;  // double as in the single mains (the same float values)
+  return float(v) * scale + lo;
+}
 /// Reads a PNG image into a newly allocated H x W x C float array (values mapped to [lo, hi]).
 static bool readPngImage(const char *filename, float lo, float hi, float *&imageT, size_t *imageDims) {
   unsigned char header[8];
@@ -98,15 +103,17 @@ static bool readPngImage(const char *filename, float lo, float hi, float *&image
   imageDims[1] = height;
   imageDims[2] = numChannels;
   imageT = static_cast<float *>(calloc(1, width * height * numChannels * sizeof(float)));
-  const double scale = (hi - lo) / 255.0;  // double as in the single mains (the same float values)
+  // const double scale = (hi - lo) / 255.0;  // double as in the single mains (the same float values)
   for (size_t r = 0; r < height; r++)
     for (size_t c = 0; c < width; c++) {
       png_byte *p = &rows[r][c * (hasAlpha ? numChannels + 1 : numChannels)];
       // the same element order as the single bundle's main (getXYZ(dims, row, col, z)): z = RGB index, or
       // 2 - RGB index with MODEL_PNG_REVERSE (the mains differ: Resnet50 keeps RGB, VGG16 / Resnet18 reverse it)
       for (size_t z = 0; z < numChannels; z++)
+        // imageT[(r * height + c) * numChannels + z] =
+        //     float(p[isGray ? 0 : MODEL_PNG_REVERSE ? numChannels - 1 - z : z]) * scale + lo;
         imageT[(r * height + c) * numChannels + z] =
-            float(p[isGray ? 0 : MODEL_PNG_REVERSE ? numChannels - 1 - z : z]) * scale + lo;
+            pngFloat(p[isGray ? 0 : MODEL_PNG_REVERSE ? numChannels - 1 - z : z], lo, hi);
     }
   for (size_t y = 0; y < height; y++)
     free(rows[y]);
@@ -117,11 +124,15 @@ static bool readPngImage(const char *filename, float lo, float hi, float *&image
 }
 
 /// The input tensor as the single bundles' mains make it: BGR, N x C x H x W (MODEL_NHWC: N x H x W x C)
-static float *loadInput(const char *filename) {
+//#### JO changed (2026-12-16): + bytes (INPUT_UINT8): the pixel bytes as floats 0 .. 255 in the same layout, no mean / std
+// static float *loadInput(const char *filename) {
+static float *loadInput(const char *filename, bool bytes = false) {
   const size_t H = MODEL_HEIGHT, W = MODEL_WIDTH;
   float *imageT = nullptr;
   size_t dims[3];
-  bool failed = readPngImage(filename, MODEL_RANGE_LO, MODEL_RANGE_HI, imageT, dims);
+  // bool failed = readPngImage(filename, MODEL_RANGE_LO, MODEL_RANGE_HI, imageT, dims);
+  bool failed = bytes ? readPngImage(filename, 0.0f, 255.0f, imageT, dims)
+                      : readPngImage(filename, MODEL_RANGE_LO, MODEL_RANGE_HI, imageT, dims);
   assert(!failed && dims[0] == W && dims[1] == H && "Error reading input image.");
   (void)failed;
   float *t = static_cast<float *>(malloc(3 * H * W * sizeof(float)));
@@ -138,7 +149,7 @@ static float *loadInput(const char *filename) {
   free(imageT);
 #ifdef MODEL_MEAN
   //#### JO added (2026-11-09): per channel (x - mean) / std after the [lo, hi] mapping (DeiT: ImageNet mean / std, NCHW)
-  {
+  if (!bytes) {
     const float mean[3] = MODEL_MEAN, sd[3] = MODEL_STD;
     for (size_t c = 0; c < 3; c++)
       for (size_t i = 0; i < H * W; i++) {
@@ -167,6 +178,9 @@ struct Input {
 #ifdef VTA_INPUT_INT8
   VTAInputInt8 d;
 #endif
+  //#### JO added (2026-12-16, INPUT_UINT8): the pixel bytes in the input's layout, the float of byte v of channel c at [c * 256 + v]
+  uint8_t *u8data;
+  float *u8f;
 };
 static bool isI8Path(const char *p) {
   const size_t n = strlen(p);
@@ -222,6 +236,35 @@ static Input loadAny(const char *filename) {
   }
   x.data = loadInput(filename);
   x.hasFloat = true;
+#ifdef VTA_INPUT_UINT8
+  //#### JO added (2026-12-16, docs/evta_dpu_compare.md 6.13): INPUT_UINT8=1: the input is the image's uint8 pixels (as a camera /
+  //#### decoder gives them); vtalib's conv0 pack maps them to the int8 input through a C x 256 table (the quantize of the 256
+  //#### floats a byte can become, per channel) in every run: the uint8 -> int8 conversion is in the time, as in the DPU's
+  //#### benchmark. Run 0 is float (the bundle's pack records the quantize); the table input starts at run 1 (threadMain).
+  if (const char *u = getenv("INPUT_UINT8")) {
+    if (atoi(u) > 0) {
+      const size_t n = 3 * MODEL_HEIGHT * MODEL_WIDTH;
+      float *b = loadInput(filename, true);
+      x.u8data = static_cast<uint8_t *>(malloc(n));
+      for (size_t i = 0; i < n; i++)
+        x.u8data[i] = (uint8_t)b[i];
+      free(b);
+      x.u8f = static_cast<float *>(malloc(3 * 256 * sizeof(float)));
+      for (int c = 0; c < 3; c++)
+        for (int v = 0; v < 256; v++) {
+          float f = pngFloat(v, MODEL_RANGE_LO, MODEL_RANGE_HI);
+#ifdef MODEL_MEAN
+          const float mean[3] = MODEL_MEAN, sd[3] = MODEL_STD;
+          f = (f - mean[c]) / sd[c];
+#endif
+          x.u8f[c * 256 + v] = f;
+        }
+      if (!quiet)
+        printf("Input: uint8 %s, INPUT_UINT8=1: mapped to int8 through a table in the conv0 pack of every run\n", filename);
+      return x;
+    }
+  }
+#endif
 #ifdef VTA_INPUT_INT8
   const char *e = getenv("INPUT_INT8");
   //#### JO added (2026-11-27): INPUT_PIPELINE=1 quantizes the float image in a second thread (no .i8 read)
@@ -264,8 +307,12 @@ static void copyInput(const Input &x, uint8_t *dst) {
 static void freeInput(Input &x) {
   free(x.data);
   free(x.i8data);
+  free(x.u8data);
+  free(x.u8f);
   x.data = nullptr;
   x.i8data = nullptr;
+  x.u8data = nullptr;
+  x.u8f = nullptr;
 }
 static void setInputMode(const Input &x) {
 #ifdef VTA_INPUT_INT8
@@ -486,6 +533,9 @@ static void *threadMain(void *a) {
   const char *sg = getenv("MULTI_STAGGER_US");
   const int stagger = sg ? atoi(sg) : 0;
   setInputMode(*t->input);   //#### JO added (2026-11-25): int8 input
+#ifdef VTA_INPUT_UINT8
+  std::vector<int8_t> u8tab;   //#### JO added (2026-12-16, INPUT_UINT8): this copy's table (vtalib reads it at every run)
+#endif
 #ifdef VTA_INPUT_INT8
   QuantPipe *pipe = nullptr;
   WaitQuant *wq = nullptr;
@@ -523,6 +573,30 @@ static void *threadMain(void *a) {
         VTASetInputInt8(&pd, pipe->wait(run), 1);
         if (run + 1 < t->runs)
           pipe->request(run + 1);
+      }
+    }
+#endif
+#ifdef VTA_INPUT_UINT8
+    //#### JO added (2026-12-16, INPUT_UINT8): from run 1 the uint8 pixels through the table (made here, before the timing).
+    //#### Checked once: the table applied to the pixels = vtalib's quantize of this copy's float image, byte for byte.
+    if (run == 1 && t->input->u8data) {
+      VTAInputInt8 ud;
+      if (!VTAInputInt8Info(&ud) || ud.C != 3 || (size_t)ud.N * ud.C * ud.H * ud.W != 3 * MODEL_HEIGHT * MODEL_WIDTH) {
+        printf("INPUT_UINT8: this bundle has no conv0 pack (preprocess_conv0pack_stream) of the image, float input\n");
+      } else {
+        u8tab.resize(3 * 256);
+        VTAInputU8Table(t->input->u8f, u8tab.data());
+        const size_t nb = (size_t)ud.N * ud.C * ud.H * ud.W, plane = (size_t)ud.H * ud.W;
+        const SymbolTableEntry &in = getMutableWeightVar(*m.config, MODEL_INPUT);
+        std::vector<int8_t> q(nb);
+        VTAInputQuantize((const float *)(t->mutableWeights + in.offset), q.data());
+        size_t differ = 0;
+        for (size_t i = 0; i < nb; i++)
+          differ += u8tab[(ud.nchw ? i / plane % 3 : i % 3) * 256 + t->input->u8data[i]] != q[i];
+        printf("INPUT_UINT8 copy %d: %zu of %zu bytes differ from the float input's quantize%s\n", t->copy, differ, nb,
+               differ ? ": the float input is used" : "");
+        if (!differ)
+          VTASetInputU8(&ud, t->input->u8data, u8tab.data(), 1);
       }
     }
 #endif

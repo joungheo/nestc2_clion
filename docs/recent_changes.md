@@ -25,6 +25,11 @@
 
 ---
 
+### 2026-12-16 저녁 ubuntu2 — uint8 입력(`INPUT_UINT8=1`): DPU와 같은 범위로 재기
+- **바뀐 것:** vtalib-systolic `VTAInputU8Table` / `VTASetInputU8` / `preprocess_conv0pack_rows_u8`(uint8 화소를 3 × 256 표로 int8로 바꾸며 conv0 입력을 묶음), 공통 main 15개에 `INPUT_UINT8=1`. 기본 동작(미리 만든 int8 입력)은 그대로다. Resnet50Tv 9.74(int8) / 9.88(uint8) / 10.54(float) ms, 출력 byte 같음. DPU S와의 비교는 uint8 값(127 %)으로 한다.
+- **다른 쪽이 할 일:** `INPUT_UINT8`을 쓰려면 실행 파일을 다시 빌드한다(`collect_hw_bundles.py`로 `hw/<Dir>/multi_threads_main.cpp`도 새로). 보드에는 `_pcsysU8` 셋(Resnet50Tv, Resnet18, MobileNetV2Tf)이 있다.
+- **자세히:** [evta_dpu_compare.md](evta_dpu_compare.md) §6.13, §7
+
 ### 2026-12-16 오후 ubuntu2 — single 기본 bitstream을 mux판 `_st03j`로(HP 포트 3 → 2, LUT −596, 403 / 580 MHz 그대로)
 - **바뀐 것:** `STALT=2`: store가 load의 SmartConnect 입력을 같이 쓴다(`store_dma_altx` + `sda_rjoin`, `store_dma_altj_bd`). `run_all.sh` / `collect_hw_bundles.py`의 single `SYS_BIN` = `..._opg_bf_dma2_w2i_st03j_sr_sp_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin`. 출력은 `_sp`와 같고 Resnet50Tv 9.78 → 9.73, MobileNetV2Tf 4.55 → 4.44 ms([resnet50_optimization.md](resnet50_optimization.md) §5.34–5.36, 그림 `docs/figs/r50_hw_*.svg`).
 - **다른 쪽이 할 일:** `bitstream`: 보드 `/lib/firmware`에 이미 있다(보관 `bit/evta_single_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_k2_bn_o2pkh_grqa_403MHz_g580_261216/`). 짝이 되는 vtalib은 `dd68f77` 이후다(HP0의 쓰기 QoS 0). 그 전 실행 파일은 그대로 돌고 `EVTA_AFI_WQOS=0,0,7,0`을 주면 시간도 같다. bundle과 컴파일러는 그대로. `_sp` 판은 `BIN=..._st1_sr_sp_403mhz_...`로 쓴다.

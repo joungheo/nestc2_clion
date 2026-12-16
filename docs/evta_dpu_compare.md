@@ -683,15 +683,54 @@ sudo /bin/sh -c "PROF_INPUT=/tmp/i8/cat_285.i8 hw_multievtax4/script/run_prof.sh
 - EVTA 1개 1장 지연은 p2c2(36.64 ms)가 아직 가장 짧다. B는 2clk 가운데 가장 빠르고 가동률이 65 %로 높다.
 - EVTA 4개에 B 구조(비동기 다리)를 넣은 판은 아직 없다.
 
+### 6.13 uint8 입력: DPU와 같은 범위로 재기 (`INPUT_UINT8=1`, 2026-12-16, ubuntu2)
+
+**왜:** DPU의 벤치마크는 uint8 화소 → int8 입력 변환과 softmax를 시간에 넣는다(§7). 우리 기본(미리 만든 int8 입력, §6.10)은 그 변환이 시간 밖이고, float 입력은 변환이 DPU보다 비싸다(float 150,528개를 읽어 나누고 반올림). 같은 범위로 재려면 uint8 화소를 받아 실행마다 int8로 바꿔야 한다.
+
+**어떻게:**
+- **표 하나로 바꾼다.** main이 만드는 float 값은 화소 byte(0–255)와 채널만의 함수다. 그래서 채널마다 256가지 float를 bundle의 양자화(scale / offset / 컴파일러의 table)에 넣은 결과가 3 × 256 byte 표다.
+- **vtalib-systolic(`VTAInputInt8.h`):** `VTAInputU8Table`이 그 표를 만든다. float 묶기와 같은 코드(`preprocess_quantize_input`)에 256칸짜리 그림을 넣어 만들므로 byte가 같다. `VTASetInputU8` 뒤에는 conv0 입력 묶기가 uint8 화소를 표로 바꾸면서 옮긴다(`preprocess_conv0pack_rows_u8`, NEON `vqtbl4q` 16화소씩).
+- **공통 main:** `INPUT_UINT8=1`이면 PNG의 화소 byte를 입력 모양(NCHW / NHWC) 그대로 둔다. run 0은 float로 돌고(bundle이 양자화를 기록), run 1부터 표 입력이다. 표를 만든 뒤 한 번, 표로 바꾼 150,528 byte가 float 입력의 양자화와 같은지 세어 찍는다(다르면 float로 돈다).
+- **시간에 든 것:** uint8 → int8 변환, conv0용 재배치, EVTA, 출력의 softmax와 argmax(`classify`)다. PNG 읽기는 없다. DPU의 `run()`과 같은 범위다.
+- **하드웨어와 bundle은 그대로다.** 다음 장의 conv0 입력 미리 묶기(`EVTA_INPUT_PRE`)도 그대로 돈다.
+
+**검증:** 세 모델 모두 "0 of 150528 bytes differ"이고, int8 입력과 conv dump(Resnet50Tv 212개, Resnet18 80개, MobileNetV2Tf 208개)가 모두 같다. top-1과 confidence도 같다.
+
+**결과(`_st03j` 403.1 / 579.4 MHz, `run_prof.sh -s _pcsysU8 -n 100`, 입력을 번갈아 3번 평균, 1장 ms):**
+
+| 모델 | int8<br>(미리 바꿈, 기본) | **uint8**<br>(`INPUT_UINT8=1`) | float<br>(`INPUT_INT8=0`) | uint8 − int8 |
+|---|---|---|---|---|
+| Resnet50Tv | 9.738 | **9.879** | 10.539 | +0.141 |
+| Resnet18 | 4.110 | **4.113** | 4.451 | +0.003 |
+| MobileNetV2Tf | 4.450 | **4.458** | 4.549 | +0.008 |
+
+- **Resnet50Tv: 9.879 ms = 101.2 fps = 828 GOPS, DPU S(12.51 ms, 79.92 fps)의 126.7 %다.** 이것이 DPU와 같은 범위의 값이다.
+- float 입력 대비 0.66 ms를 줄였다. int8 입력과의 차이는 Resnet50Tv만 0.14 ms이고 나머지 둘은 0.01 ms 안이다.
+- Resnet50Tv만 차이가 큰 까닭은 재지 않았다.
+- top-1(ImageNet val)은 출력 byte가 같으므로 그대로다(Resnet50Tv 76.15 → 75.29 %).
+- `EVAL_LIST`(정확도 측정)에는 `INPUT_UINT8`을 넣지 않았다(run 0이 float라 그림마다 쓸 수 없다).
+
+```bash
+# 보드, vtabundles_xcmpl에서 (root)
+env INPUT_UINT8=1 hw/script/run_prof.sh -s _pcsysU8 -n 100 Resnet50TvTest
+grep -a "INPUT_UINT8 copy\|THROUGHPUT" hw/Resnet50TvTest/pcsysU8.log
+```
+
 ## 7. 조건이 다른 점 (해석할 때 주의)
 
 - **calibration 셋:**
   - 우리는 ImageNetV2 200장이고, DPU는 보통 ImageNet train에서 고른다.
   - DPU에는 fast finetune(양자화 후 짧게 다시 학습하는 기능)도 있다. 표의 값이 그것을 썼는지는 알 수 없다.
 - **시간에 넣은 것:**
-  - DPU의 E2E에는 JPEG 읽기와 resize가 들어 있는 것으로 보인다.
+  - **DPU의 E2E(Vitis AI 3.0 library 소스로 확인, 2026-12-16):** 벤치마크 틀 `benchmark.hpp`의 `main_for_performance`가 재는 구간은 `model->run(imgs)` 한 번이다.
+    - **시간 밖:** 그림 읽기(`cv::imread`)와 모델 입력 크기로의 resize다. `ImageList`가 시작할 때 모두 읽어 메모리에 두고(`lazy_load_image = false`), `resize_images(width, height)`도 thread를 띄우기 전에 한다.
+    - **시간 안:** uint8 화소 → int8 입력 변환(모델 설정의 mean / scale로 `(pixel − mean) × scale`, CPU, `setMeanScaleBGR`), DPU 실행, CPU의 softmax와 top-K(`classification_post_process`)다.
+    - **fps:** 보낸 그림 수 ÷ 전체 벽시계 시간이다. `E2E_MEAN`은 위 구간의 평균, `DPU_MEAN`은 DPU만의 시간이다. UG1354는 1 thread 값을 (1000 ms ÷ E2E_mean) × batch라고 적는다.
+    - **확인 못 한 것:** Model Zoo 표의 ZCU102 값을 낸 실행 파일이 이 틀을 쓴 `test_performance_*`인지는 문서에 없다. 표의 열 이름(E2E throughput, Single / Multi Thread)과 UG1354의 식이 이 틀과 맞을 뿐이다.
+    - **뜻:** DPU S 79.92 fps에는 float 입력의 양자화는 없지만 **uint8 → int8 변환과 softmax는 들어 있다.** 그림 읽기와 resize는 없다. 앞에 적었던 "JPEG 읽기와 resize가 들어 있는 것으로 보인다"는 틀렸다.
   - 우리 시간에는 PNG 읽기가 없다. 우리 main은 이미 224로 자른 PNG를 읽는다.
   - 첫 conv용 재배치는 들어 있다. float 입력의 양자화는 11-25까지 들어 있었고, 그 뒤 기본(미리 만든 int8 입력, §6.10)에는 없다. float 입력이면 Resnet50Tv `_rqa` 1장이 +0.59 ms, Resnet18 +0.52 ms다(12-11).
+  - **같은 범위로 맞추면(12-16, `_st03j` 기본 판, 번갈아 3번):** int8 입력 9.737 ms(102.7 fps, DPU S의 128.5 %), float 입력(`INPUT_INT8=0`, 실행 중 양자화) 10.538 ms(94.9 fps, 118.7 %)다. DPU와 같은 범위는 uint8 입력 → int8 변환을 넣은 값이다: `INPUT_UINT8=1`로 **9.879 ms(101.2 fps, DPU S의 126.7 %)**다(§6.13).
 - **thread:**
   - 우리 EVTA 1개는 CPU 1코어(OMP 1)로 쟀다. DPU S와 같은 조건이다.
   - EVTA 4개는 copy마다 1코어, 모두 4코어다.
