@@ -679,6 +679,7 @@ class CommandQueue {
     if (ReplayDumpDir())
       for (size_t i = 0; i < rec_->segs.size(); i++) DumpSegment(ReplayDumpDir(), rec_->id, i, rec_->segs[i]);
     MemExperiment(*rec_);
+    TokenExperiment(*rec_);   //#### JO added (2026-12-16)
     if (ReplayLog())
       fprintf(stderr, "EVTA %d replay %zu: %zu runs, %u instructions, %zu relocations, %zu bytes (%zu in all)\n",
               evta_index_, replays_.size(), rec_->segs.size(), rec_->insns, rec_->relocs.size(), rec_->bytes,
@@ -967,6 +968,42 @@ class CommandQueue {
   static int MemExpMask() {
     static const int mask = ReplayEnv("EVTA_MEMEXP", 0);
     return mask;
+  }
+  //#### JO added (2026-12-16, docs/resnet50_optimization.md 5.32): token experiment, results are garbage: EVTA_TIME_NO_LG=1 takes
+  //#### the load <-> compute tokens out of the replayed copies (the load module's inp / wgt LOADs and the compute module's
+  //#### instructions no longer wait for each other; the store's tokens stay), except the run's last pair (the load's last
+  //#### push and the compute's pop behind it), so the run still ends after both. The run time is then the longer of the
+  //#### two modules' own work: what is left over in the normal run is the time they wait for each other.
+  static void TokenExperiment(Replay &r) {
+    static const int on = ReplayEnv("EVTA_TIME_NO_LG", 0);
+    if (!on) return;
+    //#### bit 1 (EVTA_TIME_NO_LG=2 / 3): every GEMM one step (one uop, loops 1 x 1): the compute module's work taken out
+    if (on & 2) for (auto &g : r.segs) {
+      for (uint32_t i = 0; i < g.count; i++) {
+        VTAGemInsn *x = reinterpret_cast<VTAGemInsn *>(InsnAt(g.insn, i));
+        if (x->opcode != VTA_OPCODE_GEMM) continue;
+        x->iter_out = 1; x->iter_in = 1; x->uop_end = x->uop_bgn + 1;
+      }
+      VTAFlushCache(g.insn, g.insn_phy, g.count * sizeof(VTAGenericInsn));
+    }
+    if (on & 1) for (auto &g : r.segs) {
+      int lastPush = -1, lastPop = -1;
+      for (uint32_t i = 0; i < g.count; i++) {
+        VTAMemInsn *m = InsnAt(g.insn, i);
+        const bool ld = m->opcode == VTA_OPCODE_LOAD && (m->memory_type == VTA_MEM_ID_INP || m->memory_type == VTA_MEM_ID_WGT);
+        if (ld && m->push_next_dep) lastPush = (int)i;
+        if (!ld && m->opcode != VTA_OPCODE_STORE && m->pop_prev_dep) lastPop = (int)i;
+      }
+      if (lastPush < 0 || lastPop < lastPush) continue;   // no barrier at the end: left as it is
+      for (uint32_t i = 0; i < g.count; i++) {
+        VTAMemInsn *m = InsnAt(g.insn, i);
+        if (m->opcode == VTA_OPCODE_STORE) continue;
+        const bool ld = m->opcode == VTA_OPCODE_LOAD && (m->memory_type == VTA_MEM_ID_INP || m->memory_type == VTA_MEM_ID_WGT);
+        if (ld) { m->pop_next_dep = 0; m->push_next_dep = (int)i == lastPush; }
+        else { m->push_prev_dep = 0; m->pop_prev_dep = (int)i == lastPop; }
+      }
+      VTAFlushCache(g.insn, g.insn_phy, g.count * sizeof(VTAGenericInsn));
+    }
   }
   static void MemExperiment(Replay &r) {
     const int mask = MemExpMask();

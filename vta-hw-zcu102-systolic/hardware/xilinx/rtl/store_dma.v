@@ -39,6 +39,7 @@ module store_dma #(
   parameter integer RD_LAT = 1,          // out_mem read latency (1 or 2)
   parameter integer RES = 0,             // #### JO added (2026-12-11): the residual add (read channel used)
   parameter integer POOL = 0,            // #### JO added (2026-12-13): the max pool (pool reader)
+  parameter integer MAXB = 256,          // #### JO added (2026-12-16, store_dma_alt.v): beats per burst at most (a power of two <= 256)
   parameter [3:0] AXI_CACHE = 4'b0011,
   parameter [2:0] AXI_PROT = 3'b000
 ) (
@@ -113,12 +114,17 @@ module store_dma #(
   reg  [16:0] rem;                 // beats left in the row
   reg  [31:0] issued;              // bursts issued since reset
   reg  [31:0] answered;            // write responses since reset
-  wire [31:0] inflight = issued - answered;
+  //wire [31:0] inflight = issued - answered;
+  //#### JO changed (2026-12-16): "fewer than MAX_OUT bursts in flight" as a register (room) kept by a small up / down counter
+  //#### (infl == issued - answered every cycle, so the same cycle-by-cycle behaviour): the 32-bit subtract, its compare and the
+  //#### AW issue enable in one cycle were the worst paths of the _st03 build (-0.18 ns at 403 MHz, answered -> rem CE)
   wire [12:0] to4k = 13'd4096 - {1'b0, cur[11:0]};
   wire [8:0]  max4k = to4k[12:4];
   wire [12:0] rto4k = 13'd4096 - {1'b0, rcur[11:0]};
   wire [8:0]  rmax4k = i_ren ? rto4k[12:4] : 9'd256;
-  wire [8:0]  m4k = (rmax4k < max4k) ? rmax4k : max4k;
+  //wire [8:0]  m4k = (rmax4k < max4k) ? rmax4k : max4k;
+  wire [8:0]  m4k0 = (rmax4k < max4k) ? rmax4k : max4k;
+  wire [8:0]  m4k = (m4k0 > MAXB) ? MAXB[8:0] : m4k0;   //#### JO (2026-12-16): + MAXB
   //#### JO (2026-12-11, RES): the 4 KB limits registered (m4k_r, valid with m_ok the cycle after cur / rcur change): the two
   //#### limits, their min, the compare with rem and rem's update in one cycle were -0.69 ns at 403 MHz
   reg  [8:0]  m4k_r; reg m_ok;
@@ -126,6 +132,13 @@ module store_dma #(
   reg         busy;                // AW (and AR) of a burst out, not yet all taken
   wire        aw_ok = !awvalid || awready;
   wire        ar_ok = !arvalid || arready;
+  reg  [7:0]  infl; reg room;
+  wire        infl_inc = (ist == I_AW) && busy && aw_ok && ar_ok;
+  wire [7:0]  infl_n = infl + {7'd0, infl_inc} - {7'd0, bvalid};
+  always @(posedge clk) begin
+    if (!rstn) begin infl <= 0; room <= 1'b1; end
+    else begin infl <= infl_n; room <= (infl_n < MAX_OUT); end
+  end
 
   // burst descriptors to the W engine {pen, first, ppar, ren, rpar, sram start, len - 1}
   reg [93:0] dq [0:15]; reg [4:0] dq_wp, dq_rp;
@@ -167,7 +180,8 @@ module store_dma #(
                 ist <= (row + 1'b1 == i_ys) ? I_TOK : I_ROW;
               end
             end
-          end else if (m_ok && inflight < MAX_OUT && dq_cnt < 5'd15) begin
+          //end else if (m_ok && inflight < MAX_OUT && dq_cnt < 5'd15) begin
+          end else if (m_ok && room && dq_cnt < 5'd15) begin
             awaddr <= cur; awlen <= blen - 1'b1; awvalid <= 1'b1; rem <= rem - blen;
             araddr <= rcur; arlen <= blen - 1'b1; arvalid <= i_ren; busy <= 1'b1;
           end

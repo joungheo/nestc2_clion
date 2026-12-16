@@ -253,7 +253,9 @@ static void SetAfiQos(int nEvta) {
       //#### HP0 / HP1 / HP3 = DDR ports 3 / 4 / 5, none shared: all 7
       q[0] = q[3] = 0; w[0] = w[3] = 0;
     } else if (nEvta == 1) {
-      w[1] = w[3] = 0;   //#### JO added (2026-12-15): the single EVTA's store ports (STHP1; "_s2": lane 1 writes on HP3)
+      //w[1] = w[3] = 0;   //#### JO added (2026-12-15): the single EVTA's store ports (STHP1; "_s2": lane 1 writes on HP3)
+      //#### JO changed (2026-12-16): + HP0 ("_st03", store_dma_alt: the store writes on HP0 and HP3; nothing writes on HP0 otherwise)
+      w[0] = w[1] = w[3] = 0;
     }
     if (ew && *ew) {
       if (sscanf(ew, "%u,%u,%u,%u", &w[0], &w[1], &w[2], &w[3]) != 4 || w[0] > 15 || w[1] > 15 || w[2] > 15 || w[3] > 15) {

@@ -189,7 +189,9 @@ BUILD_TAG ?=
 #### JO changed (2026-12-11): _w2i with INP2P=1
 #BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2$(if $(filter 1,$(INP2P)),i))$(if $(filter 1,$(STHP1)),_st1)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(filter 1,$(GRQA)),_grqa)$(if $(BUILD_TAG),_$(BUILD_TAG))
 #### JO changed (2026-12-11): + _sr (STRES) after _st1
-BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2$(if $(filter 1,$(INP2P)),i))$(if $(filter 1,$(STHP1)),_st1)$(if $(filter 1,$(STRES)),_sr)$(if $(filter 1,$(SPOOL)),_sp)$(if $(filter 1,$(ST2)),_s2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(filter 1,$(GRQA)),_grqa)$(if $(BUILD_TAG),_$(BUILD_TAG))
+#BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2$(if $(filter 1,$(INP2P)),i))$(if $(filter 1,$(STHP1)),_st1)$(if $(filter 1,$(STRES)),_sr)$(if $(filter 1,$(SPOOL)),_sp)$(if $(filter 1,$(ST2)),_s2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(filter 1,$(GRQA)),_grqa)$(if $(BUILD_TAG),_$(BUILD_TAG))
+#### JO changed (2026-12-16): + _st03 (STALT)
+BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2$(if $(filter 1,$(INP2P)),i))$(if $(filter 1,$(STHP1)),_st1)$(if $(filter 1,$(STALT)),_st03)$(if $(filter 1,$(STRES)),_sr)$(if $(filter 1,$(SPOOL)),_sp)$(if $(filter 1,$(ST2)),_s2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(filter 1,$(GRQA)),_grqa)$(if $(BUILD_TAG),_$(BUILD_TAG))
 export VTA_IMPL_STRATEGY := $(IMPL_STRATEGY)
 IP_BUILD_PATH := $(BUILD_DIR)/hls/$(IP_NAME)
 export VTA_MEM_OREG := $(MEM_OREG)
@@ -255,6 +257,15 @@ else ifeq ($(ST2),1)
 $(error ST2=1 needs STHP1=1 LOAD2P=1 O2=1)
 endif
 export VTA_STORE_2L := $(if $(filter 1,$(ST2)),1,0)
+#### JO added (2026-12-16, docs/resnet50_optimization.md §5.33): STALT=1 -> rtl/store_dma_alt.v: the store's bursts (<= 32 beats)
+#### alternate between HP0 and HP3, the ports of the load (no port of its own: two HP ports in all), "_st03" in the place of
+#### "_st1". Needs DMA=2 LOAD2P=1, not with STHP1=1 / ST2=1. vtalib: the same instructions (write QoS of HP0 / HP3, pynq_driver.cc).
+STALT ?= 0
+ifeq ($(STALT)$(DMA)$(LOAD2P)$(STHP1)$(ST2),12100)
+else ifeq ($(STALT),1)
+$(error STALT=1 needs DMA=2 LOAD2P=1 STHP1=0 ST2=0)
+endif
+export VTA_STORE_ALT := $(if $(filter 1,$(STALT)),1,0)
 #### JO added (2026-12-12, docs/resnet50_optimization.md §5.17): OPG=1 -> two out pages: VTAGemInsn out_page (the HLS IP sends it,
 #### vta.cc VTA_OPG) -> sa_uexp / sa_ctrl / gemm_sa: the GEMM's out writes at entry + page x 2^DW, the out halves of gemm_2clk_bd
 #### twice as deep (vtalib-systolic evtaOutPage: the STOREs of a group read its page while the next group writes the other one),

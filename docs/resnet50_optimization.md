@@ -1079,7 +1079,7 @@ EVTA가 97 %다. CPU에 남은 것은 avgpool과 invalidate 정도였다.
 | weight LOAD 없음(상한, 결과 틀림) | 10.44 | |
 
 - 기본은 짝 하나(`EVTA_WGT_PP_Q=2`), 곧 한 짝 앞서 받고 ring 3칸이다.
-- 남은 0.8 ms는 대역이다. 짝마다 512 B 줄의 작은 LOAD라 weight를 약 6 GB/s로 읽는다(layer4_1 conv1 179 µs).
+- 남은 0.8 ms는 대역이다. ~~짝마다 512 B 줄의 작은 LOAD라 weight를 약 6 GB/s로 읽는다~~(layer4_1 conv1 179 µs). 12-16에 재 보니 512 B 줄로도 10.2 GB/s였다. run이 LOAD에 묶여 있고 LOAD는 포트 한계로 돈다(§5.32).
 
 **검증:** PC 시뮬레이터 `k2_conv_test`에 Resnet50 layer3·4 1×1 꼴 넷을 더했다. 끔 / 켬, K2 / O2 조합, 묶음 크기 4가지가 모두 같은 hash, 남은 token 0. 보드 7개 모델 dump 1,267개가 끔과 같다.
 
@@ -1766,6 +1766,187 @@ out SRAM ─(16 B/cycle)─> 가로 max 3 ─(emit 열만)─> 세로 max(줄 �
 결과는 틀림)은 MobileNetV2Tf 4.628 → 4.405 ms(−0.22 ms)다. ALU가 out page를 고를 수 있어야 얻는다(RTL: ALU 명령에 `out_page` 비트). conv가 아닌 호출
 (avg pool, fc, layer norm)은 여전히 첫 명령 앞에서 token을 받는다.
 
+### 5.32 layer4의 1 × 1 conv는 무엇에 묶여 있나 (`drambench`, token을 뺀 run, 12-16)
+
+**물음.** §5.19는 큰 1 × 1 conv의 weight가 "512 B 줄의 작은 LOAD라 약 6 GB/s"라고 적었다. 재지 않은 추정이었다.
+layer4_1 conv1(2048 → 512, 7 × 7, run 177 µs)을 예로, 그 시간이 어디서 나오는지 쟀다(`_sp` 판, `EVTA_ASYNC=0`으로 run마다 시간).
+
+**이 run의 명령.** 128단계이고, 한 단계가 입력 LOAD 2개(784 B씩) → weight LOAD 4개(2 KB씩: 512 B 줄 4개) → GEMM 2개다.
+weight는 1.05 MB, 입력은 200 KB다. LOAD 6개는 load 모듈 하나가 차례로 한다.
+
+**1) token 대기가 아니다.** load 모듈과 compute 모듈이 서로 기다리는 token만 뺀 run을 쟀다(`EVTA_TIME_NO_LG`, 결과는 틀림).
+
+| run에서 뺀 것 | layer4_1 conv1<br>µs |
+|---|---|
+| 없음(보통 run) | 177.2 |
+| load ↔ compute token | 177.2 |
+| token + GEMM(한 step으로) | 178.9 |
+| token + GEMM + 입력 LOAD(1 entry로) | 177.9 |
+| token + GEMM + weight LOAD(1 entry로) | 71.8 |
+| token + GEMM + 모든 LOAD / STORE | 42.3 |
+| token + 모든 LOAD / STORE를 1 entry로(GEMM만 남김) | 99.7 |
+
+- token을 빼도, GEMM을 빼도 177 µs다. **이 run의 시간은 load 모듈 혼자서 정한다.** GEMM(100 µs)은 그 안에 다 들어간다.
+- 앞서 "옮기는 데 143 µs, 남는 36 µs는 LOAD와 GEMM이 token을 주고받는 틈"이라고 본 것은 틀렸다. 틈은 0이다.
+
+**2) 그러면 LOAD만으로 왜 177 µs인가.** 같은 LOAD를 `drambench`로 따로 쟀다(64단계 값을 2배).
+
+| LOAD만 있는 run(128단계) | 시간<br>µs |
+|---|---|
+| weight만, 주소를 차례로(이전 측정 방식) | 108 |
+| weight만, 실제 주소 순서 | 109–133 |
+| 입력만(784 B × 256) | 41 |
+| 실제 순서: 입력 2 + weight 4, 실제 주소 | 158 |
+| 같은 순서, weight를 단계 순서대로 이어 놓음 | 147 |
+
+- 한 단계는 입력(HP0 하나로 4.9 GB/s) 0.32 µs + weight(포트 둘) 0.85–1.04 µs다. load 모듈이 하나라 둘은 겹치지 않고 더해진다.
+- weight가 9.7이 아니라 7.8–9.6 GB/s로 들어온다. weight 버퍼는 출력 블록마다 한 줄(입력 블록 128개 = 32 KB)이라,
+  한 단계가 16개 줄에서 512 B씩 읽는다. 주소가 32 KB씩 건너뛴다. 값이 실행마다 다르다(버퍼의 물리 주소에 따라 54–67 µs / 64단계).
+  DDR이 줄마다 다른 행을 여는 시간으로 본다(직접 보지는 못했다. SRAM 주소와 입력 주소는 바꿔도 같았고, DRAM 주소 순서만 바꾸면 달라졌다).
+- 158 µs에 run의 처음과 끝(bias LOAD, 마지막 GEMM 2개와 STORE, 시작 / 끝 확인)을 더하면 177 µs에 가깝다. 남는 설명 안 된 시간은 10 µs 안쪽이다.
+
+**3) weight LOAD 자체는 512 B 줄로 잘라도 빠르다.** 주소를 차례로 준 LOAD만의 run이다.
+
+| weight LOAD 명령 하나 | 처리량<br>GB/s |
+|---|---|
+| 2,048 entry 한 줄(512 KB) | 10.21 |
+| 2 entry × 64줄, 줄 사이 32 entry | 10.23 |
+| 2 entry × 16줄, 줄 사이 32 entry | 10.18 |
+| 2 entry × 4줄, 줄 사이 128 entry(conv1의 꼴) | 9.71 |
+| 2 entry 한 줄(512 B)짜리 명령 | 8.08 |
+| 1 entry 한 줄(256 B, HP0만) | 4.24 |
+
+- entry는 weight 256 B다. §5.19의 "512 B 줄이라 6 GB/s"는 틀렸다. 6 GB/s는 weight와 입력을 차례로 읽은 시간으로 weight만 나눈 값이었다.
+
+**4) 작은 입력 LOAD는 포트 하나만 쓴다.**
+
+| 입력 LOAD 명령 하나 | 처리량<br>GB/s |
+|---|---|
+| 49 entry(7 × 7 tile, 784 B) | 4.91 |
+| 196 entry(14 × 14 tile, 3.1 KB) | 5.05 |
+| 392 entry(6.3 KB) | 6.36 |
+
+- 입력 LOAD는 burst(4 KB까지)마다 HP0 / HP3을 번갈아 쓰는데, 명령마다 HP0에서 다시 시작한다(`load_dma.v` `pt <= 0`). 4 KB 이하의 명령은 HP0만 쓴다.
+- layer3(14 × 14), layer4(7 × 7)의 입력 LOAD가 모두 여기에 든다.
+
+**5) LOAD가 token을 기다릴 때 드는 시간.** `DRAMBENCH_PING=<k>`: k번째 LOAD마다 compute의 빈 명령이 준 token을 기다린다.
+
+| 기다리는 LOAD | weight 2 KB LOAD 256개<br>µs |
+|---|---|
+| 없음 | 54.0 |
+| 4개마다 | 54.4 |
+| 3개마다 | 58.1 |
+| 2개마다 | 82.5 |
+| 모두 | 144.3 |
+
+- 모두 기다리면 LOAD마다 0.35 µs가 더 든다. 읽기 요청을 미리 내지 못해 DRAM의 응답 지연이 그대로 드러나는 값이다.
+- 사이에 기다리지 않는 LOAD가 3개 넘게 있으면 0이다. conv의 단계는 6개 가운데 2개만 기다리고, 그 token은 두 단계 앞의 GEMM이 준 것이라 이미 와 있다.
+
+**Resnet50Tv 전체: run을 LOAD만 / GEMM만으로.** run마다 LOAD + STORE만 남긴 시간 L(`EVTA_TIME_NO_LG=3`)과 GEMM만 남긴 시간 C(`=1`, `EVTA_MEMEXP=15`)를 쟀다.
+
+| run의 종류 | run 수<br>장당 | 지금<br>ms | L만<br>ms | C만<br>ms | max(L, C)<br>ms |
+|---|---|---|---|---|---|
+| LOAD / STORE에 묶임(L ≥ 0.93 T) | 14 | 2.92 | 2.84 | 1.94 | 2.84 |
+| GEMM에 묶임(C ≥ 0.93 T) | 14 | 3.19 | 1.16 | 3.02 | 3.02 |
+| 둘 다 아님 | 30 | 4.12 | 2.97 | 3.34 | 3.54 |
+| 합 | 58 | 10.23 | 6.97 | 8.30 | 9.40 |
+
+- 지금은 run 시간의 합이다(`EVTA_ASYNC=0`: run이 서로 겹치지 않아 처리량 9.84 ms보다 크다).
+- **둘이 완전히 겹치면 9.40 ms다. 지금과의 차이 0.83 ms(8 %)가 LOAD와 GEMM이 서로 기다리는 시간의 전부다.** 그 가운데 0.58 ms가 "둘 다 아님" 30개에 있다.
+- LOAD / STORE에 묶인 14개: conv0의 run 2개, layer1의 첫 1 × 1 conv, layer1의 1 × 1 conv 4개(STORE 784 KB, STORE 속도에 묶임), layer4의 3 × 3 conv 3개
+  (weight 2.3 MB를 10.2 GB/s로 225 µs, GEMM 205 µs), layer4 conv1 3개, fc(weight 2 MB)다.
+
+**할 수 있는 것.**
+
+| 후보 | 근거 | 예상 | 바뀌는 곳 | 자원 |
+|---|---|---|---|---|
+| 큰 1 × 1 conv의 weight를 단계 순서대로 한 벌 더 | 위 2): 158 → 147 µs | run마다 −10 µs,<br>layer4 conv1 3개 | vtalib(처음 한 번 복사) | 0<br>(DRAM +4 MB) |
+| 작은 입력 LOAD도 포트 둘로 | 위 4): 4.9 → 6.36 GB/s | run마다 −8 µs까지 | `load_dma.v`(작음) | 재지 않음 |
+| 입력 LOAD와 weight LOAD를 동시에 | 위 2): 둘이 더해짐. HP0으로 입력, HP3으로 weight | layer4 conv1에서 −30 µs까지 | `load_dma.v`(쓰기 줄 따로) | LUT 증가, 재지 않음 |
+
+- 세 후보를 다 해도 layer4 conv1 세 run에서 0.1 ms 안팎이다. layer4의 3 × 3 conv와 fc는 weight를 포트 둘의 한계로 읽고 있어 줄일 것이 없다.
+
+**명령.** `sudo hwtest/run_drambench.sh w:2x4/128:256`, 실제 순서와 주소:
+`sudo sh -c "DRAMBENCH_MIX=1 DRAMBENCH_PAT=0:0,512:1024,1024:512,1536:1536 DRAMBENCH_STEP=2 hwtest/run_drambench.sh i:49:64+i:49:64+w:2x4/128:64+w:2x4/128:64+w:2x4/128:64+w:2x4/128:64"`,
+run 시간: `sudo sh -c "env EVTA_TIME_NO_LG=3 EVTA_ASYNC=0 EVTA_REPLAY_LOG=2 hw/script/run_prof.sh -s <suffix> -n 5 Resnet50TvTest"`(사용 설명서).
+
+### 5.33 STORE를 LOAD의 두 포트로 번갈아: HP 포트 3개 → 2개 (`STALT=1`, `_st03`, 12-16)
+
+**왜.** `_sp` 판은 EVTA 하나가 HP 포트 셋을 쓴다(LOAD는 HP0 / HP3, STORE와 residual 읽기는 HP1). 포트 수를 줄이고 싶다. STORE를 HP0 / HP3에 얹으면 HP1이 빈다.
+
+**어떻게.** `rtl/store_dma_alt.v`의 `store_dma_altx`가 `store_dma`의 AXI 한 벌을 두 포트로 나눈다.
+- 쓰기 burst k는 포트 k % 2로 간다(HP0, HP3, HP0, ...). burst는 32 beat(512 B)까지로 잘라(`store_dma`의 `MAXB`) 두 포트가 고르게 쓰인다.
+- 쓰기 응답(B)은 burst 순서대로 돌려준다. residual 읽기도 burst마다 번갈아 보내고 보낸 순서대로 합친다.
+- BD에서는 `store_dma`(이름 `core`)와 `store_dma_altx`(이름 `alt`)를 나란히 둔다. `store_dma`를 안에 넣으면 셀 이름이 `_sp` 판과 달라져 incremental 배치가 store를 새 셀로 본다.
+- vtalib: single EVTA에서 HP0의 쓰기 QoS도 0으로 둔다(`pynq_driver.cc` `SetAfiQos`). 그 밖의 소프트웨어는 그대로다.
+
+**빌드.** `_sp`의 `v_incr2.dcp`에서 incremental 배치(`scripts/incr_impl.tcl`). 목표 403.1 / 579.4 MHz.
+
+| netlist | 배치 | EVTA WNS<br>(ns) | GEMM WNS<br>(ns) | Y219<br>cells / nets |
+|---|---|---|---|---|
+| store 안에 `core` | incremental, TimingClosure | −0.181 | −0.066 | 0 / 0 |
+| store 안에 `core` | incremental, RuntimeOptimized | −0.135 | −0.105 | 0 / 0 |
+| store 안에 `core` | 처음부터, 네 가지 directive | −0.52 ~ −4.4 | −0.56 ~ | 0 / 0 |
+| `core`와 `alt` 나란히 | incremental, TimingClosure | −0.003 | −0.028 | 0 / 0 |
+| `core`와 `alt` 나란히 | incremental, RuntimeOptimized | −0.026 | 0.000 | 0 / 0 |
+
+- 이름을 맞추자 옛 자리를 다시 쓰는 셀이 83.0 % → 88.1 %가 됐고 WNS가 0.1 ns 넘게 좋아졌다.
+- 배선 뒤 `place_design -post_place_opt`로 다시 맞추는 것은 실패했다(−0.039, 다른 하나는 배선이 발산).
+- 마지막 줄의 배치에서 `g2a_retime.tcl`로 MMCM 81.125 → 80.125: **EVTA 398.1 / GEMM 572.3 MHz**(`_sp`보다 1.2 % 낮음), HP 333 MHz.
+- 판: `..._opg_bf_dma2_w2i_st03_sr_sp_398mhz_g572_bn_k2_o2pkh_grqa_rq.bin`.
+
+**자원.**
+
+| 항목 | `_sp` | `_st03` | 차이 |
+|---|---|---|---|
+| LUT | 70,290 | 76,776 | +6,486 |
+| FF | 95,084 | 103,712 | +8,628 |
+| BRAM 36 Kb / 18 Kb | 300 / 6 | 300 / 6 | 0 |
+| DSP | 605 | 605 | 0 |
+| HP 포트 | 3 | 2 | −1 |
+
+| 블록 | `_sp` LUT | `_st03` LUT | 차이 |
+|---|---|---|---|
+| SmartConnect 합 | 13,475 | 18,811 | +5,336 |
+| store | 5,499 | 6,613 | +1,114 |
+| 나머지 | 51,316 | 51,352 | +36 |
+
+- 는 것의 82 %가 SmartConnect다. master 입력 하나에 입구 회로(`s0x_entry_pipeline`) LUT 약 2,000 / FF 약 2,300과 FIFO(LUT RAM 약 1,000)가 든다.
+  `_st03`은 HP0 쪽에 입력 하나(`s04`)가 늘고, HP3 쪽은 입력 하나짜리(입구가 작음) 둘이 입력 둘짜리 하나로 바뀐다.
+
+**보드: DRAM 처리량**(`drambench`, GB/s, 같은 날).
+
+| 경우 | `_sp` | `_st03` |
+|---|---|---|
+| STORE만 | 5.33 | 6.18 |
+| residual을 더하는 STORE | 4.92 | 5.57 |
+| weight LOAD 중의 STORE | 2.96 | 3.15 |
+| 입력 LOAD 중의 STORE | 4.78 | 5.27 |
+| 입력 LOAD 중의 residual STORE | 3.27 | 2.82 |
+| weight LOAD만 | 10.22 | 10.22 |
+| 입력 LOAD만 | 6.35 | 6.35 |
+
+- STORE만이면 포트 하나의 한계(5.33)를 넘어 out을 읽는 속도(16 B × 398 MHz = 6.37)까지 나온다.
+- 입력 LOAD와 residual STORE가 겹치면 느려진다. 두 포트에 읽기가 셋(입력, residual 둘)이다.
+
+**보드: 모델**(실행 파일 같음, 3번 번갈아 잰 처리량, 1,000장).
+
+| 모델 | `_sp`<br>(ms) | `_st03`<br>(ms) | 차이<br>(%) |
+|---|---|---|---|
+| Resnet50Tv | 9.78 | 9.81 | +0.3 |
+| Resnet18 | 4.114 | 4.138 | +0.6 |
+| MobileNetV2Tf | 4.548 | 4.482 | −1.5 |
+| VGG16 CIFAR-10 | 1.879 | 1.883 | +0.2 |
+
+- conv dump 500개(Resnet50Tv 212, Resnet18 80, MobileNetV2Tf 208)의 checksum이 `_sp`와 모두 같다.
+- 300장 출력 hash(Resnet50Tv, Resnet18, Resnet50, MobileNetV2Tf)가 `_sp`와 모두 같다. 멈춘 run 0.
+- HP0의 쓰기 QoS를 7로 두면 Resnet50Tv 9.88 ms다(0: 9.81).
+
+**판단.** 포트는 3 → 2로 줄고 시간은 같다(클럭이 1.2 % 낮은데도). 그러나 LUT가 9.2 % 늘어 single `SYS_BIN`은 `_sp`로 둔다.
+SmartConnect의 입구 회로를 줄이면(store 쪽 AXI 속성을 좁히거나, `store_dma_altx`가 load와 포트를 직접 나눠 쓰는 2 → 1 mux) 늘어난 것의 대부분이 없어진다. 하지 않았다.
+
+**명령.** `make bin ... STALT=1 STRES=1 SPOOL=1 ...`(이름에 `_st03`; `STHP1`과 같이 쓰지 않는다), 시뮬레이션 `rtl/tb/run_store_dma_alt.sh`.
+
 ## 6. EVTA 4개 처리량의 변화
 
 EVTA 4개에 bundle copy 4개를 동시에 돌린다(OMP 1, copy마다 CPU 1코어). multi4에는 32 × 16 / 32 × 32 GEMM을 넣지 못했다. K2 / 2b EVTA 하나가 DSP 589개인데, 이 보드는 고장 난 row Y219 아래에 DSP 1,044개, 위에 1,440개뿐이다.
@@ -1973,7 +2154,8 @@ EVTA 4개에 bundle copy 4개를 동시에 돌린다(OMP 1, copy마다 CPU 1코�
 | ~~STORE를 포트 둘로~~ | 12-15 §5.26: lane 둘(`_s2`). 같은 클럭에서 Resnet50Tv −1.8 %, MobileNetV2Tf −4.4 %. 클럭이 378 / 544 MHz까지만 맞아 `_sp`(403 / 580)보다 Resnet50Tv가 2.2 % 느리다. LUT +8.8k | 클럭이 맞으면 −0.19 ms | 기본 판으로 쓰지 않음(자원 대비 이득이 작음) |
 | ~~run 끝 STORE와 다음 run 겹치기~~ | 12-15 §5.27: 다음 run의 thread 0 weight / bias LOAD와 reset을 앞 run의 마지막 STORE와 겹침. Resnet50Tv 10.32 → 10.09 ms | −2.2 % | 끝남(vtalib, 자원 0) |
 | 입력 LOAD를 쓰기 줄 둘로 | §5.24: 입력 LOAD가 쓰기 줄 하나(6.45 GB/s)에 묶임. 입력 LOAD를 없애면 −0.59 ms | −0.2 ms쯤(추정) | **하드웨어**(`load_dma.v`) |
-| 1×1 weight를 더 빨리 | §5.19: 짝마다 512 B LOAD라 약 6 GB/s. weight를 빼면 run 합이 0.8 ms 더 줆 | −0.8 ms까지 | load DMA / vtalib |
+| ~~1×1 weight를 더 빨리~~ | 12-16 §5.32: weight LOAD는 512 B 줄로도 9.7–10.2 GB/s(포트 둘의 한계). layer4 conv1은 load 모듈 혼자서 177 µs(token 대기 0) | – | 후보에서 뺌 |
+| layer4 conv1의 LOAD | §5.32: weight를 단계 순서대로 한 벌 더(vtalib), 작은 입력 LOAD를 포트 둘로, 입력과 weight를 동시에(`load_dma.v`) | 합쳐 −0.1 ms 안팎 | vtalib / **하드웨어** |
 | ~~fc weight 2 MB~~ | 12-15 §5.30: 느린 몫의 일부는 weight LOAD가 아니라 step마다 weight를 새로 싣는 시간이었다. 짝 step으로 step 수 1 / 4, run 311 → 221 µs | −0.09 ms | 끝남(vtalib, 자원 0).<br>남은 221 µs는 weight LOAD |
 | 3×3에 Winograd | conv2 GEMM 3.28 ms, 곱셈 2.25배 줄일 수 있으나 변환한 weight / 입력이 int8을 넘음(약 10 bit) | 최대 −1.5 ms | 큰 하드웨어 일, 정확도 검토 |
 | ~~두 장 묶음~~ | §5.20: 처리량 약 −9 % | 1장 지연이 늘어 안 함 | 결정(12-13) |

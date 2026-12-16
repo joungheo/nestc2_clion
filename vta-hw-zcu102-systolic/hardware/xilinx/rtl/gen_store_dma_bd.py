@@ -8,6 +8,8 @@
 # #### JO changed (2026-12-13, Makefile SPOOL=1): parameter POOL (store_dma's max pool)
 # #### JO changed (2026-12-15, Makefile ST2=1): also writes store_dma2_bd.v, the wrapper of store_dma2 (two lanes): + m_axi_w1
 # (lane 1's write channels, write only), m_axi_r1 (lane 1's residual read, read only), out_mem1_V_PORTA (out half 1)
+# #### JO changed (2026-12-16, Makefile STALT=1): also writes store_dma_alt_bd.v, the wrapper of store_dma_alt (bursts alternating
+# over two ports): + m_axi_d1 (port 1, read and write); gen(2)
 import os
 
 AW = [('output', 'AWADDR', 32), ('output', 'AWLEN', 8), ('output', 'AWSIZE', 3), ('output', 'AWBURST', 2),
@@ -21,9 +23,12 @@ AR = [('output', 'ARADDR', 32), ('output', 'ARLEN', 8), ('output', 'ARSIZE', 3),
 
 
 def gen(TWO):
-    CORE = 'store_dma2' if TWO else 'store_dma'
+    ALT = TWO == 2
+    TWO = TWO == 1
+    CORE = 'store_dma_alt' if ALT else 'store_dma2' if TWO else 'store_dma'
     busif = ['s_axi_CONTROL_BUS', 'm_axi_data_port', 'store_queue_V_V', 'g2s_dep_queue_V', 's2g_dep_queue_V', 'out_mem_V_PORTA']
     if TWO: busif += ['m_axi_w1', 'm_axi_r1', 'out_mem1_V_PORTA']
+    if ALT: busif += ['m_axi_d1']
     L = []
     p = L.append
     p('// #### JO added (2026-12-01, docs/evta_dma.md): block-design wrapper of %s (the RTL store module%s).' %
@@ -36,6 +41,7 @@ def gen(TWO):
     p('  parameter integer RES = 0,         // the residual add (store_dma.v)')
     p('  parameter integer POOL = 0,        // the max pool (store_dma.v)')
     if TWO: p('  parameter integer HBIT = 11,       // the half bit of the out entry address (store_dma2.v)')
+    if ALT: p('  parameter integer MAXB = 32,       // beats per burst (store_dma_alt.v)')
     p('  parameter integer AXI_CACHE = 3,')
     p('  parameter integer AXI_PROT = 2')
     p(') (')
@@ -54,7 +60,7 @@ def gen(TWO):
           (a, n, par, d, '[%d:0] ' % (w - 1) if w > 1 else '', a, n))
     m = 'm_axi_data_port'
     w1, r1, n1 = 'm_axi_w1', 'm_axi_r1', 'out_mem1_V_PORTA'
-    for mm, mode, chans in [(m, 'READ_WRITE', AW + AR)] + ([(w1, 'WRITE_ONLY', AW), (r1, 'READ_ONLY', AR)] if TWO else []):
+    for mm, mode, chans in [(m, 'READ_WRITE', AW + AR)] + ([(w1, 'WRITE_ONLY', AW), (r1, 'READ_ONLY', AR)] if TWO else []) + ([('m_axi_d1', 'READ_WRITE', AW + AR)] if ALT else []):
         for i, (d, n, w) in enumerate(chans):
             par = (' (* X_INTERFACE_PARAMETER = "PROTOCOL AXI4, DATA_WIDTH 128, ADDR_WIDTH 32, MAX_BURST_LENGTH 256, '
                    'NUM_READ_OUTSTANDING 16, NUM_WRITE_OUTSTANDING 16, READ_WRITE_MODE %s" *)' % mode) if i == 0 else ''
@@ -100,24 +106,52 @@ def gen(TWO):
     p("  assign %s_ARSIZE = 3'd4; assign %s_ARBURST = 2'b01;" % (m, m))
     p("  assign %s_ARCACHE = AXI_CACHE[3:0]; assign %s_ARPROT = AXI_PROT[2:0];" % (m, m))
     p('  wire [15:0] oa%s;' % (', oa1' if TWO else ''))
-    p('  %s #(.MAX_OUT(MAX_OUT), .RD_LAT(RD_LAT), .RES(RES), .POOL(POOL), %s.AXI_CACHE(AXI_CACHE[3:0]), .AXI_PROT(AXI_PROT[2:0])) core (' %
-      (CORE, '.HBIT(HBIT), ' if TWO else ''))
-    p('    .clk(ap_clk), .rstn(ap_rst_n),')
-    p('    .insn_tdata(store_queue_V_V_TDATA), .insn_tvalid(store_queue_V_V_TVALID), .insn_tready(store_queue_V_V_TREADY),')
-    p('    .g2s_tdata(g2s_dep_queue_V_TDATA), .g2s_tvalid(g2s_dep_queue_V_TVALID), .g2s_tready(g2s_dep_queue_V_TREADY),')
-    p('    .s2g_tdata(s2g_dep_queue_V_TDATA), .s2g_tvalid(s2g_dep_queue_V_TVALID), .s2g_tready(s2g_dep_queue_V_TREADY),')
-    p('    .out_base(r_out),')
-    p('    .awaddr(%s_AWADDR), .awlen(%s_AWLEN), .awvalid(%s_AWVALID), .awready(%s_AWREADY), .awsize(%s_AWSIZE),' % (m, m, m, m, m))
-    p('    .awburst(%s_AWBURST), .awcache(%s_AWCACHE), .awprot(%s_AWPROT), .wdata(%s_WDATA), .wstrb(%s_WSTRB),' % (m, m, m, m, m))
-    p('    .wlast(%s_WLAST), .wvalid(%s_WVALID), .wready(%s_WREADY), .bvalid(%s_BVALID), .bready(%s_BREADY),' % (m, m, m, m, m))
-    p('    .araddr(%s_ARADDR), .arlen(%s_ARLEN), .arvalid(%s_ARVALID), .arready(%s_ARREADY), .rdata(%s_RDATA),' % (m, m, m, m, m))
-    p('    .rvalid(%s_RVALID), .rready(%s_RREADY),' % (m, m))
-    if TWO:
-        p('    .awaddr1(%s_AWADDR), .awlen1(%s_AWLEN), .awvalid1(%s_AWVALID), .awready1(%s_AWREADY),' % (w1, w1, w1, w1))
-        p('    .wdata1(%s_WDATA), .wlast1(%s_WLAST), .wvalid1(%s_WVALID), .wready1(%s_WREADY), .bvalid1(%s_BVALID),' % (w1, w1, w1, w1, w1))
-        p('    .araddr1(%s_ARADDR), .arlen1(%s_ARLEN), .arvalid1(%s_ARVALID), .arready1(%s_ARREADY), .rdata1(%s_RDATA),' % (r1, r1, r1, r1, r1))
-        p('    .rvalid1(%s_RVALID), .rready1(%s_RREADY),' % (r1, r1))
-        p('    .out_addr1(oa1), .out_en1(%s_en), .out_dout1(%s_dout),' % (n1, n1))
+    if ALT:
+        d1 = 'm_axi_d1'
+        #### JO changed (2026-12-16): store_dma as the instance "core" (the cell names of the one-port builds, for incremental
+        #### place and route) and the alternating logic beside it (store_dma_altx "alt"); was store_dma_alt as "core"
+        p('  wire [31:0] c_awaddr, c_araddr; wire [7:0] c_awlen, c_arlen; wire c_awvalid, c_arvalid, c_awready, c_arready;')
+        p('  wire [127:0] c_wdata, c_rdata; wire c_wlast, c_wvalid, c_wready, c_bvalid, c_rvalid, c_rready;')
+        p('  store_dma_altx #(.RES(RES)) alt (')
+        p('    .clk(ap_clk), .rstn(ap_rst_n),')
+        p('    .c_awaddr(c_awaddr), .c_araddr(c_araddr), .c_awlen(c_awlen), .c_arlen(c_arlen), .c_awvalid(c_awvalid), .c_arvalid(c_arvalid),')
+        p('    .c_awready(c_awready), .c_arready(c_arready), .c_wdata(c_wdata), .c_wlast(c_wlast), .c_wvalid(c_wvalid), .c_wready(c_wready),')
+        p('    .c_bvalid(c_bvalid), .c_rdata(c_rdata), .c_rvalid(c_rvalid), .c_rready(c_rready),')
+        for k, mm in enumerate([m, d1]):
+            e = ');' if k == 1 else ','
+            p('    .awaddr%d(%s_AWADDR), .awlen%d(%s_AWLEN), .awvalid%d(%s_AWVALID), .awready%d(%s_AWREADY),' % (k, mm, k, mm, k, mm, k, mm))
+            p('    .wdata%d(%s_WDATA), .wlast%d(%s_WLAST), .wvalid%d(%s_WVALID), .wready%d(%s_WREADY), .bvalid%d(%s_BVALID),' % (k, mm, k, mm, k, mm, k, mm, k, mm))
+            p('    .araddr%d(%s_ARADDR), .arlen%d(%s_ARLEN), .arvalid%d(%s_ARVALID), .arready%d(%s_ARREADY), .rdata%d(%s_RDATA),' % (k, mm, k, mm, k, mm, k, mm, k, mm))
+            p('    .rlast%d(%s_RLAST), .rvalid%d(%s_RVALID), .rready%d(%s_RREADY)%s' % (k, mm, k, mm, k, mm, e))
+        p('  store_dma #(.MAX_OUT(MAX_OUT), .RD_LAT(RD_LAT), .RES(RES), .POOL(POOL), .MAXB(MAXB), .AXI_CACHE(AXI_CACHE[3:0]), .AXI_PROT(AXI_PROT[2:0])) core (')
+        p('    .clk(ap_clk), .rstn(ap_rst_n),')
+        p('    .insn_tdata(store_queue_V_V_TDATA), .insn_tvalid(store_queue_V_V_TVALID), .insn_tready(store_queue_V_V_TREADY),')
+        p('    .g2s_tdata(g2s_dep_queue_V_TDATA), .g2s_tvalid(g2s_dep_queue_V_TVALID), .g2s_tready(g2s_dep_queue_V_TREADY),')
+        p('    .s2g_tdata(s2g_dep_queue_V_TDATA), .s2g_tvalid(s2g_dep_queue_V_TVALID), .s2g_tready(s2g_dep_queue_V_TREADY),')
+        p('    .out_base(r_out),')
+        p('    .awaddr(c_awaddr), .awlen(c_awlen), .awvalid(c_awvalid), .awready(c_awready), .awsize(), .awburst(), .awcache(), .awprot(),')
+        p('    .wdata(c_wdata), .wstrb(), .wlast(c_wlast), .wvalid(c_wvalid), .wready(c_wready), .bvalid(c_bvalid), .bready(),')
+        p('    .araddr(c_araddr), .arlen(c_arlen), .arvalid(c_arvalid), .arready(c_arready), .rdata(c_rdata), .rvalid(c_rvalid),')
+        p('    .rready(c_rready), .insn_done(),')
+    else:
+        p('  %s #(.MAX_OUT(MAX_OUT), .RD_LAT(RD_LAT), .RES(RES), .POOL(POOL), %s.AXI_CACHE(AXI_CACHE[3:0]), .AXI_PROT(AXI_PROT[2:0])) core (' %
+          (CORE, '.HBIT(HBIT), ' if TWO else ''))
+        p('    .clk(ap_clk), .rstn(ap_rst_n),')
+        p('    .insn_tdata(store_queue_V_V_TDATA), .insn_tvalid(store_queue_V_V_TVALID), .insn_tready(store_queue_V_V_TREADY),')
+        p('    .g2s_tdata(g2s_dep_queue_V_TDATA), .g2s_tvalid(g2s_dep_queue_V_TVALID), .g2s_tready(g2s_dep_queue_V_TREADY),')
+        p('    .s2g_tdata(s2g_dep_queue_V_TDATA), .s2g_tvalid(s2g_dep_queue_V_TVALID), .s2g_tready(s2g_dep_queue_V_TREADY),')
+        p('    .out_base(r_out),')
+        p('    .awaddr(%s_AWADDR), .awlen(%s_AWLEN), .awvalid(%s_AWVALID), .awready(%s_AWREADY), .awsize(%s_AWSIZE),' % (m, m, m, m, m))
+        p('    .awburst(%s_AWBURST), .awcache(%s_AWCACHE), .awprot(%s_AWPROT), .wdata(%s_WDATA), .wstrb(%s_WSTRB),' % (m, m, m, m, m))
+        p('    .wlast(%s_WLAST), .wvalid(%s_WVALID), .wready(%s_WREADY), .bvalid(%s_BVALID), .bready(%s_BREADY),' % (m, m, m, m, m))
+        p('    .araddr(%s_ARADDR), .arlen(%s_ARLEN), .arvalid(%s_ARVALID), .arready(%s_ARREADY), .rdata(%s_RDATA),' % (m, m, m, m, m))
+        p('    .rvalid(%s_RVALID), .rready(%s_RREADY),' % (m, m))
+        if TWO:
+            p('    .awaddr1(%s_AWADDR), .awlen1(%s_AWLEN), .awvalid1(%s_AWVALID), .awready1(%s_AWREADY),' % (w1, w1, w1, w1))
+            p('    .wdata1(%s_WDATA), .wlast1(%s_WLAST), .wvalid1(%s_WVALID), .wready1(%s_WREADY), .bvalid1(%s_BVALID),' % (w1, w1, w1, w1, w1))
+            p('    .araddr1(%s_ARADDR), .arlen1(%s_ARLEN), .arvalid1(%s_ARVALID), .arready1(%s_ARREADY), .rdata1(%s_RDATA),' % (r1, r1, r1, r1, r1))
+            p('    .rvalid1(%s_RVALID), .rready1(%s_RREADY),' % (r1, r1))
+            p('    .out_addr1(oa1), .out_en1(%s_en), .out_dout1(%s_dout),' % (n1, n1))
     nm = 'out_mem_V_PORTA'
     p('    .out_addr(oa), .out_en(%s_en), .out_dout(%s_dout));' % (nm, nm))
     p("  assign %s_addr = {12'd0, oa, 4'd0}; assign %s_clk = ap_clk; assign %s_din = 128'd0; assign %s_we = 16'd0;" % (nm, nm, nm, nm))
@@ -129,9 +163,15 @@ def gen(TWO):
         p("  assign %s_ARSIZE = 3'd4; assign %s_ARBURST = 2'b01; assign %s_ARCACHE = AXI_CACHE[3:0]; assign %s_ARPROT = AXI_PROT[2:0];" % (r1, r1, r1, r1))
         p("  assign %s_addr = {12'd0, oa1, 4'd0}; assign %s_clk = ap_clk; assign %s_din = 128'd0; assign %s_we = 16'd0;" % (n1, n1, n1, n1))
         p("  assign %s_rst = 1'b0;" % n1)
+    if ALT:
+        for mm in [m, 'm_axi_d1']:
+            p("  assign %s_AWSIZE = 3'd4; assign %s_AWBURST = 2'b01; assign %s_AWCACHE = AXI_CACHE[3:0]; assign %s_AWPROT = AXI_PROT[2:0];" % (mm, mm, mm, mm))
+            p("  assign %s_WSTRB = 16'hffff; assign %s_BREADY = 1'b1;" % (mm, mm))
+        p("  assign m_axi_d1_ARSIZE = 3'd4; assign m_axi_d1_ARBURST = 2'b01; assign m_axi_d1_ARCACHE = AXI_CACHE[3:0]; assign m_axi_d1_ARPROT = AXI_PROT[2:0];")
     p('endmodule')
     open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '%s_bd.v' % CORE), 'w').write('\n'.join(L) + '\n')
 
 
 gen(0)
 gen(1)
+gen(2)

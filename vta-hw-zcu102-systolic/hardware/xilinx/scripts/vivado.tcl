@@ -86,6 +86,11 @@ puts "RTL store max pool (store_dma POOL) $st_pool"
 #### HP2 (DDR port 4), its out read port -> gemm_2clk_bd st_out1 (half 1). Needs STHP1, LOAD2P and O2.
 set st_2l [expr {$rtl_store && [info exists ::env(VTA_STORE_2L)] && $::env(VTA_STORE_2L) eq "1"}]
 puts "RTL store with two lanes (store_dma2) $st_2l"
+#### JO added (2026-12-16, docs/resnet50_optimization.md §5.33): Makefile STALT=1 -> store_0 = store_dma_alt_bd ("_st03"): the store's
+#### bursts alternate between m_axi_data_port (axi_smc0 -> HP0, as without STHP1) and m_axi_d1 (axi_smc1 -> HP3, beside the load's
+#### second port); no HP1. Needs LOAD2P, not with STHP1 / ST2.
+set st_alt [expr {$rtl_store && [info exists ::env(VTA_STORE_ALT)] && $::env(VTA_STORE_ALT) eq "1"}]
+puts "RTL store alternating over HP0 / HP3 (store_dma_alt) $st_alt"
 set grqa [expr {[info exists ::env(VTA_GRQA)] && $::env(VTA_GRQA) eq "1" ? 1 : 0}]
 #### JO added (2026-12-11): Makefile INP2P=1 -> load_dma2p_bd IP2: the inp LOAD bursts alternate over m_axi_data_port (HP0) and
 #### m_axi_wgt_port (HP3) too
@@ -211,6 +216,7 @@ if {$systolic} {
                                            $rtl_dir/sa_pe_pk.v $rtl_dir/sa_array_pk.v] }
   if {$rtl_store} { add_files -norecurse [list $rtl_dir/store_dma.v $rtl_dir/store_dma_bd.v] }
   if {$st_2l} { add_files -norecurse [list $rtl_dir/store_dma2.v $rtl_dir/store_dma2_bd.v] }   ;#### JO added (2026-12-15)
+  if {$st_alt} { add_files -norecurse [list $rtl_dir/store_dma_alt.v $rtl_dir/store_dma_alt_bd.v] }   ;#### JO added (2026-12-16)
   if {$sa_mx} { add_files -norecurse [list $rtl_dir/sa_pe_px.v $rtl_dir/sa_array_px.v $rtl_dir/sa_ctrl_px.v $rtl_dir/gemm_sa_mx.v \
                                            $rtl_dir/sa_mem_mx.v $rtl_dir/gemm_sa_mx_bd.v] }
   update_compile_order -fileset sources_1
@@ -314,6 +320,12 @@ if {$st_2l} {
   if {$hp_split} { set_property CONFIG.NUM_CLKS {2} $axi_smc3 }
 }
 
+#### JO added (2026-12-16): STALT: axi_smc1 takes the store's second port
+if {$st_alt} {
+  if {!$load_2p || $st_hp1 || $st_2l} { puts "ERROR: STALT=1 needs LOAD2P=1 and neither STHP1 nor ST2"; exit 1 }
+  set_property CONFIG.NUM_SI {2} $axi_smc1
+}
+
 # Create instance: axi_xbar, and set properties
 set axi_xbar \
   [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_interconnect:2.1 axi_xbar ]
@@ -367,7 +379,7 @@ set_property -dict [ list \
 #### sends the write bursts of the next rows without waiting for the write responses; the same interfaces as the HLS store
 if {$rtl_store} {
   #### JO changed (2026-12-15): ST2 -> store_dma2_bd (two lanes)
-  set store_0 [ create_bd_cell -type module -reference [expr {$st_2l ? "store_dma2_bd" : "store_dma_bd"}] store_0 ]
+  set store_0 [ create_bd_cell -type module -reference [expr {$st_alt ? "store_dma_alt_bd" : $st_2l ? "store_dma2_bd" : "store_dma_bd"}] store_0 ]   ;#### JO: + STALT (2026-12-16)
   set_property -dict [ list CONFIG.AXI_CACHE [expr 0b$axi_cache] CONFIG.AXI_PROT [expr 0b$axi_prot] CONFIG.MAX_OUT $dma_maxout ] $store_0
   #### JO added (2026-12-11): STRES
   if {$st_res} { set_property CONFIG.RES 1 $store_0 }
@@ -697,6 +709,9 @@ if {$load_2p} {
   connect_bd_intf_net -intf_net load_0_m_axi_wgt_port [get_bd_intf_pins axi_smc1/S00_AXI] [get_bd_intf_pins load_0/m_axi_wgt_port]
   connect_bd_intf_net -intf_net axi_smc1_M00_AXI [get_bd_intf_pins axi_smc1/M00_AXI] [get_bd_intf_pins processing_system/S_AXI_HP3_FPD]
 }
+if {$st_alt} {   #### JO added (2026-12-16)
+  connect_bd_intf_net -intf_net store_0_m_axi_d1 [get_bd_intf_pins axi_smc1/S01_AXI] [get_bd_intf_pins store_0/m_axi_d1]
+}
 if {$st_2l} {   #### JO added (2026-12-15)
   connect_bd_intf_net -intf_net store_0_m_axi_w1 [get_bd_intf_pins axi_smc1/S01_AXI] [get_bd_intf_pins store_0/m_axi_w1]
   connect_bd_intf_net -intf_net store_0_m_axi_r1 [get_bd_intf_pins axi_smc3/S00_AXI] [get_bd_intf_pins store_0/m_axi_r1]
@@ -891,6 +906,9 @@ if { $device_family eq "zynq-7000" } {
   }
   if {$load_2p} {
     create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces load_0/m_axi_wgt_port] [get_bd_addr_segs processing_system/SAXIGP5/HP3_DDR_LOW] SEG_processing_system_HP3_DDR_LOW
+  }
+  if {$st_alt} {   #### JO added (2026-12-16)
+    create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces store_0/m_axi_d1] [get_bd_addr_segs processing_system/SAXIGP5/HP3_DDR_LOW] SEG_processing_system_HP3_DDR_LOW
   }
   if {$st_2l} {   #### JO added (2026-12-15)
     create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces store_0/m_axi_w1] [get_bd_addr_segs processing_system/SAXIGP5/HP3_DDR_LOW] SEG_processing_system_HP3_DDR_LOW

@@ -126,11 +126,21 @@ int main(int argc, char **argv) {
   memset(src.p, 1, kReg); memset(res.p, 2, kReg);
 
   double tn[2] = {0, 0}, bl[2] = {0, 0}, bs[2] = {0, 0};
+  std::vector<std::pair<uint32_t, uint32_t>> pat;
+  if (const char *e = getenv("DRAMBENCH_PAT")) {
+    for (const char *c = e; *c;) {
+      unsigned d = 0, sr = 0; int n = 0;
+      if (sscanf(c, "%u:%u%n", &d, &sr, &n) != 2) { fprintf(stderr, "DRAMBENCH_PAT=%s: <dram entry>:<sram entry>,...\n", e); return 2; }
+      pat.push_back({d, sr}); c += n; if (*c == ',') c++;
+    }
+  }
+  const uint32_t patStep = getenv("DRAMBENCH_STEP") ? (uint32_t)atoi(getenv("DRAMBENCH_STEP")) : 0;
   for (int pass = 0; pass < 2; pass++) {
     std::vector<Insn> prog;
     double bytesL = 0, bytesS = 0;
     int lastL = -1, lastS = -1;
     bool bgL = false, bgS = false;
+    std::vector<int> sid, kindOf;   //#### JO added (2026-12-16, DRAMBENCH_MIX): spec index and 0 load / 1 store / 2 background per instruction
     for (const Spec &s : specs) {
       const bool isL = s.kind == 'w' || s.kind == 'i';
       const uint32_t eb = s.kind == 'w' ? 256 : 16;                                   // entry bytes
@@ -141,9 +151,24 @@ int main(int argc, char **argv) {
       uint64_t off = 0;
       for (uint32_t i = 0; i < n; i++) {
         if (off + span > kReg) off = 0;
-        const uint64_t o = off & ~4095ull;                                             // 4 KB aligned starts
+        //#### DRAMBENCH_IFIX=<bytes> (2026-12-16): every input LOAD reads at this offset of the region (address experiments)
+        const uint64_t o = (s.kind == 'i' && getenv("DRAMBENCH_IFIX")) ? strtoull(getenv("DRAMBENCH_IFIX"), 0, 0) & ~15ull : off & ~4095ull;   // 4 KB aligned starts
         Insn m = mem(isL ? OP_LOAD : OP_STORE, s.kind == 'w' ? MEM_WGT : s.kind == 'i' ? MEM_INP : MEM_OUT,
                      (uint32_t)(((isL ? src.phy : dst.phy) + o) / eb), s.x, s.y, s.stride, 0);
+        //#### JO added (2026-12-16, docs/resnet50_optimization.md 5.32): DRAMBENCH_PAT="<dram entry>:<sram entry>,..." (weight
+        //#### LOADs): instruction i reads at the region's start + entry d[i % n] + (i / n) * DRAMBENCH_STEP entries and writes
+        //#### at sram s[i % n], e.g. a 1 x 1 conv's pair LOADs "0:0,512:1024,1024:512,1536:1536" with DRAMBENCH_STEP=2
+        if (s.kind == 'w' && !pat.empty()) {
+          //#### several weight specs (with DRAMBENCH_MIX=1: "i:49:64 i:49:64 w:.. w:.. w:.. w:.." = a conv's step order):
+          //#### weight spec k takes pattern entry k, its instruction i the step i
+          int nW = 0, wIdx = 0;
+          for (const Spec &t : specs) { if (&t == &s) wIdx = nW; nW += t.kind == 'w'; }
+          const auto &pe = pat[(nW > 1 ? (size_t)wIdx : i) % pat.size()];
+          uint64_t e = pe.first + (uint64_t)(nW > 1 ? i : i / pat.size()) * patStep;
+          if ((e + (uint64_t)(s.y - 1) * s.stride + s.x) * eb > kReg) e = pe.first + (e - pe.first) % s.stride;
+          m = mem(OP_LOAD, MEM_WGT, (uint32_t)(src.phy / eb + e), s.x, s.y, s.stride, 0);
+          m.q[0] |= (uint64_t)pe.second << 9;
+        }
         //#### JO added (2026-12-15, "_s2" bitstreams, store_dma2.v): p / q = s / r with the par bit (241), the instructions
         //#### alternating between the out halves (sram_base 0 / 2048), so the store's two lanes run them at once
         if (s.kind == 'p' || s.kind == 'q') {
@@ -156,6 +181,7 @@ int main(int argc, char **argv) {
           m.q[3] |= 1ull | 0x80ull << 13 | 0x7full << 21 | 0x80ull << 33 | 0x7full << 41;
         }
         prog.push_back(m);
+        sid.push_back((int)(&s - &specs[0])); kindOf.push_back(s.bg ? 2 : isL ? 0 : 1);
         if (s.bg) { (isL ? bgL : bgS) = true; }
         else {
           (isL ? lastL : lastS) = (int)prog.size() - 1;
@@ -164,12 +190,39 @@ int main(int argc, char **argv) {
         off = o + ((span + 4095) & ~4095ull);
       }
     }
+    //#### JO added (2026-12-16): DRAMBENCH_MIX=1: the specs' instructions taken in turn (spec 0's first, spec 1's first, ...), e.g.
+    //#### "w:2x8/32:240 i:98:240" = a weight LOAD and an input LOAD alternating as a conv's input block steps do
+    if (getenv("DRAMBENCH_MIX") && atoi(getenv("DRAMBENCH_MIX"))) {
+      std::vector<std::vector<size_t>> by(specs.size());
+      for (size_t i = 0; i < prog.size(); i++) by[sid[i]].push_back(i);
+      std::vector<Insn> np; std::vector<int> nk;
+      for (size_t k = 0; np.size() < prog.size(); k++)
+        for (auto &v : by) if (k < v.size()) { np.push_back(prog[v[k]]); nk.push_back(kindOf[v[k]]); }
+      prog = np; lastL = lastS = -1;
+      for (size_t i = 0; i < prog.size(); i++) { if (nk[i] == 0) lastL = (int)i; if (nk[i] == 1) lastS = (int)i; }
+    }
+    //#### JO added (2026-12-16, docs/resnet50_optimization.md 5.32): DRAMBENCH_PING=<k> (LOAD specs only): every k-th LOAD waits
+    //#### for a token of a compute NOP that waited for the LOAD k before it (load -> compute -> load ...), as a conv's LOADs wait
+    //#### for its GEMMs (without the GEMM): the time added per waiting LOAD is the round trip of the two tokens
+    const int ping = getenv("DRAMBENCH_PING") ? atoi(getenv("DRAMBENCH_PING")) : 0;
+    if (ping > 0) {
+      if (lastS >= 0 || bgL || bgS) { fprintf(stderr, "DRAMBENCH_PING: LOAD specs only\n"); return 2; }
+      std::vector<Insn> np;
+      const size_t n = prog.size(), last = (n - 1) / ping * ping;
+      for (size_t i = 0; i < n; i++) {
+        Insn m = prog[i];
+        if (i % ping == 0) m.q[0] |= (uint64_t)((i ? POP_NEXT : 0) | PUSH_NEXT) << 3;
+        np.push_back(m);
+        if (i % ping == 0) np.push_back(mem(OP_LOAD, MEM_UOP, 0, 0, 0, 0, POP_PREV | (i < last ? PUSH_PREV : 0)));
+      }
+      prog = np; lastL = -1;
+    }
     if (lastL >= 0) prog[lastL].q[0] |= (uint64_t)PUSH_NEXT << 3;                     // l2g token after its last SRAM write
     if (lastS >= 0) prog[lastS].q[0] |= (uint64_t)PUSH_PREV << 3;                     // s2g token after its last write response
     if (lastL >= 0) prog.push_back(mem(OP_LOAD, MEM_UOP, 0, 0, 0, 0, POP_PREV));      // compute NOPs take them
     if (lastS >= 0) prog.push_back(mem(OP_LOAD, MEM_UOP, 0, 0, 0, 0, POP_NEXT));
     { Insn f; memset(&f, 0, sizeof(f)); f.q[0] = OP_FINISH; prog.push_back(f); }
-    if (lastL < 0 && lastS < 0) { fprintf(stderr, "only background specs\n"); return 2; }
+    if (lastL < 0 && lastS < 0 && ping <= 0) { fprintf(stderr, "only background specs\n"); return 2; }
     if ((bgL && lastL >= 0) || (bgS && lastS >= 0)) { fprintf(stderr, "a background kind in the module of a timed kind\n"); return 2; }
     // the run that waits for the background left over: one more instruction behind it in its module, with the token
     std::vector<Insn> drain;
