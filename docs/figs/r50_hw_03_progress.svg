@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="550" viewBox="0 0 1100 550" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif">
+<title>Resnet50Tv 1장 시간, EVTA 1개 (2,048 MAC)</title>
+<defs><marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker><marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f5f98"/></marker><marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c06a10"/></marker><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3c8a35"/></marker><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker><marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6d4596"/></marker><marker id="agr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888888"/></marker></defs>
+<rect x="0" y="0" width="1100" height="550" fill="#ffffff"/>
+<text x="550.0" y="32" font-size="19" fill="#333333" text-anchor="middle" font-weight="bold">Resnet50Tv 1장 시간, EVTA 1개 (2,048 MAC)</text>
+<line x1="566.4285714285714" y1="56" x2="566.4285714285714" y2="484" stroke="#c0392b" stroke-width="1.4" stroke-dasharray="5,4"/>
+<text x="632.0" y="378" font-size="12.5" fill="#c0392b" text-anchor="start" font-weight="normal">점선: DPU S 12.5 ms (B4096 1개, 2,048 MAC)</text>
+<text x="460" y="78.4" font-size="12.5" fill="#333333" text-anchor="end" font-weight="normal">torchvision 모델을 처음 돌림</text>
+<rect x="470" y="64" width="527.6" height="20" rx="3" fill="#2f5f98"/>
+<text x="1003.6" y="78.4" font-size="12.5" fill="#333333" text-anchor="start" paint-order="stroke" stroke="#ffffff" stroke-width="5" font-weight="normal">68.39</text>
+<text x="460" y="108.4" font-size="12.5" fill="#333333" text-anchor="end" font-weight="normal">소프트웨어 정리</text>
+<rect x="470" y="94" width="476.2" height="20" rx="3" fill="#2f5f98"/>
+<text x="952.2" y="108.4" font-size="12.5" fill="#333333" text-anchor="start" paint-order="stroke" stroke="#ffffff" stroke-width="5" font-weight="normal">61.73</text>
+<text x="460" y="138.4" font-size="12.5" fill="#333333" text-anchor="end" font-weight="normal">RTL load / store DMA</text>
+<rect x="470" y="124" width="418.3" height="20" rx="3" fill="#c06a10"/>
+<text x="894.3" y="138.4" font-size="12.5" fill="#333333" text-anchor="start" paint-order="stroke" stroke="#ffffff" stroke-width="5" font-weight="normal">54.22</text>
+<text x="460" y="168.4" font-size="12.5" fill="#333333" text-anchor="end" font-weight="normal">GEMM 두 클럭 (B)</text>
+<rect x="470" y="154" width="318.9" height="20" rx="3" fill="#c06a10"/>
+<text x="794.9" y="168.4" font-size="12.5" fill="#333333" text-anchor="start" paint-order="stroke" stroke="#ffffff" stroke-width="5" font-weight="normal">41.34</text>
+<text x="460" y="198.4" font-size="12.5" fill="#333333" text-anchor="end" font-weight="normal">32 × 32 GEMM (2b)</text>
+<rect x="470" y="184" width="164.2" height="20" rx="3" fill="#6d4596"/>
+<text x="640.2" y="198.4" font-size="12.5" fill="#333333" text-anchor="start" paint-order="stroke" stroke="#ffffff" stroke-width="5" font-weight="normal">21.28</text>
+<text x="460" y="228.4" font-size="12.5" fill="#333333" text-anchor="end" font-weight="normal">ALU rq를 acc에도 (_rqa)</text>
+<rect x="470" y="214" width="152.0" height="20" rx="3" fill="#6d4596"/>
+<text x="628.0" y="228.4" font-size="12.5" fill="#333333" text-anchor="start" paint-order="stroke" stroke="#ffffff" stroke-width="5" font-weight="normal">19.70</text>
+<text x="460" y="258.4" font-size="12.5" fill="#333333" text-anchor="end" font-weight="normal">GRQA · STHP1 · INP2P, residual을 STORE에서 (_sr)</text>
+<rect x="470" y="244" width="109.9" height="20" rx="3" fill="#6d4596"/>
+<text x="585.9" y="258.4" font-size="12.5" fill="#333333" text-anchor="start" paint-order="stroke" stroke="#ffffff" stroke-width="5" font-weight="normal">14.24</text>
+<text x="460" y="288.4" font-size="12.5" fill="#333333" text-anchor="end" font-weight="normal">입력 LOAD 앞당기기, STORE ping-pong, out 두 page (_opg)</text>
+<rect x="470" y="274" width="90.7" height="20" rx="3" fill="#6d4596"/>
+<text x="566.7" y="288.4" font-size="12.5" fill="#333333" text-anchor="start" paint-order="stroke" stroke="#ffffff" stroke-width="5" font-weight="normal">11.76</text>
+<text x="460" y="318.4" font-size="12.5" fill="#333333" text-anchor="end" font-weight="normal">bias를 첫 GEMM에 (_bf), 1×1 weight 겹침</text>
+<rect x="470" y="304" width="85.6" height="20" rx="3" fill="#6d4596"/>
+<text x="561.6" y="318.4" font-size="12.5" fill="#333333" text-anchor="start" paint-order="stroke" stroke="#ffffff" stroke-width="5" font-weight="normal">11.10</text>
+<text x="460" y="348.4" font-size="12.5" fill="#333333" text-anchor="end" font-weight="normal">max pool을 STORE에서 (_sp), 403 / 580 MHz</text>
+<rect x="470" y="334" width="80.6" height="20" rx="3" fill="#6d4596"/>
+<text x="556.6" y="348.4" font-size="12.5" fill="#333333" text-anchor="start" paint-order="stroke" stroke="#ffffff" stroke-width="5" font-weight="normal">10.45</text>
+<text x="460" y="378.4" font-size="12.5" fill="#333333" text-anchor="end" font-weight="normal">STORE 포트 쓰기 QoS 0</text>
+<rect x="470" y="364" width="79.6" height="20" rx="3" fill="#2f5f98"/>
+<text x="555.6" y="378.4" font-size="12.5" fill="#333333" text-anchor="start" paint-order="stroke" stroke="#ffffff" stroke-width="5" font-weight="normal">10.32</text>
+<text x="460" y="408.4" font-size="12.5" fill="#333333" text-anchor="end" font-weight="normal">run 끝 STORE를 다음 run과 겹침</text>
+<rect x="470" y="394" width="77.8" height="20" rx="3" fill="#2f5f98"/>
+<text x="553.8" y="408.4" font-size="12.5" fill="#333333" text-anchor="start" paint-order="stroke" stroke="#ffffff" stroke-width="5" font-weight="normal">10.09</text>
+<text x="460" y="438.4" font-size="12.5" fill="#333333" text-anchor="end" font-weight="normal">conv0 입력 미리 묶기, 0인 탭, fc 짝 step</text>
+<rect x="470" y="424" width="75.9" height="20" rx="3" fill="#2f5f98"/>
+<text x="551.9" y="438.4" font-size="12.5" fill="#333333" text-anchor="start" paint-order="stroke" stroke="#ffffff" stroke-width="5" font-weight="normal">9.84</text>
+<text x="460" y="468.4" font-size="12.5" fill="#333333" text-anchor="end" font-weight="normal">STORE를 load의 두 포트로 (_st03j), HP 포트 3 → 2</text>
+<rect x="470" y="454" width="75.1" height="20" rx="3" fill="#c06a10"/>
+<text x="551.1" y="468.4" font-size="12.5" fill="#333333" text-anchor="start" paint-order="stroke" stroke="#ffffff" stroke-width="5" font-weight="bold">9.73</text>
+<line x1="470" y1="488" x2="1010.0" y2="488" stroke="#888888" stroke-width="1"/>
+<line x1="470.0" y1="488" x2="470.0" y2="493" stroke="#888888" stroke-width="1"/>
+<text x="470.0" y="506" font-size="11.5" fill="#888888" text-anchor="middle" font-weight="normal">0</text>
+<line x1="547.1428571428571" y1="488" x2="547.1428571428571" y2="493" stroke="#888888" stroke-width="1"/>
+<text x="547.1428571428571" y="506" font-size="11.5" fill="#888888" text-anchor="middle" font-weight="normal">10</text>
+<line x1="624.2857142857142" y1="488" x2="624.2857142857142" y2="493" stroke="#888888" stroke-width="1"/>
+<text x="624.2857142857142" y="506" font-size="11.5" fill="#888888" text-anchor="middle" font-weight="normal">20</text>
+<line x1="701.4285714285714" y1="488" x2="701.4285714285714" y2="493" stroke="#888888" stroke-width="1"/>
+<text x="701.4285714285714" y="506" font-size="11.5" fill="#888888" text-anchor="middle" font-weight="normal">30</text>
+<line x1="778.5714285714286" y1="488" x2="778.5714285714286" y2="493" stroke="#888888" stroke-width="1"/>
+<text x="778.5714285714286" y="506" font-size="11.5" fill="#888888" text-anchor="middle" font-weight="normal">40</text>
+<line x1="855.7142857142858" y1="488" x2="855.7142857142858" y2="493" stroke="#888888" stroke-width="1"/>
+<text x="855.7142857142858" y="506" font-size="11.5" fill="#888888" text-anchor="middle" font-weight="normal">50</text>
+<line x1="932.8571428571429" y1="488" x2="932.8571428571429" y2="493" stroke="#888888" stroke-width="1"/>
+<text x="932.8571428571429" y="506" font-size="11.5" fill="#888888" text-anchor="middle" font-weight="normal">60</text>
+<line x1="1010.0" y1="488" x2="1010.0" y2="493" stroke="#888888" stroke-width="1"/>
+<text x="1010.0" y="506" font-size="11.5" fill="#888888" text-anchor="middle" font-weight="normal">70</text>
+<text x="1036.0" y="506" font-size="11.5" fill="#888888" text-anchor="middle" font-weight="normal">ms</text>
+<rect x="60" y="520" width="14" height="14" rx="3" fill="#2f5f98"/>
+<text x="80" y="532" font-size="12.5" fill="#333333" text-anchor="start" font-weight="normal">소프트웨어 (컴파일러, vtalib)</text>
+<rect x="310" y="520" width="14" height="14" rx="3" fill="#c06a10"/>
+<text x="330" y="532" font-size="12.5" fill="#333333" text-anchor="start" font-weight="normal">하드웨어</text>
+<rect x="560" y="520" width="14" height="14" rx="3" fill="#6d4596"/>
+<text x="580" y="532" font-size="12.5" fill="#333333" text-anchor="start" font-weight="normal">하드웨어 + vtalib</text>
+</svg>

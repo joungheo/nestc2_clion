@@ -25,6 +25,10 @@
 
 ---
 
+### 2026-12-16 오후 ubuntu2 — single 기본 bitstream을 mux판 `_st03j`로(HP 포트 3 → 2, LUT −596, 403 / 580 MHz 그대로)
+- **바뀐 것:** `STALT=2`: store가 load의 SmartConnect 입력을 같이 쓴다(`store_dma_altx` + `sda_rjoin`, `store_dma_altj_bd`). `run_all.sh` / `collect_hw_bundles.py`의 single `SYS_BIN` = `..._opg_bf_dma2_w2i_st03j_sr_sp_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin`. 출력은 `_sp`와 같고 Resnet50Tv 9.78 → 9.73, MobileNetV2Tf 4.55 → 4.44 ms([resnet50_optimization.md](resnet50_optimization.md) §5.34–5.36, 그림 `docs/figs/r50_hw_*.svg`).
+- **다른 쪽이 할 일:** `bitstream`: 보드 `/lib/firmware`에 이미 있다(보관 `bit/evta_single_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_k2_bn_o2pkh_grqa_403MHz_g580_261216/`). 짝이 되는 vtalib은 `dd68f77` 이후다(HP0의 쓰기 QoS 0). 그 전 실행 파일은 그대로 돌고 `EVTA_AFI_WQOS=0,0,7,0`을 주면 시간도 같다. bundle과 컴파일러는 그대로. `_sp` 판은 `BIN=..._st1_sr_sp_403mhz_...`로 쓴다.
+
 ### 2026-12-16 ubuntu2 — run 끝 STORE 겹치기를 out page와 상관없는 규칙으로(`EVTA_RUN_TAIL_ANY`, `EVTA_RUN_TAIL_PRE`, vtalib 기본)
 - **바뀐 것:** vtalib-systolic `conv_kernel`: 어느 conv run이든 끝 STORE를 넘기고, 다음 run은 weight / bias LOAD를 그 STORE와 겹친다(reset / GEMM / 입력 LOAD는 STORE 뒤; 다른 out page면 reset까지). 결과는 같고 MobileNetV2Tf 4.650 → 4.614 ms, Resnet은 그대로([resnet50_optimization.md](resnet50_optimization.md) §5.31).
 - **다른 쪽이 할 일:** `실행 파일 다시 빌드`(vtalib-systolic을 쓰는 build dir). bundle과 bitstream은 그대로.

@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="430" viewBox="0 0 1000 430" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif">
+<title>sda_rjoin: 읽기 채널 둘을 하나로 (포트 하나 몫)</title>
+<defs><marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker><marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f5f98"/></marker><marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c06a10"/></marker><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3c8a35"/></marker><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker><marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6d4596"/></marker><marker id="agr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888888"/></marker></defs>
+<rect x="0" y="0" width="1000" height="430" fill="#ffffff"/>
+<text x="500.0" y="32" font-size="19" fill="#333333" text-anchor="middle" font-weight="bold">sda_rjoin: 읽기 채널 둘을 하나로 (포트 하나 몫)</text>
+<rect x="30" y="90" width="170" height="60" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="115.0" y="115.77499999999999" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">load</text>
+<text x="115.0" y="133.325" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">입력 / weight 읽기</text>
+<rect x="30" y="290" width="170" height="60" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="115.0" y="315.77500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">store_dma_altx</text>
+<text x="115.0" y="333.32500000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">residual 읽기</text>
+<rect x="260" y="90" width="120" height="60" rx="6" fill="#f1eaf8" stroke="#6d4596" stroke-width="1.6"/>
+<text x="320.0" y="116.10000000000001" font-size="12" fill="#333333" text-anchor="middle" font-weight="bold">받아 두는 레지스터</text>
+<text x="320.0" y="132.3" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">ready = 비어 있음</text>
+<rect x="260" y="290" width="120" height="60" rx="6" fill="#f1eaf8" stroke="#6d4596" stroke-width="1.6"/>
+<text x="320.0" y="316.09999999999997" font-size="12" fill="#333333" text-anchor="middle" font-weight="bold">받아 두는 레지스터</text>
+<text x="320.0" y="332.29999999999995" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">ready = 비어 있음</text>
+<polyline points="200,120 260,120" fill="none" stroke="#2f5f98" stroke-width="1.8" marker-end="url(#ab)"/>
+<polyline points="200,320 260,320" fill="none" stroke="#3c8a35" stroke-width="1.8" marker-end="url(#ag)"/>
+<text x="230" y="110" font-size="12" fill="#2f5f98" text-anchor="middle" font-weight="normal">AR</text>
+<text x="230" y="310" font-size="12" fill="#3c8a35" text-anchor="middle" font-weight="normal">AR</text>
+<rect x="440" y="180" width="130" height="80" rx="6" fill="#f1eaf8" stroke="#6d4596" stroke-width="1.6"/>
+<text x="505.0" y="208.0" font-size="12" fill="#333333" text-anchor="middle" font-weight="bold">번갈아 고름</text>
+<text x="505.0" y="224.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">둘 다 있으면</text>
+<text x="505.0" y="240.4" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">지난번과 다른 쪽</text>
+<polyline points="380,120 505,120 505,180" fill="none" stroke="#6d4596" stroke-width="1.8" marker-end="url(#ap)"/>
+<polyline points="380,320 505,320 505,260" fill="none" stroke="#6d4596" stroke-width="1.8" marker-end="url(#ap)"/>
+<rect x="630" y="190" width="120" height="60" rx="6" fill="#f1eaf8" stroke="#6d4596" stroke-width="1.6"/>
+<text x="690.0" y="224.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="bold">AR 레지스터</text>
+<polyline points="570,220 630,220" fill="none" stroke="#6d4596" stroke-width="1.8" marker-end="url(#ap)"/>
+<rect x="820" y="150" width="150" height="140" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="895.0" y="198.22500000000002" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">SmartConnect</text>
+<text x="895.0" y="215.77500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">입력 하나</text>
+<text x="895.0" y="233.32500000000002" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">(클럭 건너기,</text>
+<text x="895.0" y="250.87500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">HP 포트로)</text>
+<polyline points="750,220 820,220" fill="none" stroke="#6d4596" stroke-width="1.8" marker-end="url(#ap)"/>
+<text x="785" y="210" font-size="12" fill="#6d4596" text-anchor="middle" font-weight="normal">AR</text>
+<rect x="440" y="60" width="130" height="50" rx="6" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="505.0" y="81.10000000000001" font-size="12" fill="#333333" text-anchor="middle" font-weight="bold">순서 기록 (ring)</text>
+<text x="505.0" y="97.30000000000001" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">0 = load, 1 = store</text>
+<polyline points="505,180 505,110" fill="none" stroke="#888888" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#agr)"/>
+<rect x="630" y="60" width="120" height="50" rx="6" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="690.0" y="81.10000000000001" font-size="12" fill="#333333" text-anchor="middle" font-weight="bold">맨 앞 주인</text>
+<text x="690.0" y="97.30000000000001" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">rlast에서 다음으로</text>
+<polyline points="570,85 630,85" fill="none" stroke="#888888" stroke-width="1.8" marker-end="url(#agr)"/>
+<polyline points="895,150 895,85 750,85" fill="none" stroke="#c06a10" stroke-width="1.8" marker-end="url(#ao)"/>
+<text x="840" y="76" font-size="12" fill="#c06a10" text-anchor="middle" font-weight="normal">R (요청 순서대로)</text>
+<polyline points="690,60 690,44 115,44 115,90" fill="none" stroke="#2f5f98" stroke-width="1.8" marker-end="url(#ab)"/>
+<text x="400" y="56" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal"></text>
+<polyline points="690,110 690,150 600,150 600,390 115,390 115,350" fill="none" stroke="#3c8a35" stroke-width="1.8" marker-end="url(#ag)"/>
+<text x="330" y="62" font-size="12" fill="#2f5f98" text-anchor="middle" font-weight="normal">R: 주인이 load일 때만 valid</text>
+<text x="360" y="408" font-size="12" fill="#3c8a35" text-anchor="middle" font-weight="normal">R: 주인이 store일 때만 valid (data는 둘에 같이 줌)</text>
+</svg>

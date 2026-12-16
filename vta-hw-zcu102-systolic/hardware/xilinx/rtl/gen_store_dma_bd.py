@@ -22,10 +22,12 @@ AR = [('output', 'ARADDR', 32), ('output', 'ARLEN', 8), ('output', 'ARSIZE', 3),
       ('output', 'RREADY', 1)]
 
 
-def gen(TWO):
+#### JO changed (2026-12-16, Makefile STALT=2): JOIN: store_dma_altj_bd.v = the ALT wrapper + the load's two read ports as plain
+#### pins (l0_* / l1_*) joined with the store's reads (sda_rjoin j0 / j1): m_axi_data_port / m_axi_d1 take the load's SmartConnect inputs
+def gen(TWO, JOIN=False):
     ALT = TWO == 2
     TWO = TWO == 1
-    CORE = 'store_dma_alt' if ALT else 'store_dma2' if TWO else 'store_dma'
+    CORE = 'store_dma_altj' if JOIN else 'store_dma_alt' if ALT else 'store_dma2' if TWO else 'store_dma'
     busif = ['s_axi_CONTROL_BUS', 'm_axi_data_port', 'store_queue_V_V', 'g2s_dep_queue_V', 's2g_dep_queue_V', 'out_mem_V_PORTA']
     if TWO: busif += ['m_axi_w1', 'm_axi_r1', 'out_mem1_V_PORTA']
     if ALT: busif += ['m_axi_d1']
@@ -66,6 +68,10 @@ def gen(TWO):
                    'NUM_READ_OUTSTANDING 16, NUM_WRITE_OUTSTANDING 16, READ_WRITE_MODE %s" *)' % mode) if i == 0 else ''
             p('  (* X_INTERFACE_INFO = "xilinx.com:interface:aximm:1.0 %s %s" *)%s %s wire %s%s_%s,' %
               (mm, n, par, d, '[%d:0] ' % (w - 1) if w > 1 else '', mm, n))
+    if JOIN:
+        for k in (0, 1):
+            p('  input wire [31:0] l%d_araddr, input wire [7:0] l%d_arlen, input wire l%d_arvalid, output wire l%d_arready,' % (k, k, k, k))
+            p('  output wire [127:0] l%d_rdata, output wire l%d_rlast, output wire l%d_rvalid, input wire l%d_rready,' % (k, k, k, k))
     for nm, d, w in [('store_queue_V_V', 'in', 256), ('g2s_dep_queue_V', 'in', 8), ('s2g_dep_queue_V', 'out', 8)]:
         i, o = ('input', 'output') if d == 'in' else ('output', 'input')
         p('  (* X_INTERFACE_INFO = "xilinx.com:interface:axis:1.0 %s TDATA" *) %s wire [%d:0] %s_TDATA,' % (nm, i, w - 1, nm))
@@ -112,6 +118,9 @@ def gen(TWO):
         #### place and route) and the alternating logic beside it (store_dma_altx "alt"); was store_dma_alt as "core"
         p('  wire [31:0] c_awaddr, c_araddr; wire [7:0] c_awlen, c_arlen; wire c_awvalid, c_arvalid, c_awready, c_arready;')
         p('  wire [127:0] c_wdata, c_rdata; wire c_wlast, c_wvalid, c_wready, c_bvalid, c_rvalid, c_rready;')
+        if JOIN:
+            for k in (0, 1):
+                p('  wire [31:0] s%d_araddr; wire [7:0] s%d_arlen; wire s%d_arvalid, s%d_arready, s%d_rlast, s%d_rvalid, s%d_rready; wire [127:0] s%d_rdata;' % ((k,) * 8))
         p('  store_dma_altx #(.RES(RES)) alt (')
         p('    .clk(ap_clk), .rstn(ap_rst_n),')
         p('    .c_awaddr(c_awaddr), .c_araddr(c_araddr), .c_awlen(c_awlen), .c_arlen(c_arlen), .c_awvalid(c_awvalid), .c_arvalid(c_arvalid),')
@@ -121,8 +130,21 @@ def gen(TWO):
             e = ');' if k == 1 else ','
             p('    .awaddr%d(%s_AWADDR), .awlen%d(%s_AWLEN), .awvalid%d(%s_AWVALID), .awready%d(%s_AWREADY),' % (k, mm, k, mm, k, mm, k, mm))
             p('    .wdata%d(%s_WDATA), .wlast%d(%s_WLAST), .wvalid%d(%s_WVALID), .wready%d(%s_WREADY), .bvalid%d(%s_BVALID),' % (k, mm, k, mm, k, mm, k, mm, k, mm))
+            if JOIN:
+                p('    .araddr%d(s%d_araddr), .arlen%d(s%d_arlen), .arvalid%d(s%d_arvalid), .arready%d(s%d_arready), .rdata%d(s%d_rdata),' % (k, k, k, k, k, k, k, k, k, k))
+                p('    .rlast%d(s%d_rlast), .rvalid%d(s%d_rvalid), .rready%d(s%d_rready)%s' % (k, k, k, k, k, k, e))
+                continue
             p('    .araddr%d(%s_ARADDR), .arlen%d(%s_ARLEN), .arvalid%d(%s_ARVALID), .arready%d(%s_ARREADY), .rdata%d(%s_RDATA),' % (k, mm, k, mm, k, mm, k, mm, k, mm))
             p('    .rlast%d(%s_RLAST), .rvalid%d(%s_RVALID), .rready%d(%s_RREADY)%s' % (k, mm, k, mm, k, mm, e))
+        if JOIN:
+            for k, mm in enumerate([m, d1]):
+                p('  sda_rjoin j%d (.clk(ap_clk), .rstn(ap_rst_n),' % k)
+                p('    .a_araddr(l%d_araddr), .a_arlen(l%d_arlen), .a_arvalid(l%d_arvalid), .a_arready(l%d_arready),' % (k, k, k, k))
+                p('    .a_rdata(l%d_rdata), .a_rlast(l%d_rlast), .a_rvalid(l%d_rvalid), .a_rready(l%d_rready),' % (k, k, k, k))
+                p('    .b_araddr(s%d_araddr), .b_arlen(s%d_arlen), .b_arvalid(s%d_arvalid), .b_arready(s%d_arready),' % (k, k, k, k))
+                p('    .b_rdata(s%d_rdata), .b_rlast(s%d_rlast), .b_rvalid(s%d_rvalid), .b_rready(s%d_rready),' % (k, k, k, k))
+                p('    .m_araddr(%s_ARADDR), .m_arlen(%s_ARLEN), .m_arvalid(%s_ARVALID), .m_arready(%s_ARREADY),' % (mm, mm, mm, mm))
+                p('    .m_rdata(%s_RDATA), .m_rlast(%s_RLAST), .m_rvalid(%s_RVALID), .m_rready(%s_RREADY));' % (mm, mm, mm, mm))
         p('  store_dma #(.MAX_OUT(MAX_OUT), .RD_LAT(RD_LAT), .RES(RES), .POOL(POOL), .MAXB(MAXB), .AXI_CACHE(AXI_CACHE[3:0]), .AXI_PROT(AXI_PROT[2:0])) core (')
         p('    .clk(ap_clk), .rstn(ap_rst_n),')
         p('    .insn_tdata(store_queue_V_V_TDATA), .insn_tvalid(store_queue_V_V_TVALID), .insn_tready(store_queue_V_V_TREADY),')
@@ -175,3 +197,4 @@ def gen(TWO):
 gen(0)
 gen(1)
 gen(2)
+gen(2, True)

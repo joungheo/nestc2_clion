@@ -12,6 +12,7 @@ ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet50 1장을 줄인 과정
 - **STORE 포트의 쓰기 QoS 0(12-15, §5.25):** bitstream은 그대로 두고 HP1의 쓰기 QoS만 0으로 해서 Resnet50Tv **10.32 ms(96.9 fps, 793 GOPS)**, DPU S의 121 %다. STORE lane 둘(`_s2`, §5.26)은 같은 클럭에서 1.8 % 줄지만 클럭이 378 MHz까지만 맞아 아직 기본 판이 아니다.
 - **run 끝의 STORE를 다음 run과 겹치기(12-15, §5.27):** vtalib만 고쳐(`EVTA_RUN_TAIL`, 기본 켬) 같은 `_sp` 판에서 Resnet50Tv **10.09 ms(99.1 fps, 811 GOPS)**, DPU S의 124 %다. 하드웨어 자원은 그대로다.
 - **conv0 입력 미리 묶기, 0인 탭 건너뛰기, fc 짝 step(12-15, §5.28–5.30):** vtalib만 고쳐 같은 `_sp` 판에서 Resnet50Tv **9.84 ms(101.6 fps, 832 GOPS)**, DPU S의 127 %다. 하드웨어 자원은 그대로다.
+- **STORE를 load의 두 HP 포트로(12-16, §5.34):** store가 load의 SmartConnect 입력을 같이 쓰게 해(`_st03j`) HP 포트 3 → 2개, LUT 70,290 → 69,694다. 클럭은 그대로 403 / 580 MHz, Resnet50Tv **9.73 ms(102.8 fps, 841 GOPS)**, DPU S의 129 %다. 클럭과 포트로 더 얻을 것은 거의 없다(§5.35–5.36).
 
 단계마다 왜 바꿨는지, 어떻게 바꿨는지, 얼마나 줄었는지, 어떻게 검증했는지를 적었다.
 
@@ -43,11 +44,14 @@ ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet50 1장을 줄인 과정
 | EVTA 1개: max pool을 STORE에서(`_sp`),<br>incremental 배치 403 / 580 MHz<br>(12-13, §5.22) | 10.45 | 95.7 | (89.2) | 783(×1) | 120 | 같음 |
 | EVTA 1개<br>STORE 포트의 쓰기 QoS 0<br>(같은 `_sp` 판, vtalib 기본)<br>(12-15, §5.25) | 10.32 | 96.9 | (89.2) | 793(×1) | 121 | 같음 |
 | EVTA 1개<br>run 끝 STORE를 다음 run과 겹침<br>(같은 `_sp` 판, vtalib 기본)<br>(12-15, §5.27) | 10.09 | 99.1 | (89.2) | 811(×1) | 124 | 같음 |
-| **지금(EVTA 1개)**<br>conv0 입력 미리 묶기, 0인 탭 건너뛰기,<br>fc 짝 step<br>(같은 `_sp` 판, vtalib 기본)<br>(12-15, §5.28–5.30) | **9.84** | **101.6** | (89.2) | **832**(×1) | **127** | 같음 |
+| EVTA 1개<br>conv0 입력 미리 묶기, 0인 탭 건너뛰기,<br>fc 짝 step<br>(같은 `_sp` 판, vtalib 기본)<br>(12-15, §5.28–5.30) | 9.84 | 101.6 | (89.2) | 832(×1) | 127 | 같음 |
+| **지금(EVTA 1개)**<br>STORE를 load의 두 HP 포트로(`_st03j`):<br>HP 포트 3 → 2, LUT −596<br>(12-16, §5.34) | **9.73** | **102.8** | (89.2) | **841**(×1) | **129** | 같음 |
 
 - **열:** EVTA ×1 = EVTA 1개, OMP 1, 1장씩. 12-11부터는 `THROUGHPUT 1`(첫 장을 뺀 장당 시간)이다. 장끼리 겹치지 않으므로(`EVTA_ASYNC=0`도 11.10 ms) 1장 지연과 같다. 12-10까지의 1장 ms는 그 전 재는 법이라 1–2 ms 크다(같은 `_rqa` 판에서 19.70 대 17.21 ms, §5.11). EVTA ×4 = EVTA 4개에 bundle copy 4개를 동시에 돌린 처리량이다. 아래 네 줄의 ×4 열은 그대로다(multi4에는 12-11 이후 하드웨어가 아직 없다). 마지막 두 줄 GOPS는 EVTA 1개의 값이다. GOPS = 8.178 GOP × fps. DPU S의 GOPS는 표의 8.2 GOP × 79.92 fps다. 모델은 `Resnet50TvTest`(torchvision `IMAGENET1K_V1`, DPU `pt_resnet50`의 float 모델)이다.
 - **top-1:** ImageNet val 50,000장. 속도 단계는 모두 EVTA conv 출력이 byte 단위로 같아 76.15 → 75.29 %가 그대로다. single 2b만 weight −128을 −127로 잘라 출력이 바뀐다. 그래서 val 앞 10,000장에서 K2 판(자르지 않음)과 견줬다(75.54 → 75.50 %, 50,000장은 안 잼).
 - **같은 MAC 수다.** DPU S는 데이터 클럭(281 MHz)마다 2,048 MAC다. 우리 EVTA ×4 g2b는 밖 클럭마다 4 × 512 = 2,048 MAC, EVTA ×1 2b도 2,048 MAC다(GEMM 클럭을 밖의 2배로 셈, §5).
+
+![Resnet50Tv 1장 시간](figs/r50_hw_03_progress.svg)
 
 **강조할 점**
 - **처리량은 같은 MAC 수로 DPU S보다 11.3 % 많다(GOPS, fps로는 11.6 %).** 시작(433 GOPS, 66 %)에서 1.68배가 됐다. 정확도는 속도 단계에서 한 번도 바뀌지 않았다.
@@ -111,6 +115,7 @@ ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet50 1장을 줄인 과정
 | STORE 포트의 쓰기 QoS 0<br>(같은 `_sp` 판, vtalib 기본) | – | 10.45 →<br>**10.32** | – | – | 52.92 | vtalib | §5.25 |
 | run 끝 STORE를 다음 run과 겹침<br>(`EVTA_RUN_TAIL`, vtalib 기본) | – | 10.32 →<br>**10.09** | – | – | 52.92 | vtalib | §5.27 |
 | 다음 장의 conv0 입력 미리 묶기(`EVTA_INPUT_PRE`),<br>conv0의 0인 탭 건너뛰기(`EVTA_TAP_SKIP`),<br>fc 짝 step(`EVTA_FC_PAIR`) | – | 10.09 →<br>**9.84** | – | – | 52.92 | vtalib,<br>공통 main | §5.28–5.30 |
+| STORE를 load의 두 HP 포트로<br>(`_st03j` 403.1 / 579.4 MHz,<br>HP 포트 3 → 2, LUT −596) | – | 9.78 →<br>**9.73** | – | – | 52.92 | **하드웨어** | §5.34 |
 
 - **열:** 1장 ms는 EVTA 1개, OMP 1이다. fps와 GOPS는 Resnet50(Caffe2) 열의 값이다(fps = 1000 / ms, "a → b"면 b; GOPS = 8.178 GOP × fps). 두 Resnet50은 연산량이 같고 시간이 2–3 % 다르다.
 - 쓰기 QoS 줄은 Resnet50Tv만 쟀다(Resnet50(Caffe2) 열과 그 fps / GOPS는 재지 않음).
@@ -1943,9 +1948,176 @@ run 시간: `sudo sh -c "env EVTA_TIME_NO_LG=3 EVTA_ASYNC=0 EVTA_REPLAY_LOG=2 hw
 - HP0의 쓰기 QoS를 7로 두면 Resnet50Tv 9.88 ms다(0: 9.81).
 
 **판단.** 포트는 3 → 2로 줄고 시간은 같다(클럭이 1.2 % 낮은데도). 그러나 LUT가 9.2 % 늘어 single `SYS_BIN`은 `_sp`로 둔다.
-SmartConnect의 입구 회로를 줄이면(store 쪽 AXI 속성을 좁히거나, `store_dma_altx`가 load와 포트를 직접 나눠 쓰는 2 → 1 mux) 늘어난 것의 대부분이 없어진다. 하지 않았다.
+SmartConnect의 입구 회로를 줄이면 늘어난 것의 대부분이 없어진다. 그렇게 한 것이 §5.34의 mux판이고, 그 판이 기본이 됐다.
 
 **명령.** `make bin ... STALT=1 STRES=1 SPOOL=1 ...`(이름에 `_st03`; `STHP1`과 같이 쓰지 않는다), 시뮬레이션 `rtl/tb/run_store_dma_alt.sh`.
+
+### 5.34 STORE가 LOAD의 SmartConnect 입력을 같이 씀: 포트 2개, LUT도 줄어듦 (`STALT=2`, `_st03j`, mux판, 12-16)
+
+**왜.** §5.33의 `_st03`은 HP 포트를 3 → 2개로 줄였지만 LUT가 6.5k 늘었다. 는 것은 SmartConnect(AXI 여러 master를 한 포트로 모으고 클럭을 건너는 Xilinx IP)의 입력 둘이다. 입력을 늘리지 않으면 그 LUT가 없다.
+
+**어떻게.** load는 읽기만 하고 store는 주로 쓴다. 그래서 load가 쓰던 SmartConnect 입력의 쓰기 채널은 비어 있다.
+
+![포트 구조 셋](figs/r50_hw_01_ports.svg)
+
+- **쓰기:** store의 쓰기 채널(AW / W / B)을 load가 쓰던 SmartConnect 입력의 쓰기 채널에 그대로 잇는다. mux가 없다.
+  burst를 두 포트에 번갈아 보내는 것은 §5.33의 `store_dma_altx` 그대로다.
+- **읽기:** store도 residual과 pool 입력을 읽는다. 포트마다 `sda_rjoin`(`rtl/store_dma_alt.v`) 하나가 load의 읽기와 store의 읽기를 AXI 읽기 채널 하나로 합친다.
+  - 요청(AR)은 둘이 같이 오면 지난번과 다른 쪽을 고른다.
+  - 고른 순서를 ring(64칸)에 적는다. AXI는 같은 ID의 읽기 data(R)를 요청 순서대로 돌려주므로 ring의 맨 앞이 지금 R의 주인이다. `rlast`에서 다음 주인으로 넘어간다.
+- **SmartConnect는 남는다.** EVTA 클럭(403 MHz)에서 HP 클럭(333 MHz)으로 건너는 일을 하기 때문이다. `axi_smc2`(store 전용)만 없어지고 `axi_smc0`(입력 4), `axi_smc1`(입력 1)은 `_sp`와 같다.
+- **BD:** `store_dma_altj_bd`(`rtl/gen_store_dma_bd.py`가 씀)가 `store_dma`(`core`), `store_dma_altx`(`alt`), `sda_rjoin` 둘(`j0`, `j1`)을 묶는다. load의 AR / R 핀은 이 블록을 거쳐 SmartConnect로 간다(`scripts/vivado.tcl` `st_join`).
+- **소프트웨어:** 바뀐 것이 없다. vtalib은 이 판을 `_sp` 판과 같이 본다.
+
+![sda_rjoin](figs/r50_hw_02_rjoin.svg)
+
+**timing 때문에 넣은 레지스터.** 처음 netlist는 EVTA 클럭이 0.47 ns 모자랐다. SmartConnect 입구의 레지스터가 없어지면서 블록 사이를 조합 회로로만 건너는 경로가 생겼기 때문이다(store → load, load → SmartConnect 입구, SmartConnect → store).
+- `sda_rjoin`: master마다 AR을 받아 두는 레지스터를 둔다(`arready` = 비어 있음).
+- `store_dma_altx`: 포트마다 AW를 받아 두는 레지스터를 둔다. W가 AW보다 한 클럭 먼저 포트에 닿을 수 있다(AXI가 허락함).
+
+**빌드.** `_sp`의 `v_incr2.dcp`에서 incremental 배치(`scripts/incr_impl.tcl`). 목표 403.1 / 579.4 MHz.
+
+| netlist | 배치 | EVTA WNS<br>(ns) | GEMM WNS<br>(ns) | HP WNS<br>(ns) | Y219<br>cells / nets |
+|---|---|---|---|---|---|
+| 받아 두는 레지스터 없음 | incremental, TimingClosure | −0.474 | 0.000 | +0.191 | 0 / 0 |
+| 받아 두는 레지스터 없음 | incremental, RuntimeOptimized | −0.451 | 0.000 | +0.191 | 0 / 0 |
+| 레지스터 넣음 | incremental, RuntimeOptimized | +0.005 | −0.014 | +0.191 | 0 / 0 |
+| **레지스터 넣음** | **incremental, TimingClosure** | **+0.004** | **0.000** | **+0.186** | **0 / 0** |
+
+- `_sp`의 자리를 다시 쓰는 셀이 94.3 %다(`_st03`은 88.1 %).
+- MMCM은 `_sp`와 같다(81.125 / 7, EVTA ÷ 2.875, GEMM ÷ 2): **EVTA 403.07 / GEMM 579.46 MHz**, HP 333 MHz.
+- 판: `..._opg_bf_dma2_w2i_st03j_sr_sp_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin`(md5 5a008569).
+
+**자원**(배선이 끝난 checkpoint, `report_utilization`).
+
+| 항목 | `_sp` | `_st03` | `_st03j`<br>(mux판) | mux판 − `_sp` |
+|---|---|---|---|---|
+| LUT | 70,290 | 76,776 | **69,694** | −596 |
+| FF | 95,084 | 103,712 | **94,348** | −736 |
+| BRAM 36 Kb / 18 Kb | 300 / 6 | 300 / 6 | 300 / 6 | 0 |
+| DSP | 605 | 605 | 605 | 0 |
+| HP 포트 | 3 | 2 | **2** | −1 |
+| 클럭 EVTA / GEMM (MHz) | 403.1 / 579.4 | 398.1 / 572.3 | 403.1 / 579.4 | 같음 |
+
+- mux판의 블록별 LUT: `axi_smc0` 9,446, `axi_smc1` 2,029, load 2,521, store 6,899(FF 5,077).
+- store는 `_sp`보다 1.4k 크다(나눔 회로, `sda_rjoin`, 순서 ring). `axi_smc2`가 없어져 합이 준다.
+
+**시뮬레이션**(xsim).
+- `rtl/tb/run_sda_rjoin.sh`: 무작위 burst 2,000개씩, seed 4개, 받는 쪽 막힘(back-pressure) 0 / 30 / 70 % 모두 PASS(R이 주인에게만, 순서대로 가는지).
+- `rtl/tb/run_store_dma_alt.sh`: 기본, `RES=1`, `RES=1 POOL=1` 합쳐 seed 7개 모두 `errors 0`.
+- load와 store를 같이 넣은 시뮬레이션은 하지 않았다. 그 조합은 보드에서 봤다.
+
+**보드: DRAM 처리량**(`drambench`, GB/s).
+
+| 경우 | `_sp` | `_st03` | `_st03j` |
+|---|---|---|---|
+| STORE만 | 5.33 | 6.18 | **6.24** |
+| residual을 더하는 STORE | 4.92 | 5.57 | 5.43 |
+| weight LOAD 중의 STORE | 2.96 | 3.15 | 3.11 |
+| 입력 LOAD 중의 STORE | 4.78 | 5.27 | 4.21 |
+| 입력 LOAD 중의 residual STORE | 3.27 | 2.82 | 2.83 |
+| weight LOAD만 | 10.22 | 10.22 | 10.22 |
+| 입력 LOAD만 | 6.35 | 6.35 | 6.35 |
+
+- STORE만이면 out을 읽는 속도(16 B × 403 MHz = 6.45)에 가깝다.
+- 입력 LOAD와 겹치는 STORE는 `_sp`보다 느리다(4.78 → 4.21). 같은 두 포트를 나눠 쓰기 때문이다. 모델에서는 이 손해보다 STORE만일 때의 이득이 크다(아래 표).
+
+**보드: 모델**(실행 파일 같음, 3번 번갈아 잰 처리량, 1,000장, 1코어).
+
+| 모델 | `_sp`<br>(ms) | `_st03j`<br>(ms) | 차이<br>(%) | `_st03j`<br>fps |
+|---|---|---|---|---|
+| Resnet50Tv | 9.779 | **9.727** | −0.5 | 102.8 |
+| Resnet18 | 4.114 | 4.106 | −0.2 | 243.5 |
+| MobileNetV2Tf | 4.548 | 4.438 | −2.4 | 225.3 |
+| MobileNetV2 | 4.546 | 4.442 | −2.3 | 225.1 |
+| VGG16 CIFAR-10 | 1.880 | 1.880 | 0.0 | 531.9 |
+| DeiT-tiny | 66.615 | 66.633 | 0.0 | 15.0 |
+
+- conv dump 500개(Resnet50Tv 212, Resnet18 80, MobileNetV2Tf 208)의 checksum이 `_sp`와 모두 같다.
+- 300장 출력 hash(Resnet50Tv, Resnet18, Resnet50, MobileNetV2Tf)가 `_sp`와 모두 같다. 그래서 정확도는 `_sp`의 값 그대로다. 멈춘 run 0.
+- HP0의 쓰기 QoS(HP 포트가 DDR controller에 내는 우선순위)를 7로 두면 Resnet50Tv 9.789 ms다. 12-16 이후의 vtalib은 0으로 둔다.
+- DeiT는 이 판에 ALU 확장이 없어 느리다(`_alux3` 판에서 잰 값은 [deit_optimization.md](deit_optimization.md)).
+
+**판단.** 포트 3 → 2개, LUT −596, FF −736, 클럭 같음, 시간은 같거나 조금 짧다. **single `SYS_BIN`을 이 판으로 바꿨다**(`run_all.sh`, `collect_hw_bundles.py`).
+
+**명령.** `make bin ... STALT=2 STRES=1 SPOOL=1 ...`(이름에 `_st03j`; `STHP1`, `ST2`와 같이 쓰지 않는다), 시뮬레이션 `rtl/tb/run_sda_rjoin.sh`, `rtl/tb/run_store_dma_alt.sh`.
+
+### 5.35 클럭을 더 올릴 수 있나: EVTA 클럭만 낮추기, GEMM 클럭 올리기 (12-16)
+
+**왜.** mux판으로 LUT가 줄었다. 그 여유로 GEMM 클럭을 올릴 수 있는지, EVTA 클럭을 낮추면 얼마나 손해인지 봤다.
+MMCM은 VCO 하나를 EVTA는 ÷ O0, GEMM은 ÷ 2로 나눈다. O0은 0.125씩 바뀐다. 비동기 다리(`gemm_2clka`) 때문에 GEMM ≥ 9 / 7 × EVTA여야 한다.
+
+**① EVTA 클럭만 낮춤**(`_sp`의 배치 그대로, O0 2.875 → 3.0).
+
+| 모델 | 403.1 / 579.4 MHz<br>(ms) | 386.3 / 579.4 MHz<br>(ms) | 차이<br>(%) |
+|---|---|---|---|
+| Resnet50Tv | 9.778 | 9.821 | +0.4 |
+| Resnet18 | 4.114 | 4.131 | +0.4 |
+| MobileNetV2Tf | 4.547 | 4.602 | +1.2 |
+| VGG16 CIFAR-10 | 1.879 | 1.882 | +0.2 |
+
+- EVTA 클럭이 4.2 % 낮아도 시간은 0.2 – 1.2 %만 는다. WNS는 EVTA +0.129 ns가 된다. conv dump 212개가 같다.
+- load / store / 명령이 도는 EVTA 클럭은 이제 시간을 거의 정하지 않는다.
+
+**② GEMM 클럭 올림**(mux판).
+
+| 방법 | EVTA / GEMM<br>(MHz) | EVTA WNS<br>(ns) | GEMM WNS<br>(ns) | 결과 |
+|---|---|---|---|---|
+| 배치 그대로, 배선만 다시 | 389.9 / 584.8 | +0.089 | 0.000 | **맞음** |
+| 배치 그대로, 배선만 다시 | 393.4 / 590.0 | +0.067 | −0.010 | 안 맞음 |
+| 배치 그대로, 배선만 다시 | 396.4 / 594.5 | +0.050 | −0.022 | 안 맞음 |
+| 배치 그대로, 배선만 다시 | 384.0 / 600.0 | +0.132 | −0.035 | 안 맞음 |
+| 새 클럭으로 다시 배치(`incr_clk.tcl`) | 393.4 / 590.0 | +0.013 | −0.011 | 안 맞음 |
+| 새 클럭으로 다시 배치 | 396.4 / 594.5 | +0.032 | −0.022 | 안 맞음 |
+| 새 클럭으로 다시 배치 | 384.0 / 600.0 | +0.135 | −0.039 | 안 맞음 |
+| 새 클럭으로 다시 배치 | 375.2 / 609.8 | +0.195 | −0.053 | 안 맞음 |
+
+- 맞지 않는 경로는 모두 GEMM 안이다(acc 메모리에 쓰는 경로). EVTA 클럭을 낮춰 자리를 내줘도 GEMM 쪽이 좋아지지 않는다. **GEMM 클럭의 한계는 약 585 MHz다.**
+- 389.9 / 584.8 MHz 판을 보드에서 쟀다(403.1 / 579.4 대 이 판): Resnet50Tv 9.731 / 9.724, Resnet18 4.106 / 4.098, MobileNetV2Tf 4.438 / 4.490, VGG16 1.880 / 1.879 ms. 잡음 안이다. 기본 판은 403.1 / 579.4로 둔다.
+- 울타리(불량 행 Y219 아래) 안 LUT 사용은 65 %, 가장 붐비는 곳의 배선 사용은 87 – 90 %다.
+
+**명령.** `vivado -mode batch -source scripts/incr_clk.tcl -tclargs <opt.dcp> <기준 routed.dcp> <out> <directive> <mult> <o0>`(= `incr_impl.tcl` + 배치 앞에서 MMCM을 바꿈; timing이 맞고 Y219가 0 / 0일 때만 `.bit`을 씀).
+
+### 5.36 하드웨어로 한 일의 끝: EVTA 1개 판의 변화와 남은 것 (12-16)
+
+**구성.** ZCU102, EVTA 1개, 32 × 32 GEMM(클럭당 2,048 MAC, DPU S와 같음), Resnet50Tv(torchvision ResNet-50), 1코어, 1장씩.
+
+![Resnet50Tv 1장 시간](figs/r50_hw_03_progress.svg)
+
+| 판 | 더한 하드웨어 | 클럭<br>밖 / GEMM<br>MHz | LUT | BRAM36 | DSP | HP<br>포트 | 1장<br>ms | fps | GOPS | top-1 float → int8<br>% (%p) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| DPU S | B4096 1개 | 281 / 562 | 53,540 | 257 | 562 | – | 12.5 | 79.9 | 655 | 76.1 → 76.0<br>(−0.1) |
+| 2b | 32 × 32 GEMM,<br>DSP 패킹 | 403.1 / 579.4 | – | – | – | 2 | 21.28 | 47.0 | 384 | 75.54 → 75.50<br>(val 10,000장) |
+| `_rqa` | ALU rq를 acc에도 | 398.1 / 572.3 | – | – | – | 2 | 19.70 | 50.8 | 415 | 같음 |
+| `_sr` | GEMM rq를 acc에도,<br>STORE 전용 포트,<br>residual을 STORE에서 | 390.0 / 560.5 | – | – | – | 3 | 14.24 | 70.2 | 574 | 같음 |
+| `_opg` | out 두 page | 396.2 / 569.5 | – | 303 | – | 3 | 11.76 | 85.0 | 695 | 같음 |
+| `_bf` | bias를 첫 GEMM에 | 392.5 / 564.3 | – | 303 | – | 3 | 11.10 | 90.1 | 737 | 같음 |
+| `_sp` | max pool을 STORE에서 | 403.1 / 579.4 | 70,290 | 303 | 605 | 3 | 10.45 | 95.7 | 783 | 같음 |
+| `_sp`<br>(vtalib만) | – | 403.1 / 579.4 | 70,290 | 303 | 605 | 3 | 9.78 | 102.3 | 836 | 같음 |
+| **`_st03j`**<br>**(지금 기본)** | STORE를 load의<br>두 포트로 | 403.1 / 579.4 | **69,694** | 303 | 605 | **2** | **9.73** | **102.8** | **841** | 같음 |
+
+- **열:** 1장 ms는 `_sr`부터 처리량(`THROUGHPUT 1`: 첫 장을 뺀 장당 시간, 장끼리 겹치지 않아 1장 지연과 같음)이다. 그 앞 두 줄은 그 전 재는 법이라 1 – 2 ms 크다(§5.11). 줄마다 그 판을 만든 때의 vtalib으로 잰 값이다(그 뒤 vtalib으로 다시 재지 않음). GOPS = 8.178 GOP × fps. BRAM36은 18 Kb 둘을 하나로 셈했다. "–"는 그 판의 보고서를 이 표에 옮기지 않은 칸이다.
+- **top-1:** ImageNet val 앞 10,000장에서 K2 판(weight를 자르지 않음)과 2b를 견준 값이다. 그 뒤 판은 모두 출력 byte가 2b와 같다. 50,000장의 float → int8은 76.15 → 75.29 %(−0.86 %p)다.
+- **DPU S 대비:** 같은 MAC 수로 fps 129 %(102.8 대 79.9), 1장 지연 9.73 대 12.5 ms다.
+- **자원은 아직 DPU보다 많다:** LUT +30 %(mux판 앞 +31 %), BRAM +18 %, DSP +8 %. DPU 값은 PG338의 ZCU102 B4096 1개다([paper_related_work.md](paper_related_work.md) §3.1). fps / kLUT는 1.47 대 1.49로 거의 같아졌다.
+
+**읽을 것**
+- 2b 뒤로 하드웨어가 한 일은 MAC을 늘린 것이 아니라 **GEMM 밖의 단계를 없앤 것**이다(requantize, residual add, pool, bias reset을 GEMM / STORE 안으로). 21.28 → 9.73 ms의 절반쯤이 이것이고 나머지가 vtalib의 겹치기다.
+- **클럭은 끝에 왔다.** GEMM 585 MHz가 한계이고(§5.35 ②), EVTA 클럭은 4 % 낮춰도 시간이 1 %도 안 바뀐다(§5.35 ①).
+- **포트도 끝에 왔다.** STORE lane 둘(`_s2`, 포트 4개)은 LUT 8.8k에 1 – 4 %였고(§5.26), 지금은 포트 2개로 `_sp`보다 빠르다.
+- **지금 시간을 정하는 것**은 DRAM을 오가는 양과 LOAD – GEMM의 순서다(§5.23, §5.32). 가동률은 841 / 1,186.6 GOPS = 71 %다.
+
+**하드웨어로 남은 것**(모두 작다, §8).
+
+| 후보 | 예상<br>(ms) | 자원 |
+|---|---|---|
+| 입력 LOAD를 쓰기 줄 둘로(`load_dma.v`) | −0.2 | LUT 조금 |
+| layer4 conv1: 작은 입력 LOAD를 포트 둘로, 입력과 weight를 동시에 | −0.1 | LUT 조금 |
+| ALU에 `out_page` 비트(depthwise 그룹의 STORE 겹치기, §5.31) | −0.22(상한) | 거의 0 |
+| 자원 줄이기: SmartConnect 대신 클럭 건너기만 하는 RTL, HLS compute, store의 residual 파이프라인 | 0 | **LUT −** |
+| 3 × 3에 Winograd | −1.5까지 | 큼, 정확도 검토 |
+
+- 속도보다 **자원을 DPU 수준으로 줄이는 것**이 남은 하드웨어 일의 중심이다. `axi_smc0`만 LUT 9.4k다.
 
 ## 6. EVTA 4개 처리량의 변화
 
@@ -2120,7 +2292,8 @@ EVTA 4개에 bundle copy 4개를 동시에 돌린다(OMP 1, copy마다 CPU 1코�
 | EVTA 1개<br>`_sp` STORE pool(12-13) | 2,048 | 403.1 / 579.4 | 1,186.6 | 10.45 | 95.7 | 783 | 66 | 75.54 → 75.50<br>(같음) | 120 |
 | EVTA 1개<br>`_sp` + 쓰기 QoS 0(12-15) | 2,048 | 403.1 / 579.4 | 1,186.6 | 10.32 | 96.9 | 793 | 67 | 75.54 → 75.50<br>(같음) | 121 |
 | EVTA 1개<br>`_sp` + run 끝 STORE 겹침(12-15) | 2,048 | 403.1 / 579.4 | 1,186.6 | 10.09 | 99.1 | 811 | 68 | 75.54 → 75.50<br>(같음) | 124 |
-| **EVTA 1개**<br>**`_sp` + conv0 입력 미리 묶기,**<br>**fc 짝 step(12-15)** | 2,048 | 403.1 / 579.4 | 1,186.6 | **9.84** | **101.6** | **832** | **70** | 75.54 → 75.50<br>(같음) | **127** |
+| EVTA 1개<br>`_sp` + conv0 입력 미리 묶기,<br>fc 짝 step(12-15) | 2,048 | 403.1 / 579.4 | 1,186.6 | 9.84 | 101.6 | 832 | 70 | 75.54 → 75.50<br>(같음) | 127 |
+| **EVTA 1개**<br>**`_st03j` STORE를 load의 두 포트로**<br>**(12-16, HP 포트 2개)** | 2,048 | 403.1 / 579.4 | 1,186.6 | **9.73** | **102.8** | **841** | **71** | 75.54 → 75.50<br>(같음) | **129** |
 | **EVTA 4개**<br>**g2b `_rqa` 350 / 525** | 4 × 512 | 350.0 / 525.0 | 1,075.1 | 44.84 | **89.2** | **729** | **68** | 76.15 → 75.29<br>(−0.86) | **112** |
 | **목표** | | | | 47.48 | **84.25** | **689** | | | **105** |
 
@@ -2153,6 +2326,7 @@ EVTA 4개에 bundle copy 4개를 동시에 돌린다(OMP 1, copy마다 CPU 1코�
 | ~~conv0 첫 run / run 경계~~ | 12-15 §5.28: 다음 장의 conv0 입력을 앞 장의 끝과 겹쳐 미리 묶음. Resnet50Tv −0.11 ms, MobileNetV2Tf −0.22 ms | −1.1 % | 끝남(vtalib, 자원 0) |
 | ~~STORE를 포트 둘로~~ | 12-15 §5.26: lane 둘(`_s2`). 같은 클럭에서 Resnet50Tv −1.8 %, MobileNetV2Tf −4.4 %. 클럭이 378 / 544 MHz까지만 맞아 `_sp`(403 / 580)보다 Resnet50Tv가 2.2 % 느리다. LUT +8.8k | 클럭이 맞으면 −0.19 ms | 기본 판으로 쓰지 않음(자원 대비 이득이 작음) |
 | ~~run 끝 STORE와 다음 run 겹치기~~ | 12-15 §5.27: 다음 run의 thread 0 weight / bias LOAD와 reset을 앞 run의 마지막 STORE와 겹침. Resnet50Tv 10.32 → 10.09 ms | −2.2 % | 끝남(vtalib, 자원 0) |
+| ~~STORE를 load의 포트로, 클럭 올리기~~ | 12-16 §5.33–5.35: store가 load의 SmartConnect 입력을 같이 씀(`_st03j`). HP 포트 3 → 2, LUT −596, Resnet50Tv 9.78 → 9.73 ms. GEMM 클럭은 585 MHz가 한계, EVTA 클럭은 4 % 낮춰도 +0.4 % | −0.5 % | 끝남(기본 판) |
 | 입력 LOAD를 쓰기 줄 둘로 | §5.24: 입력 LOAD가 쓰기 줄 하나(6.45 GB/s)에 묶임. 입력 LOAD를 없애면 −0.59 ms | −0.2 ms쯤(추정) | **하드웨어**(`load_dma.v`) |
 | ~~1×1 weight를 더 빨리~~ | 12-16 §5.32: weight LOAD는 512 B 줄로도 9.7–10.2 GB/s(포트 둘의 한계). layer4 conv1은 load 모듈 혼자서 177 µs(token 대기 0) | – | 후보에서 뺌 |
 | layer4 conv1의 LOAD | §5.32: weight를 단계 순서대로 한 벌 더(vtalib), 작은 입력 LOAD를 포트 둘로, 입력과 weight를 동시에(`load_dma.v`) | 합쳐 −0.1 ms 안팎 | vtalib / **하드웨어** |
@@ -2232,4 +2406,5 @@ sudo /bin/sh -c "hw_multievtax4/script/run_prof.sh -s _sysprof -n 25 -l -r Multi
 - **top-1:** 시작 줄은 Caffe2 Resnet50, ImageNetV2 10,000장, 정확도 고침 전의 값이다(고친 뒤 52.92 %). 나머지는 ImageNet val(DPU와 같은 셋)이다. 속도를 위한 단계는 모두 EVTA 출력 byte가 이전과 같았다. 2b의 weight −127만 출력을 바꾼다.
 - **가동률:** EVTA 4개 729 / 1,075.1 GOPS = 68 %, EVTA 1개 415 / 1,172.0 GOPS = 35 %, DPU S 57 %.
 - **12-12 뒤:** EVTA 1개가 `_bf` 판과 vtalib 겹치기로 11.10 ms(90.1 fps, 737 GOPS, 가동률 64 %)가 됐다. 목표 ②(689 GOPS), ③(84.0 fps)를 EVTA 1개(2,048 MAC)로도 넘는다(§7). 1장 지연도 DPU S(12.5 ms)보다 짧다. 12-13 STORE pool 판(`_sp`, 403.1 / 579.4 MHz)으로 10.45 ms(95.7 fps, 783 GOPS, 가동률 66 %)다(§5.22).
+- **12-16:** vtalib의 겹치기(§5.25–5.31)와 mux판(`_st03j`, §5.34)으로 EVTA 1개가 **9.73 ms(102.8 fps, 841 GOPS, 가동률 71 %)**, DPU S의 129 %다. HP 포트는 2개, LUT는 69,694(DPU B4096 1개의 +30 %)다. 판별 변화와 남은 하드웨어 일은 §5.36에 있다.
 - **측정:** 2026-12-07 ~ 09, 보드에 다른 사용자가 없을 때 판을 번갈아 2번 평균(EVTA 1개 `run_prof.sh -n 25` × 4, int8 입력). EVTA 4개는 12-10 `run_prof.sh -s _pcsysO -n 100`(copy들이 각자 돎), g2b와 번갈아 3번 평균(§6.4). bitstream: EVTA 1개 `..._sa_amul_dw_rqa_2clka9_dma2_w2_398mhz_g572_bn_k2_o2pkh_rq.bin`, EVTA 4개 `..._4evta_sa_amul_dw_rqa_2clka9_dma2_350mhz_g525_bn_hp333_rq.bin`(둘 다 2026-12-10부터 `SYS_BIN`).

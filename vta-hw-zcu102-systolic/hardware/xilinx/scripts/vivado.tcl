@@ -89,8 +89,13 @@ puts "RTL store with two lanes (store_dma2) $st_2l"
 #### JO added (2026-12-16, docs/resnet50_optimization.md §5.33): Makefile STALT=1 -> store_0 = store_dma_alt_bd ("_st03"): the store's
 #### bursts alternate between m_axi_data_port (axi_smc0 -> HP0, as without STHP1) and m_axi_d1 (axi_smc1 -> HP3, beside the load's
 #### second port); no HP1. Needs LOAD2P, not with STHP1 / ST2.
-set st_alt [expr {$rtl_store && [info exists ::env(VTA_STORE_ALT)] && $::env(VTA_STORE_ALT) eq "1"}]
-puts "RTL store alternating over HP0 / HP3 (store_dma_alt) $st_alt"
+#set st_alt [expr {$rtl_store && [info exists ::env(VTA_STORE_ALT)] && $::env(VTA_STORE_ALT) eq "1"}]
+#### JO changed (2026-12-16, §5.34): STALT=2 ("_st03j", st_join): store_0 = store_dma_altj_bd, which joins the load's two read ports
+#### (load_0's AR / R pins, wired pin by pin) with its own ports: store_0/m_axi_data_port takes the load's input of axi_smc0 (S01)
+#### and store_0/m_axi_d1 the one of axi_smc1 (S00), so the SmartConnects have the inputs of an STHP1 build less axi_smc2
+set st_alt [expr {$rtl_store && [info exists ::env(VTA_STORE_ALT)] && ($::env(VTA_STORE_ALT) eq "1" || $::env(VTA_STORE_ALT) eq "2")}]
+set st_join [expr {$st_alt && $::env(VTA_STORE_ALT) eq "2"}]
+puts "RTL store alternating over HP0 / HP3 (store_dma_alt) $st_alt, joined with the load's ports $st_join"
 set grqa [expr {[info exists ::env(VTA_GRQA)] && $::env(VTA_GRQA) eq "1" ? 1 : 0}]
 #### JO added (2026-12-11): Makefile INP2P=1 -> load_dma2p_bd IP2: the inp LOAD bursts alternate over m_axi_data_port (HP0) and
 #### m_axi_wgt_port (HP3) too
@@ -216,7 +221,7 @@ if {$systolic} {
                                            $rtl_dir/sa_pe_pk.v $rtl_dir/sa_array_pk.v] }
   if {$rtl_store} { add_files -norecurse [list $rtl_dir/store_dma.v $rtl_dir/store_dma_bd.v] }
   if {$st_2l} { add_files -norecurse [list $rtl_dir/store_dma2.v $rtl_dir/store_dma2_bd.v] }   ;#### JO added (2026-12-15)
-  if {$st_alt} { add_files -norecurse [list $rtl_dir/store_dma_alt.v $rtl_dir/store_dma_alt_bd.v] }   ;#### JO added (2026-12-16)
+  if {$st_alt} { add_files -norecurse [list $rtl_dir/store_dma_alt.v [expr {$st_join ? "$rtl_dir/store_dma_altj_bd.v" : "$rtl_dir/store_dma_alt_bd.v"}]] }   ;#### JO added (2026-12-16)
   if {$sa_mx} { add_files -norecurse [list $rtl_dir/sa_pe_px.v $rtl_dir/sa_array_px.v $rtl_dir/sa_ctrl_px.v $rtl_dir/gemm_sa_mx.v \
                                            $rtl_dir/sa_mem_mx.v $rtl_dir/gemm_sa_mx_bd.v] }
   update_compile_order -fileset sources_1
@@ -323,7 +328,8 @@ if {$st_2l} {
 #### JO added (2026-12-16): STALT: axi_smc1 takes the store's second port
 if {$st_alt} {
   if {!$load_2p || $st_hp1 || $st_2l} { puts "ERROR: STALT=1 needs LOAD2P=1 and neither STHP1 nor ST2"; exit 1 }
-  set_property CONFIG.NUM_SI {2} $axi_smc1
+  #set_property CONFIG.NUM_SI {2} $axi_smc1
+  if {$st_join} { set_property CONFIG.NUM_SI {4} $axi_smc0 } else { set_property CONFIG.NUM_SI {2} $axi_smc1 }   ;#### JO changed (2026-12-16): st_join
 }
 
 # Create instance: axi_xbar, and set properties
@@ -379,7 +385,7 @@ set_property -dict [ list \
 #### sends the write bursts of the next rows without waiting for the write responses; the same interfaces as the HLS store
 if {$rtl_store} {
   #### JO changed (2026-12-15): ST2 -> store_dma2_bd (two lanes)
-  set store_0 [ create_bd_cell -type module -reference [expr {$st_alt ? "store_dma_alt_bd" : $st_2l ? "store_dma2_bd" : "store_dma_bd"}] store_0 ]   ;#### JO: + STALT (2026-12-16)
+  set store_0 [ create_bd_cell -type module -reference [expr {$st_join ? "store_dma_altj_bd" : $st_alt ? "store_dma_alt_bd" : $st_2l ? "store_dma2_bd" : "store_dma_bd"}] store_0 ]   ;#### JO: + STALT (2026-12-16)
   set_property -dict [ list CONFIG.AXI_CACHE [expr 0b$axi_cache] CONFIG.AXI_PROT [expr 0b$axi_prot] CONFIG.MAX_OUT $dma_maxout ] $store_0
   #### JO added (2026-12-11): STRES
   if {$st_res} { set_property CONFIG.RES 1 $store_0 }
@@ -695,21 +701,35 @@ connect_bd_intf_net -intf_net g2l_queue_M_AXIS [get_bd_intf_pins g2l_queue/M_AXI
 connect_bd_intf_net -intf_net g2s_queue_M_AXIS [get_bd_intf_pins g2s_queue/M_AXIS] [get_bd_intf_pins store_0/g2s_dep_queue_V]
 connect_bd_intf_net -intf_net s2g_queue_M_AXIS [get_bd_intf_pins compute_0/s2g_dep_queue_V] [get_bd_intf_pins s2g_queue/M_AXIS]
 connect_bd_intf_net -intf_net fetch_0_m_axi_ins_port [get_bd_intf_pins axi_smc0/S00_AXI] [get_bd_intf_pins fetch_0/m_axi_ins_port]
+#### JO changed (2026-12-16): st_join: the load's read pins to store_0 (l0_* = m_axi_data_port, l1_* = m_axi_wgt_port)
+if {$st_join} {
+  connect_bd_intf_net -intf_net store_0_m_axi_data_port [get_bd_intf_pins axi_smc0/S01_AXI] [get_bd_intf_pins store_0/m_axi_data_port]
+  foreach {k port} {0 m_axi_data_port 1 m_axi_wgt_port} {
+    foreach sig {araddr arlen arvalid arready rdata rlast rvalid rready} {
+      connect_bd_net [get_bd_pins load_0/${port}_[string toupper $sig]] [get_bd_pins store_0/l${k}_$sig]
+    }
+  }
+} else {
 connect_bd_intf_net -intf_net load_0_m_axi_data_port [get_bd_intf_pins axi_smc0/S01_AXI] [get_bd_intf_pins load_0/m_axi_data_port]
+}
 connect_bd_intf_net -intf_net compute_0_m_axi_uop_port [get_bd_intf_pins axi_smc0/S02_AXI] [get_bd_intf_pins compute_0/m_axi_uop_port]
 connect_bd_intf_net -intf_net compute_0_m_axi_data_port [get_bd_intf_pins axi_smc0/S03_AXI] [get_bd_intf_pins compute_0/m_axi_data_port]
 if {$st_hp1} {   #### JO added (2026-12-11)
   connect_bd_intf_net -intf_net store_0_m_axi_data_port [get_bd_intf_pins axi_smc2/S00_AXI] [get_bd_intf_pins store_0/m_axi_data_port]
   connect_bd_intf_net -intf_net axi_smc2_M00_AXI [get_bd_intf_pins axi_smc2/M00_AXI] [get_bd_intf_pins processing_system/S_AXI_HP1_FPD]
-} else {
+} elseif {!$st_join} {
 connect_bd_intf_net -intf_net store_0_m_axi_data_port [get_bd_intf_pins axi_smc0/S04_AXI] [get_bd_intf_pins store_0/m_axi_data_port]
 }
 connect_bd_intf_net -intf_net axi_smc0_M00_AXI [get_bd_intf_pins axi_smc0/M00_AXI] $saxi
 if {$load_2p} {
+  if {$st_join} {
+    connect_bd_intf_net -intf_net store_0_m_axi_d1 [get_bd_intf_pins axi_smc1/S00_AXI] [get_bd_intf_pins store_0/m_axi_d1]
+  } else {
   connect_bd_intf_net -intf_net load_0_m_axi_wgt_port [get_bd_intf_pins axi_smc1/S00_AXI] [get_bd_intf_pins load_0/m_axi_wgt_port]
+  }
   connect_bd_intf_net -intf_net axi_smc1_M00_AXI [get_bd_intf_pins axi_smc1/M00_AXI] [get_bd_intf_pins processing_system/S_AXI_HP3_FPD]
 }
-if {$st_alt} {   #### JO added (2026-12-16)
+if {$st_alt && !$st_join} {   #### JO added (2026-12-16)
   connect_bd_intf_net -intf_net store_0_m_axi_d1 [get_bd_intf_pins axi_smc1/S01_AXI] [get_bd_intf_pins store_0/m_axi_d1]
 }
 if {$st_2l} {   #### JO added (2026-12-15)
@@ -897,14 +917,14 @@ if { $device_family eq "zynq-7000" } {
   set load_sp [expr {$rtl_load ? "load_0/m_axi_data_port" : "load_0/Data_m_axi_data_port"}]
   set store_sp [expr {$rtl_store ? "store_0/m_axi_data_port" : "store_0/Data_m_axi_data_port"}]
   #### JO changed (2026-12-11): STHP1: the store's space on HP1
-  foreach sp [list fetch_0/Data_m_axi_ins_port $load_sp compute_0/Data_m_axi_uop_port \
+  foreach sp [list fetch_0/Data_m_axi_ins_port {*}[expr {$st_join ? {} : [list $load_sp]}] compute_0/Data_m_axi_uop_port \
               compute_0/Data_m_axi_data_port {*}[expr {$st_hp1 ? {} : [list $store_sp]}]] {
     create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces $sp] [get_bd_addr_segs processing_system/SAXIGP2/HP0_DDR_LOW] SEG_processing_system_HP0_DDR_LOW
   }
   if {$st_hp1} {
     create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces $store_sp] [get_bd_addr_segs processing_system/SAXIGP3/HP1_DDR_LOW] SEG_processing_system_HP1_DDR_LOW
   }
-  if {$load_2p} {
+  if {$load_2p && !$st_join} {
     create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces load_0/m_axi_wgt_port] [get_bd_addr_segs processing_system/SAXIGP5/HP3_DDR_LOW] SEG_processing_system_HP3_DDR_LOW
   }
   if {$st_alt} {   #### JO added (2026-12-16)

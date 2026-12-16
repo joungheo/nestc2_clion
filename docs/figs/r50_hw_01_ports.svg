@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="560" viewBox="0 0 1180 560" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif">
+<title>STORE를 LOAD의 두 HP 포트로: 세 구조</title>
+<defs><marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker><marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f5f98"/></marker><marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c06a10"/></marker><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3c8a35"/></marker><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker><marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6d4596"/></marker><marker id="agr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888888"/></marker></defs>
+<rect x="0" y="0" width="1180" height="560" fill="#ffffff"/>
+<text x="590.0" y="32" font-size="19" fill="#333333" text-anchor="middle" font-weight="bold">STORE를 LOAD의 두 HP 포트로: 세 구조</text>
+<rect x="16" y="50" width="372" height="496" rx="8" fill="#fafafa" stroke="#bbbbbb" stroke-width="1.2"/>
+<text x="202.0" y="76" font-size="16" fill="#333333" text-anchor="middle" font-weight="bold">_sp (지금까지의 기본)</text>
+<text x="202.0" y="97" font-size="12.5" fill="#888888" text-anchor="middle" font-weight="normal">store가 자기 포트 HP1을 씀</text>
+<rect x="32" y="486" width="340" height="46" rx="6" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="202.0" y="504.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">HP 포트 3개</text>
+<text x="202.0" y="521.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">LUT 70,290 · FF 95,084</text>
+<rect x="32" y="120" width="150" height="58" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="107.0" y="144.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">load</text>
+<text x="107.0" y="161.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">입력 / weight 읽기</text>
+<rect x="222" y="120" width="150" height="58" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="297.0" y="144.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">store</text>
+<text x="297.0" y="161.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">쓰기, residual 읽기</text>
+<rect x="32" y="420" width="100" height="46" rx="6" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="82.0" y="438.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">HP0</text>
+<text x="82.0" y="455.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">DDR 포트 3</text>
+<rect x="152" y="420" width="100" height="46" rx="6" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="202.0" y="438.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">HP3</text>
+<text x="202.0" y="455.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">DDR 포트 5</text>
+<rect x="272" y="420" width="100" height="46" rx="6" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="322.0" y="438.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">HP1</text>
+<text x="322.0" y="455.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">DDR 포트 4</text>
+<rect x="32" y="280" width="100" height="76" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="82.0" y="298.73749999999995" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="bold">axi_smc0</text>
+<text x="82.0" y="314.26249999999993" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">입력 4</text>
+<text x="82.0" y="329.78749999999997" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">(fetch, compute 2,</text>
+<text x="82.0" y="345.31249999999994" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">load)</text>
+<rect x="152" y="280" width="100" height="76" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="202.0" y="306.5" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="bold">axi_smc1</text>
+<text x="202.0" y="322.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">입력 1</text>
+<text x="202.0" y="337.55" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">(load)</text>
+<rect x="272" y="280" width="100" height="76" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="322.0" y="306.5" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="bold">axi_smc2</text>
+<text x="322.0" y="322.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">입력 1</text>
+<text x="322.0" y="337.55" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">(store)</text>
+<polyline points="82,178 82,280" fill="none" stroke="#2f5f98" stroke-width="1.8" marker-end="url(#ab)"/>
+<polyline points="146,178 202,280" fill="none" stroke="#2f5f98" stroke-width="1.8" marker-end="url(#ab)"/>
+<polyline points="322,178 322,280" fill="none" stroke="#3c8a35" stroke-width="1.8" marker-start="url(#ag)" marker-end="url(#ag)"/>
+<polyline points="82,356 82,420" fill="none" stroke="#333333" stroke-width="1.8" marker-end="url(#ak)"/>
+<polyline points="202,356 202,420" fill="none" stroke="#333333" stroke-width="1.8" marker-end="url(#ak)"/>
+<polyline points="322,356 322,420" fill="none" stroke="#333333" stroke-width="1.8" marker-end="url(#ak)"/>
+<text x="106" y="235" font-size="12" fill="#2f5f98" text-anchor="middle" font-weight="normal">읽기</text>
+<text x="348" y="235" font-size="12" fill="#3c8a35" text-anchor="middle" font-weight="normal">쓰기</text>
+<text x="296" y="235" font-size="12" fill="#3c8a35" text-anchor="middle" font-weight="normal">읽기</text>
+<rect x="404" y="50" width="372" height="496" rx="8" fill="#fafafa" stroke="#bbbbbb" stroke-width="1.2"/>
+<text x="590.0" y="76" font-size="16" fill="#333333" text-anchor="middle" font-weight="bold">A: _st03 (STALT=1)</text>
+<text x="590.0" y="97" font-size="12.5" fill="#888888" text-anchor="middle" font-weight="normal">store가 SmartConnect 입력을 둘 더 가짐</text>
+<rect x="420" y="486" width="340" height="46" rx="6" fill="#fbe9e7" stroke="#c0392b" stroke-width="1.6"/>
+<text x="590.0" y="504.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">HP 포트 2개</text>
+<text x="590.0" y="521.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">LUT 76,776 (+6,486) · FF 103,712 (+8,628)</text>
+<rect x="420" y="120" width="150" height="58" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="495.0" y="144.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">load</text>
+<text x="495.0" y="161.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">입력 / weight 읽기</text>
+<rect x="610" y="120" width="150" height="58" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="685.0" y="144.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">store</text>
+<text x="685.0" y="161.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">쓰기, residual 읽기</text>
+<rect x="420" y="420" width="100" height="46" rx="6" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="470.0" y="438.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">HP0</text>
+<text x="470.0" y="455.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">DDR 포트 3</text>
+<rect x="540" y="420" width="100" height="46" rx="6" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="590.0" y="438.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">HP3</text>
+<text x="590.0" y="455.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">DDR 포트 5</text>
+<rect x="660" y="420" width="100" height="46" rx="6" fill="#ffffff" stroke="#333333" stroke-width="1.6" stroke-dasharray="6,4"/>
+<text x="710.0" y="438.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">HP1</text>
+<text x="710.0" y="455.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">안 씀</text>
+<rect x="610" y="196" width="150" height="40" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="685.0" y="212.26250000000002" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="bold">store_dma_altx</text>
+<text x="685.0" y="227.78750000000002" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">burst마다 번갈아</text>
+<polyline points="685,178 685,196" fill="none" stroke="#3c8a35" stroke-width="1.8" marker-end="url(#ag)"/>
+<rect x="420" y="280" width="100" height="76" rx="6" fill="#fbe9e7" stroke="#c0392b" stroke-width="1.6"/>
+<text x="470.0" y="306.5" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="bold">axi_smc0</text>
+<text x="470.0" y="322.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">입력 5</text>
+<text x="470.0" y="337.55" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">(+ store)</text>
+<rect x="540" y="280" width="100" height="76" rx="6" fill="#fbe9e7" stroke="#c0392b" stroke-width="1.6"/>
+<text x="590.0" y="306.5" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="bold">axi_smc1</text>
+<text x="590.0" y="322.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">입력 2</text>
+<text x="590.0" y="337.55" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">(+ store)</text>
+<polyline points="454,178 454,280" fill="none" stroke="#2f5f98" stroke-width="1.8" marker-end="url(#ab)"/>
+<polyline points="534,178 574,280" fill="none" stroke="#2f5f98" stroke-width="1.8" marker-end="url(#ab)"/>
+<polyline points="634,236 494,280" fill="none" stroke="#3c8a35" stroke-width="1.8" marker-start="url(#ag)" marker-end="url(#ag)"/>
+<polyline points="674,236 616,280" fill="none" stroke="#3c8a35" stroke-width="1.8" marker-start="url(#ag)" marker-end="url(#ag)"/>
+<polyline points="470,356 470,420" fill="none" stroke="#333333" stroke-width="1.8" marker-end="url(#ak)"/>
+<polyline points="590,356 590,420" fill="none" stroke="#333333" stroke-width="1.8" marker-end="url(#ak)"/>
+<text x="704" y="300" font-size="12" fill="#c0392b" text-anchor="middle" font-weight="normal">입력 하나에</text>
+<text x="704" y="318" font-size="12" fill="#c0392b" text-anchor="middle" font-weight="normal">LUT 약 2,000</text>
+<text x="704" y="336" font-size="12" fill="#c0392b" text-anchor="middle" font-weight="normal">FF 약 2,300</text>
+<rect x="792" y="50" width="372" height="496" rx="8" fill="#fafafa" stroke="#bbbbbb" stroke-width="1.2"/>
+<text x="978.0" y="76" font-size="16" fill="#333333" text-anchor="middle" font-weight="bold">mux판: _st03j (STALT=2, 새 기본)</text>
+<text x="978.0" y="97" font-size="12.5" fill="#888888" text-anchor="middle" font-weight="normal">store가 load의 SmartConnect 입력을 같이 씀</text>
+<rect x="808" y="486" width="340" height="46" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="978.0" y="504.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">HP 포트 2개</text>
+<text x="978.0" y="521.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">LUT 69,694 (−596) · FF 94,348 (−736)</text>
+<rect x="808" y="120" width="150" height="58" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="883.0" y="144.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">load</text>
+<text x="883.0" y="161.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">입력 / weight 읽기</text>
+<rect x="998" y="120" width="150" height="58" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="1073.0" y="144.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">store</text>
+<text x="1073.0" y="161.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">쓰기, residual 읽기</text>
+<rect x="808" y="420" width="100" height="46" rx="6" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="858.0" y="438.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">HP0</text>
+<text x="858.0" y="455.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">DDR 포트 3</text>
+<rect x="928" y="420" width="100" height="46" rx="6" fill="#f2f2f2" stroke="#888888" stroke-width="1.6"/>
+<text x="978.0" y="438.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">HP3</text>
+<text x="978.0" y="455.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">DDR 포트 5</text>
+<rect x="1048" y="420" width="100" height="46" rx="6" fill="#ffffff" stroke="#333333" stroke-width="1.6" stroke-dasharray="6,4"/>
+<text x="1098.0" y="438.9375" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="bold">HP1</text>
+<text x="1098.0" y="455.8125" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">안 씀</text>
+<rect x="998" y="190" width="150" height="30" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="1073.0" y="209.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="bold">store_dma_altx</text>
+<polyline points="1073,178 1073,190" fill="none" stroke="#3c8a35" stroke-width="1.8" marker-end="url(#ag)"/>
+<rect x="808" y="232" width="100" height="34" rx="6" fill="#f1eaf8" stroke="#6d4596" stroke-width="1.6"/>
+<text x="858.0" y="253.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="bold">sda_rjoin j0</text>
+<rect x="928" y="232" width="100" height="34" rx="6" fill="#f1eaf8" stroke="#6d4596" stroke-width="1.6"/>
+<text x="978.0" y="253.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="bold">sda_rjoin j1</text>
+<polyline points="842,178 842,232" fill="none" stroke="#2f5f98" stroke-width="1.8" marker-end="url(#ab)"/>
+<polyline points="922,178 962,232" fill="none" stroke="#2f5f98" stroke-width="1.8" marker-end="url(#ab)"/>
+<polyline points="998,205 908,240" fill="none" stroke="#3c8a35" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#ag)"/>
+<polyline points="1032,220 1012,232" fill="none" stroke="#3c8a35" stroke-width="1.8" stroke-dasharray="6,4" marker-end="url(#ag)"/>
+<rect x="808" y="290" width="100" height="66" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="858.0" y="311.5" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="bold">axi_smc0</text>
+<text x="858.0" y="327.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">입력 4</text>
+<text x="858.0" y="342.55" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">(그대로)</text>
+<rect x="928" y="290" width="100" height="66" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="978.0" y="311.5" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="bold">axi_smc1</text>
+<text x="978.0" y="327.025" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">입력 1</text>
+<text x="978.0" y="342.55" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">(그대로)</text>
+<polyline points="858,266 858,290" fill="none" stroke="#6d4596" stroke-width="1.8" marker-start="url(#ap)" marker-end="url(#ap)"/>
+<polyline points="978,266 978,290" fill="none" stroke="#6d4596" stroke-width="1.8" marker-start="url(#ap)" marker-end="url(#ap)"/>
+<polyline points="858,356 858,420" fill="none" stroke="#333333" stroke-width="1.8" marker-end="url(#ak)"/>
+<polyline points="978,356 978,420" fill="none" stroke="#333333" stroke-width="1.8" marker-end="url(#ak)"/>
+<text x="1092" y="262" font-size="12" fill="#3c8a35" text-anchor="middle" font-weight="normal">store의 쓰기는</text>
+<text x="1092" y="280" font-size="12" fill="#3c8a35" text-anchor="middle" font-weight="normal">mux 없이 그대로,</text>
+<text x="1092" y="298" font-size="12" fill="#6d4596" text-anchor="middle" font-weight="normal">읽기만 2 → 1</text>
+<text x="1092" y="336" font-size="12" fill="#888888" text-anchor="middle" font-weight="normal">axi_smc2 없음</text>
+</svg>

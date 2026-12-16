@@ -10,6 +10,8 @@ MobileNetV2 / MobileNetV2Tf 0.658, DeiT 2.182(`run_prof.sh`가 찍는 값).
 
 <style>table, th, td { border: 1px solid #999; border-collapse: collapse; }</style>
 
+> **지금 single 기본 판**은 `_st03j`(403.1 / 579.4 MHz, HP 포트 2개)다. 그 판의 6개 모델 처리량(Resnet50Tv 9.73, Resnet18 4.11, MobileNetV2Tf 4.44, MobileNetV2 4.44, VGG16 1.88, DeiT 66.6 ms)과 판별 변화 표는 [resnet50_optimization.md](resnet50_optimization.md) §5.34, §5.36에 있다. 아래 §0은 12-04 / 05의 판들이다.
+
 ## 0. 지금 판별 시간 (2026-12-04 / 05, ubuntu2)
 
 **조건**

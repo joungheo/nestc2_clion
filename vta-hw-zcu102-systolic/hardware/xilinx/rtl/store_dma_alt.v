@@ -83,10 +83,26 @@ module store_dma_altx #(
   reg [31:0] wsel; reg [5:0] ws_wp, ws_rp;          // 32 bursts (<= MAX_OUT + 15 descriptors are between AW and wlast)
   wire [5:0] ws_cnt = ws_wp - ws_rp;
   wire ws_room = ws_cnt < 6'd32 && bs_cnt < 7'd64;
-  assign awaddr0 = c_awaddr; assign awaddr1 = c_awaddr; assign awlen0 = c_awlen; assign awlen1 = c_awlen;
-  assign awvalid0 = c_awvalid && ws_room && !aw_sel;
-  assign awvalid1 = c_awvalid && ws_room && aw_sel;
-  assign c_awready = ws_room && (aw_sel ? awready1 : awready0);
+  //assign awaddr0 = c_awaddr; assign awaddr1 = c_awaddr; assign awlen0 = c_awlen; assign awlen1 = c_awlen;
+  //assign awvalid0 = c_awvalid && ws_room && !aw_sel;
+  //assign awvalid1 = c_awvalid && ws_room && aw_sel;
+  //assign c_awready = ws_room && (aw_sel ? awready1 : awready0);
+  // #### JO changed (2026-12-16, STALT=2): a holding register per port, so the core's AW handshake does not see the port's
+  // awready in the same cycle (the port's SmartConnect input may lie far from the core: -0.47 ns at 403 MHz). A port's W
+  // beats can now reach it a cycle before their AW (AXI4 allows it).
+  reg [31:0] h_addr0, h_addr1; reg [7:0] h_len0, h_len1; reg h_v0, h_v1;
+  assign awaddr0 = h_addr0; assign awaddr1 = h_addr1; assign awlen0 = h_len0; assign awlen1 = h_len1;
+  assign awvalid0 = h_v0; assign awvalid1 = h_v1;
+  assign c_awready = ws_room && !(aw_sel ? h_v1 : h_v0);
+  always @(posedge clk) begin
+    if (c_awvalid && c_awready && !aw_sel) begin h_addr0 <= c_awaddr; h_len0 <= c_awlen; end
+    if (c_awvalid && c_awready && aw_sel) begin h_addr1 <= c_awaddr; h_len1 <= c_awlen; end
+    if (!rstn) begin h_v0 <= 1'b0; h_v1 <= 1'b0; end
+    else begin
+      if (c_awvalid && c_awready && !aw_sel) h_v0 <= 1'b1; else if (awready0) h_v0 <= 1'b0;
+      if (c_awvalid && c_awready && aw_sel) h_v1 <= 1'b1; else if (awready1) h_v1 <= 1'b0;
+    end
+  end
   // ---------------------------------------------------------------- W
   wire w_sel = wsel[ws_rp[4:0]];
   wire [1:0] wf_ready, wf_valid; wire [128:0] wf_out [0:1];
@@ -224,4 +240,67 @@ module store_dma_alt #(
     .araddr0(araddr0), .araddr1(araddr1), .arlen0(arlen0), .arlen1(arlen1), .arvalid0(arvalid0), .arvalid1(arvalid1),
     .arready0(arready0), .arready1(arready1), .rdata0(rdata0), .rdata1(rdata1), .rlast0(rlast0), .rlast1(rlast1),
     .rvalid0(rvalid0), .rvalid1(rvalid1), .rready0(rready0), .rready1(rready1));
+endmodule
+
+// #### JO added (2026-12-16, docs/resnet50_optimization.md §5.34, Makefile STALT=2, "_st03j"): the read channels of two masters
+// joined into one AXI read channel, so the store's port shares the load's SmartConnect input instead of getting one of its
+// own (an input costs about 2,000 LUT / 2,300 FF there). a = the load's port, b = the store's port (its residual reads); the
+// store's write channels go to the SmartConnect input as they are (the load does not write).
+//   AR: one registered stage; a and b take turns when both ask; the master of each burst is noted in a ring (sel)
+//   R:  the bursts come back in AR order (one ID): the ring's head says whose burst it is, popped at rlast
+module sda_rjoin (
+  input  wire          clk,
+  input  wire          rstn,
+  input  wire [31:0]   a_araddr, b_araddr,
+  input  wire [7:0]    a_arlen, b_arlen,
+  input  wire          a_arvalid, b_arvalid,
+  output wire          a_arready, b_arready,
+  output wire [127:0]  a_rdata, b_rdata,
+  output wire          a_rlast, b_rlast,
+  output wire          a_rvalid, b_rvalid,
+  input  wire          a_rready, b_rready,
+  output reg  [31:0]   m_araddr,
+  output reg  [7:0]    m_arlen,
+  output reg           m_arvalid,
+  input  wire          m_arready,
+  input  wire [127:0]  m_rdata,
+  input  wire          m_rlast,
+  input  wire          m_rvalid,
+  output wire          m_rready
+);
+  reg [63:0] sel; reg [6:0] wp, rp;            // bursts between the grant and the head register (<= 2 x 16 in flight + stages)
+  wire [6:0] cnt = wp - rp;
+  reg room; reg prio_b; reg hv, hs;
+  //wire free = !m_arvalid && room;
+  //wire ga = free && a_arvalid && (!b_arvalid || !prio_b);
+  //wire gb = free && b_arvalid && !ga;
+  //assign a_arready = ga; assign b_arready = gb;
+  // a holding register per master: its arready is a register (no path from one master to the other or to the port in a cycle)
+  reg [31:0] ah_addr, bh_addr; reg [7:0] ah_len, bh_len; reg ah_v, bh_v;
+  assign a_arready = !ah_v; assign b_arready = !bh_v;
+  wire free = !m_arvalid && room;
+  wire ga = free && ah_v && (!bh_v || !prio_b);
+  wire gb = free && bh_v && !ga;
+  wire pop = m_rvalid && m_rready && m_rlast;
+  wire hload = (!hv || pop) && (wp != rp);
+  assign a_rdata = m_rdata; assign b_rdata = m_rdata; assign a_rlast = m_rlast; assign b_rlast = m_rlast;
+  assign a_rvalid = m_rvalid && hv && !hs;
+  assign b_rvalid = m_rvalid && hv && hs;
+  assign m_rready = hv && (hs ? b_rready : a_rready);
+  always @(posedge clk) begin
+    if (ga) begin m_araddr <= ah_addr; m_arlen <= ah_len; end
+    else if (gb) begin m_araddr <= bh_addr; m_arlen <= bh_len; end
+    if (a_arvalid && !ah_v) begin ah_addr <= a_araddr; ah_len <= a_arlen; end
+    if (b_arvalid && !bh_v) begin bh_addr <= b_araddr; bh_len <= b_arlen; end
+    if (!rstn) begin m_arvalid <= 1'b0; wp <= 0; rp <= 0; room <= 1'b0; prio_b <= 1'b0; hv <= 1'b0; hs <= 1'b0; ah_v <= 1'b0; bh_v <= 1'b0; end
+    else begin
+      if (a_arvalid && !ah_v) ah_v <= 1'b1; else if (ga) ah_v <= 1'b0;
+      if (b_arvalid && !bh_v) bh_v <= 1'b1; else if (gb) bh_v <= 1'b0;
+      if (ga || gb) begin m_arvalid <= 1'b1; sel[wp[5:0]] <= gb; wp <= wp + 1'b1; prio_b <= ga; end
+      else if (m_arready) m_arvalid <= 1'b0;
+      if (pop) hv <= 1'b0;
+      if (hload) begin hs <= sel[rp[5:0]]; hv <= 1'b1; rp <= rp + 1'b1; end
+      room <= cnt < 7'd60;
+    end
+  end
 endmodule

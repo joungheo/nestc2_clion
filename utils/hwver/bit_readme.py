@@ -29,6 +29,9 @@ PIECES = [
     (r'dma2', lambda m: 'RTL load + store DMA (`DMA=2`)'),
     (r'w2i', lambda m: 'wgt와 inp LOAD를 HP 포트 2개로 (`LOAD2P=1 INP2P=1`, HP0 + HP3, inp는 burst마다 번갈아; docs/resnet50_optimization.md §5.10)'),
     (r'w2', lambda m: 'wgt LOAD를 HP 포트 2개로 (`LOAD2P=1`, HP0 + HP3; docs/evta_gemm_2clk.md §9)'),
+    #### JO added (2026-12-16): st03 / st03j
+    (r'st03j', lambda m: 'STORE를 load의 두 HP 포트로, load의 SmartConnect 입력을 같이 씀 (`STALT=2`: `store_dma_altx` burst마다 HP0 / HP3 번갈아 + `sda_rjoin` 읽기 2 -> 1, HP1과 axi_smc2 없음; docs/resnet50_optimization.md §5.34)'),
+    (r'st03', lambda m: 'STORE를 load의 두 HP 포트로, SmartConnect 입력은 따로 (`STALT=1`: `store_dma_altx`; docs/resnet50_optimization.md §5.33)'),
     (r'st1', lambda m: 'STORE를 자기 HP 포트로 (`STHP1=1`, axi_smc2 -> HP1 = DDR 포트 4; docs/resnet50_optimization.md §5.10)'),
     (r'sr', lambda m: 'STORE가 residual을 읽어 더함 (`STRES=1`, store_dma RES: HP1 read 채널, byte마다 shift / round / clip; vtalib `evtaStoreRes`, `EVTA_STORE_RES`: residual conv의 inp LOAD와 단위 행렬 GEMM을 없앰; docs/resnet50_optimization.md §5.13)'),
     (r'sp', lambda m: 'STORE가 conv tile을 읽어 max pool (`SPOOL=1`, store_dma POOL: 3 x 3 / 2 · 2 x 2 / 2, 가로 max 3 + 줄 버퍼 64 entry로 세로 max; vtalib `evtaStorePool`, `EVTA_STORE_POOL`: conv + pool의 ALU MAX 패스와 pool 영역 reset을 없앰; docs/resnet50_optimization.md §5.22)'),

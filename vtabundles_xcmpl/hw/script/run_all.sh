@@ -42,7 +42,11 @@ BIN=${BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_380mhz.bin}
 #SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st1_sr_392mhz_g564_bn_k2_o2pkh_grqa_rq.bin}
 #### JO changed (2026-12-13, §5.22): + the max pool in the store (SPOOL, "_sp"; vtalib EVTA_STORE_POOL), placed incrementally from _bf:
 #### 403.1 / 579.4 MHz, same bytes; Resnet50Tv 11.11 -> 10.45, Resnet18 5.00 -> 4.42, MobileNetV2Tf 5.04 -> 4.95 ms (throughput)
-SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st1_sr_sp_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin}
+#SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st1_sr_sp_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin}
+#### JO changed (2026-12-16, §5.34): the store writes through the load's two HP ports (STALT=2, "_st03j": store_dma_altx + sda_rjoin, no HP1,
+#### no SmartConnect of its own): 403.1 / 579.4 MHz, same bytes, LUT 70,290 -> 69,694; Resnet50Tv 9.78 -> 9.73, MobileNetV2Tf 4.55 -> 4.44 ms
+#### (needs the vtalib-systolic of 2026-12-16 for the write QoS of HP0; an older one runs, 9.79 ms)
+SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin}
 export OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}
 #### JO added (2026-11-10): -t <threads> = OMP_NUM_THREADS; other options (-s ...) belong to run_prof.sh; a Dir that is not a
 #### run line stops before any run (it ran nothing and said nothing) and names the run lines that match it ignoring case
