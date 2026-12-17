@@ -219,6 +219,18 @@ endif()
 #add_bundle_if_present(Resnet50TvTest vtaTvResnet50Bundle caffe2_resnet50Main.cpp resnet50.cpp)
 add_bundle_if_present(Resnet50TvTest vtaTvResnet50Bundle ${R50_MAIN} resnet50.cpp)
 add_bundle_if_present(MobileNetV2TfTest vtaMobileNetV2TfBundle mobilenetv2Main.cpp mobilenetv2.cpp)
+#### JO added (2026-12-17, docs/evta_model_zoo.md): torchvision models made like Resnet50TvTest (gen_tvzoo_bundle.sh; the bundle is
+#### named resnet50, the mains are Resnet50TvTest's): <Name> -> hw/Tv<Name>Test, vtaTv<Name>Bundle and vtaTv<Name>Eval
+#### Tf<Name>: TF-slim checkpoints (export_tfslim_model.py)
+foreach(z TvInceptionV3 TvResnet101 TvResnet152 TvVgg16 TvSqueezenet11 TvGooglenet TfResnet101 TfResnet152 TfVgg16 TfInceptionV1)
+  add_bundle_if_present(${z}Test vta${z}Bundle ${R50_MAIN} resnet50.cpp)
+  add_bundle_if_present(${z}Test vta${z}Eval resnet50EvalMain.cpp resnet50.cpp)
+  foreach(t vta${z}Bundle vta${z}Eval)
+    if(TARGET ${t})
+      target_link_libraries(${t} pthread)
+    endif()
+  endforeach()
+endforeach()
 add_bundle_if_present(MobileNetV2ValTest vtaMobileNetV2ValBundle mobilenetv2Main.cpp mobilenetv2.cpp)
 #### JO added (2026-11-27): option ablations of MobileNetV2Tf (ablation_mnv2.sh): every hw dir AblMnv2_<tag> is one bundle
 #### made with other model-compiler options, built as vtaAblMnv2_<tag>Bundle with the generic main

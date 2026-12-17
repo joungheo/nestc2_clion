@@ -10,3 +10,9 @@ Vgg16Cifar10Test     /home/xilinx/JO/cifar10_png           prep_cifar10.py (CIFA
 Resnet50TvTest       /home/xilinx/JO/imagenet_val_tv224    prep_imagenet_val.py tv (ILSVRC2012 val, 50,000; torchvision preprocessing)
 MobileNetV2TfTest    /home/xilinx/JO/imagenet_val_tf224    prep_imagenet_val.py tf (ILSVRC2012 val, 50,000; TF-slim preprocessing)
 MobileNetV2ValTest   /home/xilinx/JO/imagenet_val_tf224    prep_imagenet_val.py tf
+#### JO added (2026-12-17): torchvision models of docs/evta_model_zoo.md (gen_tvzoo_bundle.sh): ImageNet val, torchvision preprocessing
+TvResnet101Test      /home/xilinx/JO/imagenet_val_tv224    prep_imagenet_val.py tv
+TvResnet152Test      /home/xilinx/JO/imagenet_val_tv224    prep_imagenet_val.py tv
+TvVgg16Test          /home/xilinx/JO/imagenet_val_tv224    prep_imagenet_val.py tv
+TvSqueezenet11Test   /home/xilinx/JO/imagenet_val_tv224    prep_imagenet_val.py tv
+TvGooglenetTest      /home/xilinx/JO/imagenet_val_tv224    prep_imagenet_val.py tv

@@ -32,6 +32,7 @@
 #include "llvm/Support/CommandLine.h"
 
 #include <cstring>
+#include <map>
 #include <set>
 #include <unordered_set>
 
@@ -52,6 +53,12 @@ static llvm::cl::opt<bool> vtaPadChannels(
 //#### constant right-hand side K x N and K, N multiples of 16 becomes a 1 x 1 conv (matMulToConv) over its M rows laid
 //#### out as an H x W image (H * W = M, W the largest divisor <= sqrt(M)), so it runs on the EVTA; the others run on
 //#### the CPU in int8 (VTASave nestc_cpu::matmulI8)
+//#### JO added (2026-12-17): see padChannelsTo16
+static llvm::cl::opt<bool> vtaPadTailChannels(
+    "vta-pad-tail-channels",
+    llvm::cl::desc("Zero-pad a conv's output channels to a multiple of 16 and slice them off after its relu / pools"),
+    llvm::cl::init(true));
+
 static llvm::cl::opt<bool> vtaMatMulConv(
     "vta-matmul-conv",
     llvm::cl::desc("Quantize MatMul to int8 and run a MatMul with a constant right-hand side as an EVTA 1x1 conv"),
@@ -730,15 +737,39 @@ static bool padChannelsTo16(Function *F) {
       }
     }
   }
-  if (S.empty())
+  //#### JO added (2026-12-17, docs/evta_model_zoo.md, -vta-pad-tail-channels): a conv whose output channels are not a
+  //#### multiple of 16 and whose users cannot be widened (SqueezeNet's 512 -> 1000 classifier conv ran on the CPU, 381 ms):
+  //#### zero filters up to the next multiple of 16, the extra channels carried through the single-user relu / pools after
+  //#### it (per-channel ops) and cut off by a Slice there. T: such convs, with the Slice made below.
+  std::unordered_set<Node *> T;
+  if (vtaPadTailChannels)
+    for (auto &N : F->getNodes()) {
+      auto *CN = dyn_cast<ConvolutionNode>(&N);
+      if (!CN || S.count(CN) || !isWidenableConv(CN) || CN->getResult().dims().size() != 4 ||
+          CN->getResult().dims()[3] % 16 == 0 || CN->getResult().dims()[3] < 16)
+        continue;
+      // a conv over a 1 x 1 input runs as the EVTA fc with any number of outputs (VTASave saveEvtaConvAsFc)
+      if (CN->getInput().dims()[1] * CN->getInput().dims()[2] == 1)
+        continue;
+      T.insert(CN);
+    }
+  //if (S.empty())
+  if (S.empty() && T.empty())
     return false;
 
   auto *M = F->getParent();
+  std::vector<ConvolutionNode *> tails;
+  std::map<const Node *, dim_t> tailOrig;
   for (auto &N : F->getNodes()) {
     auto *CN = dyn_cast<ConvolutionNode>(&N);
     if (!CN)
       continue;
-    const bool in = S.count(CN->getInput().getNode()), out = S.count(CN);
+    //const bool in = S.count(CN->getInput().getNode()), out = S.count(CN);
+    const bool in = S.count(CN->getInput().getNode()), out = S.count(CN) || T.count(CN);
+    if (T.count(CN)) {
+      tails.push_back(CN);
+      tailOrig[CN] = CN->getResult().dims()[3];
+    }
     if (!in && !out)
       continue;
     auto *filter = llvm::cast<Constant>(CN->getFilter());
@@ -773,6 +804,45 @@ static bool padChannelsTo16(Function *F) {
         A->getResult().setType(
             M->uniqueTypeWithNewShape(A->getResult().getType(), {rd[0], rd[1], rd[2], pad16(rd[3])}));
       }
+  //#### JO added (2026-12-17): the tail convs' Slice (their result type is widened above)
+  for (auto *CN : tails) {
+    NodeValue v = CN->getResult();
+    const dim_t KN = v.dims()[3];
+    for (;;) {
+      if (v.getNode()->getNumUsers() != 1)
+        break;
+      Node *u = (*v.getNode()->getUsers().begin()).getUser();
+      NodeValue nv;
+      if (auto *R = dyn_cast<ReluNode>(u))
+        nv = R->getResult();
+      else if (auto *P = dyn_cast<AvgPoolNode>(u))
+        nv = P->getResult();
+      else if (auto *P = dyn_cast<MaxPoolNode>(u))
+        nv = P->getResult();
+      else
+        break;
+      if (nv.dims().size() != 4)
+        break;
+      auto rd = nv.dims();
+      nv.setType(M->uniqueTypeWithNewShape(nv.getType(), {rd[0], rd[1], rd[2], KN}));
+      v = nv;
+    }
+    auto rd = v.dims();
+    const dim_t C0 = tailOrig[CN];
+    auto *SL = F->createSlice(CN->getName().str() + "_unpad16", v, {0, 0, 0, 0}, {rd[0], rd[1], rd[2], C0});
+    // not replaceAllUsesOfWith: it gives the replacement the replaced value's type (the 16-padded shape)
+    v.typeUnsafeReplaceAllUsesOfWith(SL->getResult());
+    SL->setNthInput(SliceNode::InputIdx, v);
+    if (getenv("VTA_PAD_TAIL_LOG")) {
+      fprintf(stderr, "pad-tail: %s -> slice after %s (%s), %u -> %u channels; slice users:", CN->getName().str().c_str(),
+              v.getNode()->getName().str().c_str(), v.getNode()->getKindName(), (unsigned)KN, (unsigned)C0);
+      for (auto &U : SL->getUsers())
+        fprintf(stderr, " %s(%s in C %u out C %u)", U.getUser()->getName().str().c_str(), U.getUser()->getKindName(),
+                (unsigned)U.getUser()->getNthInput(0).dims().back(), (unsigned)U.getUser()->getNthResult(0).dims().back());
+      fprintf(stderr, " ; slice in C %u out C %u", (unsigned)SL->getInput().dims().back(), (unsigned)SL->getResult().dims().back());
+      fprintf(stderr, "\n");
+    }
+  }
   return true;
 }
 

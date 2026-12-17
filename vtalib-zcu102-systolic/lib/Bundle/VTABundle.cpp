@@ -645,6 +645,19 @@ struct ConvEpi {
 };
 #define RES_MAX_SHL 6
 #define RES_WGT_ENTRY 1023  // last entry of WGT_MEM_ENTRY (1024) in conv_kernel
+//#### JO added (2026-12-17): EVTA_WGT_CAP=<entries> (64..1024, default 1024): conv_kernel and the EVTA fc use only that many
+//#### entries of each wgt half, to measure on today's bitstream what a smaller weight buffer costs (512 = half the BRAMs,
+//#### docs/evta_resource_shrink.md). The upper half stays at + WGT_HALF_OFF and the identity entries stay at RES_WGT_ENTRY
+//#### (the hardware is unchanged); the fit checks use the entry a smaller buffer would have (cap - 1).
+#define WGT_HALF_OFF 1024
+static uint32_t evtaWgtCap() {
+  static const uint32_t c = [] {
+    const char *e = getenv("EVTA_WGT_CAP");
+    const int v = e ? atoi(e) : 1024;
+    return (uint32_t)(v >= 64 && v <= 1024 ? v : 1024);
+  }();
+  return c;
+}
 #define RES_ZERO_WGT (RES_MAX_SHL + 1)   //#### JO added (2026-12-11): the identity buffer's zero entry
 // alu_opcode as the alu_* functions above use them (hw_spec.h VTA_ALU_OPCODE_*)
 #define RES_ALU_MIN 0
@@ -1861,7 +1874,10 @@ void conv_kernel(uint32_t sizeOutTileH,
 
   uint32_t ACC_MEM_ENTRY = 2048;
   uint32_t INP_MEM_ENTRY = 2048;
-  uint32_t WGT_MEM_ENTRY = 1024;
+  //uint32_t WGT_MEM_ENTRY = 1024;
+  //#### JO changed (2026-12-17): EVTA_WGT_CAP (see evtaWgtCap); RES_CHK = the identity entry of a buffer of that size
+  uint32_t WGT_MEM_ENTRY = evtaWgtCap();
+  const uint32_t RES_CHK = WGT_MEM_ENTRY - 1;
 
   //#### JO changed (2026-11-05): a thread's half of acc holds the tile padded to the minimum (padT) x nFilterinLoop entries
   //#### and the nFilterinLoop bias entries after them (not with the bias reset: the reset of thread 1 rewrites those rows) (was: the tile before the padding, no
@@ -2080,7 +2096,7 @@ void conv_kernel(uint32_t sizeOutTileH,
   const bool wgtAllFits = KH == 1 && KW == 1 && cBlocks > 1 && nWR * cBlocks <= wgtThread;   //#### JO: nWR (2026-12-08)
   const bool canUp = res && res->add && !dw && !pool && INP_BUFF_DEPTH >= 2 * INP_MEM_ENTRY &&
                      lastWgt + (wgtAllFits && evtaConvBurst() ? nWR * cBlocks : KH * KW * nWR) <=   //#### JO: nWR (2026-12-08)
-                         RES_WGT_ENTRY;
+                         RES_CHK;   //#### JO: was RES_WGT_ENTRY (2026-12-17, EVTA_WGT_CAP)
   const bool ahead = gAhead.on && !(res && res->add && !canUp);
   const bool resAhead = ahead && res && res->add;
   static const bool aheadLog = getenv("EVTA_AHEAD_LOG") && atoi(getenv("EVTA_AHEAD_LOG"));
@@ -2366,7 +2382,7 @@ void conv_kernel(uint32_t sizeOutTileH,
     //#### JO changed (2026-11-26): also with the residual LOADed after the GEMMs (not resUp: the multi-EVTA inp has no
     //#### upper entries) when the last thread's weights end below the identity entry RES_WGT_ENTRY (MobileNetV2 7x7
     //#### 960 -> 160 on multi4: 512 + 5 x 60 <= 1023; the residual goes into inp after the tile's GEMMs as before)
-    const bool resLowOk = !(res && res->add) || resUp || (wgtFitEnv && lastWgt + nWR * cBlocks <= RES_WGT_ENTRY);   //#### JO: nWR (2026-12-08)
+    const bool resLowOk = !(res && res->add) || resUp || (wgtFitEnv && lastWgt + nWR * cBlocks <= RES_CHK);   //#### JO: nWR (2026-12-08)
     //const bool wgtAll = evtaConvBurst() && wgtAllFits && !dw && resLowOk && !pool;
     bool wgtAll = evtaConvBurst() && wgtAllFits && !dw && resLowOk && !pool;   //#### JO: not const (wgtAlt, 2026-12-12)
     //#### JO added (2026-11-30, EVTA_WGT_CHUNK, docs/evta_runsim.md): a 1x1 conv that cannot take all its weights at once
@@ -2380,7 +2396,7 @@ void conv_kernel(uint32_t sizeOutTileH,
     if (wgtChunkEnv && evtaConvBurst() && !wgtAll && KH == 1 && KW == 1 && cBlocks > 1 && !dw && !pool)
       for (uint32_t q = cBlocks; q > 1; q--)
         if (cBlocks % q == 0 && nWR * q <= wgtThread &&   //#### JO: nWR (2026-12-08)
-            (!(res && res->add) || resUp || lastWgt + nWR * q <= RES_WGT_ENTRY)) {
+            (!(res && res->add) || resUp || lastWgt + nWR * q <= RES_CHK)) {
           wgtQ = q;
           break;
         }
@@ -2420,7 +2436,7 @@ void conv_kernel(uint32_t sizeOutTileH,
     //#### JO changed (2026-12-11): also with a fused max pool (EVTA_POOL_PAIR; the pool passes do not read inp)
     const bool k2 = evtaK2() && !dw && (!pool || poolPairEnv) && cBlocks >= 2 &&
                     (wgtAll || (wgtQ > 1 && wgtQ % 2 == 0) ||
-                     (wgtQ == 1 && k2Fp <= wgtThread && (!(res && res->add) || lastWgt + k2Fp <= RES_WGT_ENTRY)));
+                     (wgtQ == 1 && k2Fp <= wgtThread && (!(res && res->add) || lastWgt + k2Fp <= RES_CHK)));
     const bool k2Each = k2 && !wgtAll && wgtQ == 1;   // the pair's weights LOADed per pair
     //#### JO added (2026-12-11): pairRes: the residual add as one paired identity GEMM step for both acc halves (gemm_res_o2): kernel f's
     //#### residual tile into inp entry (f % nP) x KS, the upper inp half (VTA_INP_HI_BIT) for f >= nP; identity / zero weights at
@@ -2429,7 +2445,7 @@ void conv_kernel(uint32_t sizeOutTileH,
     static const bool resPairEnv = !getenv("EVTA_RES_PAIR") || atoi(getenv("EVTA_RES_PAIR")) != 0;
     const uint32_t wFp = wgtAll ? nWR * cBlocks : wgtQ > 1 ? nWR * wgtQ : k2Each ? k2Fp : KH * KW * nWR;
     const bool pairRes = resPairEnv && o2m && evtaK2() && res && res->add && !res->madd && !dw &&
-                         lastWgt + wFp <= RES_WGT_ENTRY - 1;
+                         lastWgt + wFp <= RES_CHK - 1;
     //#### the inp entry of kernel f's residual (+ e entries)
     auto rAt = [&](uint32_t base, uint32_t f, uint32_t e) {
       return pairRes ? (base + (f % nP) * KS + e) | (f >= nP ? 1u << VTA_INP_HI_BIT : 0u) : base + rOff(f) + e;
@@ -2438,8 +2454,8 @@ void conv_kernel(uint32_t sizeOutTileH,
       VTALoadBuffer2D(vtaCmdH, res->idWgt, res->shlT, 1, 1, 1, 0, 0, 0, 0, RES_WGT_ENTRY, 1);
       if (pairRes) {
         VTALoadBuffer2D(vtaCmdH, res->idWgt, RES_ZERO_WGT, 1, 1, 1, 0, 0, 0, 0, RES_WGT_ENTRY - 1, 1);
-        VTALoadBuffer2D(vtaCmdH, res->idWgt, RES_ZERO_WGT, 1, 1, 1, 0, 0, 0, 0, RES_WGT_ENTRY + WGT_MEM_ENTRY, 1);
-        VTALoadBuffer2D(vtaCmdH, res->idWgt, res->shlT, 1, 1, 1, 0, 0, 0, 0, RES_WGT_ENTRY - 1 + WGT_MEM_ENTRY, 1);
+        VTALoadBuffer2D(vtaCmdH, res->idWgt, RES_ZERO_WGT, 1, 1, 1, 0, 0, 0, 0, RES_WGT_ENTRY + WGT_HALF_OFF, 1);   //#### JO: was + WGT_MEM_ENTRY (2026-12-17)
+        VTALoadBuffer2D(vtaCmdH, res->idWgt, res->shlT, 1, 1, 1, 0, 0, 0, 0, RES_WGT_ENTRY - 1 + WGT_HALF_OFF, 1);
       }
     };
     //#### JO added (2026-11-16, EVTA_LOAD_AHEAD 2): the weights LOADed by the group before stay (one filter group)
@@ -2473,7 +2489,7 @@ void conv_kernel(uint32_t sizeOutTileH,
     auto wLoad = [&](uint32_t off, uint32_t xs, uint32_t st, uint32_t wb) {
       for (uint32_t h = 0; h < (o2 ? 2u : 1u); h++)
         loadBuffer2D(vtaCmdH, vta_filter_buf, off + h * nP * st, xs, nInHalf(h), st, 0, 0, 0, 0,   //#### JO: + h nP st, stride st (2026-12-08)
-                     wb + h * WGT_MEM_ENTRY, 1);
+                     wb + h * WGT_HALF_OFF, 1);   //#### JO: was h * WGT_MEM_ENTRY (2026-12-17, EVTA_WGT_CAP)
     };
     //#### JO changed (2026-11-16): resAhead: once per run (its first group; nothing reads wgt before it)
     if (resPre ? filterIdx == 0 : resAhead && tokIn)
@@ -6807,10 +6823,15 @@ static void pushPoolMax(VTACommandHandle &cmdh, uint32_t idEVTA, const PoolMaxCo
   VTAPushALUOp(cmdh, h, &alu_poolmax, &ctx, 0);
 }
 
-static int maxpool_evta_run(int8_t *input, int8_t *output, int H, int W, int C, int K, int pad, int stride,
-                            VTACommandHandle vtaCmdH, uint32_t idEVTA) {
+//#### JO changed (2026-12-17, docs/evta_model_zoo.md, maxpool_evta2): the four pads on their own (padT / padL before,
+//#### padB / padR after: TF SAME pools pad only after, ceil-mode pools more after than before); was one pad for all
+//static int maxpool_evta_run(int8_t *input, int8_t *output, int H, int W, int C, int K, int pad, int stride,
+//                            VTACommandHandle vtaCmdH, uint32_t idEVTA) {
+static int maxpool_evta_run(int8_t *input, int8_t *output, int H, int W, int C, int K, int padT, int padL, int padB,
+                            int padR, int stride, VTACommandHandle vtaCmdH, uint32_t idEVTA) {
   const uint32_t ACC_HALF = 2048 / 2, INP_HALF = 2048 / 2;  // as conv_kernel (ACC_MEM_ENTRY, INP_MEM_ENTRY)
-  const int OH = (H + 2 * pad - K) / stride + 1, OW = (W + 2 * pad - K) / stride + 1;
+  //const int OH = (H + 2 * pad - K) / stride + 1, OW = (W + 2 * pad - K) / stride + 1;
+  const int OH = (H + padT + padB - K) / stride + 1, OW = (W + padL + padR - K) / stride + 1;
   // the largest tile (full rows first) whose input window and output fit one half of acc (and of inp)
   int ow = OW, oh = 0;
   for (; ow > 0; ow--) {
@@ -6841,7 +6862,8 @@ static int maxpool_evta_run(int8_t *input, int8_t *output, int H, int W, int C, 
     for (size_t t = 0; t < n; t++) {
       const Tile &T = tiles[g + t];
       int iw = (T.ow - 1) * stride + K, ih = (T.oh - 1) * stride + K;
-      int y0 = T.oy * stride - pad, x0 = T.ox * stride - pad;
+      //int y0 = T.oy * stride - pad, x0 = T.ox * stride - pad;
+      int y0 = T.oy * stride - padT, x0 = T.ox * stride - padL;
       int yb = std::max(0, -y0), xb = std::max(0, -x0);
       int ys = std::min(H, y0 + ih) - std::max(0, y0), xs = std::min(W, x0 + iw) - std::max(0, x0);
       VTADepPop(vtaCmdH, 2, 1);
@@ -6876,33 +6898,58 @@ static int maxpool_evta_run(int8_t *input, int8_t *output, int H, int W, int C, 
   return 0;
 }
 
+//#### JO changed (2026-12-17): maxpool_evta = maxpool_evta2 with the four pads equal (the code below was maxpool_evta's)
 int maxpool_evta(int8_t *input, int8_t *output, int N, int H, int W, int C, int KH, int KW, int pad_size,
                  int stride_size, void *vtaCmdH, uint32_t idEVTA) {
+  return maxpool_evta2(input, output, N, H, W, C, KH, KW, pad_size, pad_size, pad_size, pad_size, stride_size, vtaCmdH,
+                       idEVTA);
+}
+
+int maxpool_evta2(int8_t *input, int8_t *output, int N, int H, int W, int C, int KH, int KW, int padT, int padL,
+                  int padB, int padR, int stride_size, void *vtaCmdH, uint32_t idEVTA) {
   if (N != 1 || C % 16 || KH != KW) {
     printf("maxpool_evta: unsupported N %d C %d kernel %dx%d\n", N, C, KH, KW);
     return -1;
   }
   //#### JO added (2026-11-02): replay (cmd_queue.h ReplayBegin)
-  int32_t replayKey[] = {2, H, W, C, KH, pad_size, stride_size, (int32_t)idEVTA};
+  //int32_t replayKey[] = {2, H, W, C, KH, pad_size, stride_size, (int32_t)idEVTA};
+  int32_t replayKey[] = {2, H, W, C, KH, padT, stride_size, (int32_t)idEVTA, padL, padB, padR};
+  const int OHp = (H + padT + padB - KH) / stride_size + 1, OWp = (W + padL + padR - KW) / stride_size + 1;
   void *replayBufs[] = {input, output};
   int rc = 0;
   if (!VTAReplayBegin(vtaCmdH, replayKey, sizeof(replayKey), replayBufs, 2)) {
-    rc = maxpool_evta_run(input, output, H, W, C, KH, pad_size, stride_size, (VTACommandHandle)vtaCmdH, idEVTA);
+    rc = maxpool_evta_run(input, output, H, W, C, KH, padT, padL, padB, padR, stride_size, (VTACommandHandle)vtaCmdH, idEVTA);
     VTAReplayEnd(vtaCmdH, rc == 0);
   }
   //#### JO added (2026-11-02): EVTA_DUMP_CONV also writes the max pool outputs (compare with a fused conv + pool)
-  dumpConvOutput(output, (size_t)C * ((H + 2 * pad_size - KH) / stride_size + 1) * ((W + 2 * pad_size - KW) / stride_size + 1));
+  dumpConvOutput(output, (size_t)C * OHp * OWp);
   if (rc)
     printf("maxpool_evta: window does not fit the buffers (%dx%d, kernel %d, stride %d)\n", H, W, KH, stride_size);
   //#### EVTA_RES_CHECK=1: compare with the CPU maxpool (16-channel blocks as the batch)
   const char *e = getenv("EVTA_RES_CHECK");
   if (!rc && e && atoi(e) > 0) {
-    int OH = (H + 2 * pad_size - KH) / stride_size + 1, OW = (W + 2 * pad_size - KW) / stride_size + 1;
+    int OH = OHp, OW = OWp;
     size_t ni = (size_t)H * W * C, no = (size_t)OH * OW * C;
     VTABufferInvalidate(input, 0, ni);
     VTABufferInvalidate(output, 0, no);
     std::vector<int8_t> ref(no);
-    maxpool((int8_t *)VTABufferGetVirtAddr(input), ref.data(), C / 16, H, W, 16, KH, KW, pad_size, stride_size);
+    //maxpool((int8_t *)VTABufferGetVirtAddr(input), ref.data(), C / 16, H, W, 16, KH, KW, pad_size, stride_size);
+    {   // reference with the four pads (pad value 0, as the EVTA LOAD: the input is >= 0 wherever a pad is)
+      const int8_t *in = (const int8_t *)VTABufferGetVirtAddr(input);
+      for (int cb = 0; cb < C / 16; cb++)
+        for (int oy = 0; oy < OH; oy++)
+          for (int ox = 0; ox < OW; ox++)
+            for (int c = 0; c < 16; c++) {
+              int m = -128;
+              for (int dy = 0; dy < KH; dy++)
+                for (int dx = 0; dx < KW; dx++) {
+                  const int y = oy * stride_size - padT + dy, x = ox * stride_size - padL + dx;
+                  const int v = y < 0 || y >= H || x < 0 || x >= W ? 0 : in[(((size_t)cb * H + y) * W + x) * 16 + c];
+                  m = std::max(m, v);
+                }
+              ref[(((size_t)cb * OH + oy) * OW + ox) * 16 + c] = (int8_t)m;
+            }
+    }
     const int8_t *o = (const int8_t *)VTABufferGetVirtAddr(output);
     size_t bad = 0, first = no;
     for (size_t i = 0; i < no; i++)
@@ -6911,7 +6958,7 @@ int maxpool_evta(int8_t *input, int8_t *output, int N, int H, int W, int C, int 
           first = i;
         bad++;
       }
-    printf("EVTA_RES_CHECK maxpool %dx%dx%d k%d s%d p%d: %zu of %zu differ", H, W, C, KH, stride_size, pad_size, bad,
+    printf("EVTA_RES_CHECK maxpool %dx%dx%d k%d s%d p%d: %zu of %zu differ", H, W, C, KH, stride_size, padT, bad,
            no);
     if (bad)
       printf(" (first at %zu: evta %d, cpu %d)", first, o[first], ref[first]);
@@ -6970,7 +7017,8 @@ static void pushFcGemm(VTACommandHandle &cmdh, uint32_t idEVTA, const FcGemmCont
 // chunks of the output blocks (one half of the wgt buffer each, sizes as even as possible); false: not on the EVTA
 // (the same acc entry must come back no closer than minG uops, both acc halves must hold the output)
 static bool fc_evta_plan(uint32_t IN, uint32_t OUT, uint32_t *gEven, uint32_t *nChunks) {
-  const uint32_t WGT_HALF = 1024 / 2, ACC_ENTRY = 2048;  // as conv_kernel (WGT_MEM_ENTRY, ACC_MEM_ENTRY)
+  //const uint32_t WGT_HALF = 1024 / 2, ACC_ENTRY = 2048;  // as conv_kernel (WGT_MEM_ENTRY, ACC_MEM_ENTRY)
+  const uint32_t WGT_HALF = evtaWgtCap() / 2, ACC_ENTRY = 2048;   //#### JO changed (2026-12-17): EVTA_WGT_CAP
   //#### JO changed (2026-11-05): the 8 uops only for the HLS GEMM (no acc hazard check); the systolic GEMM forwards
   //#### (sa_rmw.v), there any chunk size (evtaSystolic)
   const uint32_t minG = evtaSystolic() ? 1 : 8;

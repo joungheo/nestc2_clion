@@ -131,6 +131,14 @@ run Resnet50TvTest vtaTvResnet50Bundle /home/xilinx/JO/npuprg/nestc2_clion/nest-
 run Resnetv10S1C0Test vtaResnetv10S1C0TestBundle vtaResnetv10S1C0TestInput.bin ''
 run SoftMax vtaSoftMaxTestBundle vtaSoftMaxTestInput.bin vtaSoftMaxTestGolden.bin
 run SplatMax vtaSplatMaxTestBundle vtaSplatMaxTestInput.bin vtaSplatMaxTestGolden.bin
+run TfInceptionV1Test vtaTfInceptionV1Bundle /home/xilinx/JO/npuprg/nestc2_clion/nest-compiler/glow/tests/images/imagenet/cat_285.png ''
+run TfResnet101Test vtaTfResnet101Bundle /home/xilinx/JO/npuprg/nestc2_clion/nest-compiler/glow/tests/images/imagenet/cat_285.png ''
+run TfResnet152Test vtaTfResnet152Bundle /home/xilinx/JO/npuprg/nestc2_clion/nest-compiler/glow/tests/images/imagenet/cat_285.png ''
 run Transpose vtaTransposeTestBundle vtaTransposeTestInput.bin vtaTransposeTestGolden.bin
+run TvGooglenetTest vtaTvGooglenetBundle /home/xilinx/JO/npuprg/nestc2_clion/nest-compiler/glow/tests/images/imagenet/cat_285.png ''
+run TvResnet101Test vtaTvResnet101Bundle /home/xilinx/JO/npuprg/nestc2_clion/nest-compiler/glow/tests/images/imagenet/cat_285.png ''
+run TvResnet152Test vtaTvResnet152Bundle /home/xilinx/JO/npuprg/nestc2_clion/nest-compiler/glow/tests/images/imagenet/cat_285.png ''
+run TvSqueezenet11Test vtaTvSqueezenet11Bundle /home/xilinx/JO/npuprg/nestc2_clion/nest-compiler/glow/tests/images/imagenet/cat_285.png ''
+run TvVgg16Test vtaTvVgg16Bundle /home/xilinx/JO/npuprg/nestc2_clion/nest-compiler/glow/tests/images/imagenet/cat_285.png ''
 run Vgg16Cifar10Test vtaVGG16Cifar10Bundle /home/xilinx/JO/npuprg/nestc2_clion/nest-compiler/examples/bundles/vgg16_cifar10/cifar10/test/airplane/0001.png ''
 echo; echo "== summary"; cat result/results.txt

@@ -4265,6 +4265,24 @@ struct IrSeq {
   }
 };
 
+//#### JO added (2026-12-17, docs/evta_model_zoo.md): an inserttensor that is one part of a channel concat of NHWC int8
+//#### tensors with every part a whole number of 16-channel blocks: in the EVTA layout N{C/16}HW16 the part is the
+//#### blocks off / 16 .. of the destination, one contiguous range (GoogLeNet, SqueezeNet, Inception modules)
+static llvm::cl::opt<bool> vtaPackConcat(
+    "vta-pack-concat",
+    llvm::cl::desc("Keep a channel concat of 16-channel-block parts in the EVTA layout (a block copy)"),
+    llvm::cl::init(true));
+
+static bool isChannelBlockInsert(const InsertTensorInst *I) {
+  auto dd = I->getDest()->dims(), sd = I->getSrc()->dims();
+  auto off = I->getOffsets();
+  if (dd.size() != 4 || sd.size() != 4 || I->getCount() != 1 || dd[0] != 1 || sd[0] != 1 || dd[1] != sd[1] ||
+      dd[2] != sd[2] || off[0] || off[1] || off[2] || off[3] % 16 || sd[3] % 16 || dd[3] % 16)
+    return false;
+  auto td = I->getDest()->getType(), ts = I->getSrc()->getType();
+  return td->getElementType() == ElemKind::Int8QTy && ts->getElementType() == ElemKind::Int8QTy;
+}
+
 void findPackedActivations(const IRFunction *IR, VTASaveContext *ctx) {
   auto &packed = *ctx->getPacked();
   packed.clear();
@@ -4316,6 +4334,16 @@ void findPackedActivations(const IRFunction *IR, VTASaveContext *ctx) {
       case Kinded::Kind::MaxPoolInstKind:
       case Kinded::Kind::AvgPoolInstKind:
         group = true;
+        break;
+      //#### JO added (2026-12-17, docs/evta_model_zoo.md, -vta-pack-concat): a concat over the channels whose parts start
+      //#### at a multiple of 16 channels is a copy of whole 16-channel blocks in the EVTA layout (isChannelBlockInsert);
+      //#### the touch of its buffer writes nothing
+      case Kinded::Kind::TouchInstKind:
+        if (vtaPackConcat)
+          continue;
+        break;
+      case Kinded::Kind::InsertTensorInstKind:
+        group = vtaPackConcat && isChannelBlockInsert(llvm::cast<InsertTensorInst>(&I));
         break;
       default:
         break;
@@ -4485,7 +4513,21 @@ void findResidualFusions(const IRFunction *IR, VTASaveContext *ctx) {
       //#### JO changed (2026-11-24): the residual's producer is outside the chain (an add in place over the residual,
       //#### then a relu of it: torchvision ResNet50 layer4.0)
       //alone = alone && users[v] == n;
-      alone = alone && users[v] == n + (v == R && v != D);
+      //#### JO changed (2026-12-17, docs/evta_model_zoo.md): the residual may have any users before the conv (its
+      //#### producers and the block's first conv: an identity block whose add is in place over the residual and whose relu
+      //#### goes to another scale, torchvision ResNet101 / 152); only nothing outside the chain may use it after the conv
+      //alone = alone && users[v] == n + (v == R && v != D);
+      if (v == R && v != D) {
+        for (size_t q = i + 1; q < ins.size() && alone; q++) {
+          if (llvm::isa<AllocActivationInst>(ins[q]) || llvm::isa<DeallocActivationInst>(ins[q]) ||
+              std::find(chain.begin(), chain.end(), ins[q]) != chain.end())
+            continue;
+          for (const auto &op : ins[q]->getOperands())
+            alone = alone && op.first != v;
+        }
+      } else {
+        alone = alone && users[v] == n;
+      }
     }
     if (!alone)
       continue;
@@ -4805,11 +4847,63 @@ void findInputPreprocess(const IRFunction *IR, VTASaveContext *ctx) {
 //#### layout, N = 1, square kernel, equal pads and strides, and the input >= 0: the instruction that last wrote it
 //#### before the pool is an EVTA conv (also the zero-filled conv0) with relu, a fused conv + elementadd + relu, or a relu (the EVTA LOAD pads with
 //#### 0, which then gives the CPU's max over the in-bounds window).
+//#### JO added (2026-12-17, docs/evta_model_zoo.md, -vta-hoist-shortcut-pool): TF-slim ResNet v1 subsamples the shortcut of
+//#### a block's last unit with a 1 x 1 / stride 2 max pool, and the IR puts it between the unit's last conv and the add:
+//####   conv3 -> D;  maxpool(X) -> R;  elementadd(D, R) -> O;  relu
+//#### so the conv's call could not take the add (findResidualFusions wants the add right after the conv; the fused call
+//#### reads R at the conv's place). The pool does not depend on the conv: it (and R's allocation) is moved before the conv.
+static llvm::cl::opt<bool> vtaHoistShortcutPool(
+    "vta-hoist-shortcut-pool",
+    llvm::cl::desc("Move a max pool between a conv and the add of both before the conv (the conv then fuses the add)"),
+    llvm::cl::init(true));
+
+static void hoistShortcutPools(IRFunction *IR) {
+  if (!vtaHoistShortcutPool)
+    return;
+  std::vector<Instruction *> ins;
+  for (auto &I : IR->getInstrs())
+    ins.push_back(&I);
+  auto next = [&](size_t i) {
+    for (i++; i < ins.size(); i++)
+      if (!llvm::isa<DeallocActivationInst>(ins[i]) && !llvm::isa<AllocActivationInst>(ins[i]))
+        return i;
+    return ins.size();
+  };
+  for (size_t i = 0; i < ins.size(); i++) {
+    auto *C = llvm::dyn_cast<ConvolutionInst>(ins[i]);
+    if (!C)
+      continue;
+    const size_t j = next(i), k = j < ins.size() ? next(j) : ins.size();
+    if (k >= ins.size())
+      continue;
+    auto *P = llvm::dyn_cast<MaxPoolInst>(ins[j]);
+    auto *E = llvm::dyn_cast<ElementAddInst>(ins[k]);
+    if (!P || !E || P->getSrc() == C->getDest() || P->getDest() == C->getDest() || P->getDest() == C->getSrc() ||
+        P->getSrc() == P->getDest())
+      continue;
+    const Value *D = C->getDest(), *R = P->getDest();
+    if (!((E->getLHS() == D && E->getRHS() == R) || (E->getLHS() == R && E->getRHS() == D)))
+      continue;
+    // R's allocation when it is between the conv and the pool
+    for (size_t q = i + 1; q < j; q++)
+      if (ins[q] == R)
+        IR->moveInstruction(C, ins[q]);
+    IR->moveInstruction(C, P);
+  }
+}
+
+//#### JO added (2026-12-17): max pools with four different pads on the EVTA (vtalib maxpool_evta2)
+static llvm::cl::opt<bool> vtaEvtaMaxPoolPads(
+    "vta-evta-maxpool-pads",
+    llvm::cl::desc("EVTA max pool with different pads per side (TF SAME, ceil mode: vtalib maxpool_evta2)"),
+    llvm::cl::init(true));
+
 void findEvtaMaxPools(const IRFunction *IR, VTASaveContext *ctx) {
   ctx->getEvtaMaxPools()->clear();
   if (!vtaEvtaMaxPool || ctx->getPacked()->empty())
     return;
   std::map<const Value *, const Instruction *> writer;
+  std::set<const Value *> nn;   //#### JO added (2026-12-17): see below
   for (const auto &I : IR->getInstrs()) {
     if (auto *P = llvm::dyn_cast<MaxPoolInst>(&I)) {
       auto src = P->getSrc(), dest = P->getDest();
@@ -4824,13 +4918,48 @@ void findEvtaMaxPools(const IRFunction *IR, VTASaveContext *ctx) {
         else if (llvm::isa<ReluInst>(W))
           nonneg = true;
       }
-      bool sq = k.size() == 2 && k[0] == k[1] && st.size() == 2 && st[0] == st[1];
+      //#### JO added (2026-12-17, docs/evta_model_zoo.md): also >= 0: a max pool of a value >= 0 and a concat whose
+      //#### parts all are (nn, kept below); without any pad the sign does not matter (nothing is padded with 0)
+      nonneg = nonneg || nn.count(src);
+      bool anyPad = false;
       for (auto p : pads)
-        sq = sq && p == pads[0];
+        anyPad = anyPad || p;
+      if (nonneg)
+        nn.insert(dest);
+      nonneg = nonneg || !anyPad;
+      bool sq = k.size() == 2 && k[0] == k[1] && st.size() == 2 && st[0] == st[1];
+      //#### JO changed (2026-12-17): the four pads may differ (maxpool_evta2: TF SAME, ceil mode), each below the kernel
+      //for (auto p : pads)
+      //  sq = sq && p == pads[0];
+      bool eqPads = true;
+      for (auto p : pads) {
+        eqPads = eqPads && p == pads[0];
+        sq = sq && p < k[0];
+      }
+      sq = sq && (eqPads || vtaEvtaMaxPoolPads);
       if (nonneg && sq && ctx->isPacked(src) && ctx->isPacked(dest) && src->dims()[0] == 1 &&
           src->getType()->getScale() == dest->getType()->getScale() && !src->getType()->getOffset() &&
           !dest->getType()->getOffset())
         ctx->getEvtaMaxPools()->insert(P);
+    }
+    //#### JO added (2026-12-17): nn = values known >= 0 beyond what writer tells: a concat buffer (touch, then
+    //#### inserttensors) while every part inserted so far is >= 0; any other writer takes the value out again
+    if (llvm::isa<TouchInst>(&I)) {
+      nn.insert(I.getOperand(0).first);
+    } else if (auto *IT = llvm::dyn_cast<InsertTensorInst>(&I)) {
+      const Value *sv = IT->getSrc();
+      bool srcNn = nn.count(sv) || (writer.count(sv) && llvm::isa<ReluInst>(writer[sv]));
+      if (auto *C = writer.count(sv) ? llvm::dyn_cast<ConvolutionInst>(writer[sv]) : nullptr)
+        srcNn = srcNn || ((getConvPath(C) == ConvPath::VTA || getConvPath(C) == ConvPath::FirstBNN) &&
+                          (convRelu(C) || (ctx->getFusion(C) && ctx->getFusion(C)->relu)));
+      if (!srcNn)
+        nn.erase(IT->getDest());
+    } else if (llvm::isa<ReluInst>(&I)) {
+      nn.insert(llvm::cast<ReluInst>(&I)->getDest());
+    } else if (!llvm::isa<MaxPoolInst>(&I) && !llvm::isa<AllocActivationInst>(&I) && !llvm::isa<DeallocActivationInst>(&I)) {
+      for (const auto &op : I.getOperands())
+        if (op.second != OperandKind::In)
+          nn.erase(op.first);
     }
     for (const auto &op : I.getOperands())
       if (op.second != OperandKind::In) {
@@ -5378,6 +5507,14 @@ void saveMaxPoolInst(const glow::MaxPoolInst *Inst, std::string *bundle,
 
   auto dest = Inst->getDest();
   auto kernels = Inst->getKernels();
+  //#### JO added (2026-12-17): the CPU maxpool takes one pad; with different pads it computed a smaller output and left
+  //#### the rest of the buffer unwritten. Stop instead (such a pool must be an EVTA one: findEvtaMaxPools).
+  if (!ctx->isEvtaMaxPool(Inst) && !(pad[0] == pad[1] && pad[0] == pad[2] && pad[0] == pad[3]))
+  {
+    fprintf(stderr, "VTASave: max pool %s: different pads per side on the CPU path is not supported\n",
+            Inst->getName().str().c_str());
+    std::exit(1);
+  }
 
   int N = srcDims[0];
   int H = srcDims[1];
@@ -5391,12 +5528,19 @@ void saveMaxPoolInst(const glow::MaxPoolInst *Inst, std::string *bundle,
   //#### JO added (2026-10-31): on the EVTA (findEvtaMaxPools)
   if (ctx->isEvtaMaxPool(Inst)) {
     uint32_t idx = ctx->getIdxMultiEVTA();
-    bundle->append("  maxpool_evta(");
+    //#### JO changed (2026-12-17): four different pads -> maxpool_evta2 (top, left, bottom, right)
+    const bool eqPads = pad[0] == pad[1] && pad[0] == pad[2] && pad[0] == pad[3];
+    //bundle->append("  maxpool_evta(");
+    bundle->append(eqPads ? "  maxpool_evta(" : "  maxpool_evta2(");
     bundle->append(src->getName());
     bundle->append("_vbuf, ");
     bundle->append(dest->getName());
     bundle->append("_vbuf, ");
-    for (int v : {N, H, W, C, KH, KW, pad_size, stride_size}) {
+    //for (int v : {N, H, W, C, KH, KW, pad_size, stride_size}) {
+    std::vector<int> av = {N, H, W, C, KH, KW, pad_size, stride_size};
+    if (!eqPads)
+      av = {N, H, W, C, KH, KW, (int)pad[0], (int)pad[1], (int)pad[2], (int)pad[3], stride_size};
+    for (int v : av) {
       bundle->append(std::to_string(v));
       bundle->append(", ");
     }
@@ -7719,6 +7863,16 @@ static bool saveGenericCpuInst(const Instruction &I, std::string *bundle, VTASav
   }
   case Kinded::Kind::InsertTensorInstKind: {
     auto *C = llvm::cast<InsertTensorInst>(&I);
+    //#### JO added (2026-12-17, -vta-pack-concat): both in the EVTA layout: the part's blocks copied to their place
+    //#### (the source's invalidate is its producer's; the copied range flushed for the EVTA readers)
+    if (ctx->isPacked(C->getDest()) && ctx->isPacked(C->getSrc())) {
+      const std::string d = C->getDest()->getName().str(), sn = C->getSrc()->getName().str();
+      const size_t hw = C->getSrc()->dims()[1] * C->getSrc()->dims()[2];
+      const std::string o = std::to_string(C->getOffsets()[3] * hw), n = std::to_string(C->getSrc()->dims()[3] * hw);
+      bundle->append("  __builtin_memcpy(" + d + " + " + o + ", " + sn + ", " + n + ");   // concat part in the EVTA layout (-vta-pack-concat)\n");
+      bundle->append("  VTABufferFlush(" + d + "_vbuf, " + o + ", " + n + ");\n");
+      return true;
+    }
     requireRank(&I, C->getDest());
     std::string d = P(C->getDest()), s = P(C->getSrc());
     call = "{ const size_t dd[] = " + dimsList(C->getDest()->dims()) + ", sd[] = " + dimsList(C->getSrc()->dims()) +
@@ -9849,6 +10003,18 @@ static std::string vtaOptionsComment() {
     const bool v = static_cast<llvm::cl::opt<bool> *>(it->second)->getValue();
     s += std::string("\n//   -") + name + "=" + (v ? "1" : "0");
   }
+  //#### JO added (2026-12-17): the options of docs/evta_model_zoo.md (default on; only when off, so the other bundles'
+  //#### text stays as it was)
+  for (const char *name : {"vta-pack-concat", "vta-evta-maxpool-pads", "vta-pad-tail-channels"}) {
+    auto it = opts.find(name);
+    if (it != opts.end() && !static_cast<llvm::cl::opt<bool> *>(it->second)->getValue())
+      s += std::string("\n//   -") + name + "=0";
+  }
+  {
+    auto it = opts.find("sink-relu-below-concat");
+    if (it != opts.end() && static_cast<llvm::cl::opt<bool> *>(it->second)->getValue())
+      s += "\n//   -sink-relu-below-concat=1";
+  }
   //#### JO added (2026-12-15): -vta-conv0-rows (a number; only when set, so the other bundles' text stays as it was)
   if (vtaConv0Rows)
     s += "\n//   -vta-conv0-rows=" + std::to_string((unsigned)vtaConv0Rows);
@@ -9921,7 +10087,8 @@ static llvm::cl::opt<bool> vtaSkipEvtaInvalidate(
 static void dropEvtaOnlyInvalidates(std::string &body) {
   // calls whose reads of a VTA buffer argument are EVTA LOADs, and whose CPU paths invalidate what they read (both vtalibs)
   static const char *const kEvtaReaders[] = {"convolution_wo_tr", "convolution_wo_tr_res", "convolution_wo_tr_pool",
-                                             "dw_convolution_evta", "maxpool_evta", "VTASetConvEpilogue"};
+                                             "dw_convolution_evta", "maxpool_evta", "VTASetConvEpilogue",
+                                             "maxpool_evta2"};   //#### JO changed (2026-12-17): + maxpool_evta2
   std::vector<std::string> lines;
   for (size_t b = 0; b <= body.size();) {
     size_t e = body.find('\n', b);
@@ -10198,6 +10365,7 @@ void VTA::save(Function *F, llvm::StringRef outputDir,
   auto &destroyConst = bundleCtx.destroyConst;
 
   initBundleSave(bundleCtx, bundleName, mainEntryName);
+  hoistShortcutPools(IR.get());   //#### JO added (2026-12-17)
   findPackedActivations(IR.get(), &ctx);
   findResidualFusions(IR.get(), &ctx);
   findEvtaMaxPools(IR.get(), &ctx);

@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="778" viewBox="0 0 1120 778" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif">
+<title>DPU B4096의 conv 계산부: 픽셀마다 따로 도는 16 × 16 GEMM 넷 = 1,024 MAC / GEMM 클럭 562 MHz</title>
+<defs><marker id="ak" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker><marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f5f98"/></marker><marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c06a10"/></marker><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3c8a35"/></marker><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker><marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6d4596"/></marker><marker id="agr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888888"/></marker></defs>
+<rect x="0" y="0" width="1120" height="778" fill="#ffffff"/>
+<text x="560.0" y="32" font-size="19" fill="#333333" text-anchor="middle" font-weight="bold">DPU B4096의 conv 계산부: 픽셀마다 따로 도는 16 × 16 GEMM 넷 = 1,024 MAC / GEMM 클럭 562 MHz</text>
+<rect x="372" y="128" width="376" height="284" rx="8" fill="none" stroke="#c06a10" stroke-width="1.4" stroke-dasharray="6,4"/>
+<text x="560" y="146" font-size="12.5" fill="#c06a10" text-anchor="middle" font-weight="normal">GEMM 클럭 562 MHz (데이터 클럭 281 MHz의 2배)</text>
+<rect x="408" y="156" width="304" height="52" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="560.0" y="178.1" font-size="12" fill="#333333" text-anchor="middle" font-weight="bold">16 × 16 GEMM: 픽셀 p</text>
+<text x="560.0" y="194.3" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">× weight 16 × 16</text>
+<polyline points="280,261 330,261 330,182 406,182" fill="none" stroke="#3c8a35" stroke-width="1.8" marker-end="url(#ag)"/>
+<polyline points="713,182 790,182 790,261 848,261" fill="none" stroke="#6d4596" stroke-width="1.8" marker-end="url(#ap)"/>
+<rect x="408" y="216" width="304" height="52" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6" stroke-dasharray="6,4"/>
+<text x="560" y="238" font-size="12" fill="#333333" text-anchor="middle" font-weight="bold">16 × 16 GEMM: 픽셀 p + 1</text>
+<text x="560" y="254" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">× 같은 weight (위 칸과 같은 DSP)</text>
+<polyline points="280,261 330,261 330,242 406,242" fill="none" stroke="#3c8a35" stroke-width="1.8" marker-end="url(#ag)"/>
+<polyline points="713,242 790,242 790,261 848,261" fill="none" stroke="#6d4596" stroke-width="1.8" marker-end="url(#ap)"/>
+<rect x="408" y="276" width="304" height="52" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="560.0" y="298.09999999999997" font-size="12" fill="#333333" text-anchor="middle" font-weight="bold">16 × 16 GEMM: 픽셀 p + 2</text>
+<text x="560.0" y="314.29999999999995" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">× 같은 weight</text>
+<polyline points="280,261 330,261 330,302 406,302" fill="none" stroke="#3c8a35" stroke-width="1.8" marker-end="url(#ag)"/>
+<polyline points="713,302 790,302 790,261 848,261" fill="none" stroke="#6d4596" stroke-width="1.8" marker-end="url(#ap)"/>
+<rect x="408" y="336" width="304" height="52" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6" stroke-dasharray="6,4"/>
+<text x="560" y="358" font-size="12" fill="#333333" text-anchor="middle" font-weight="bold">16 × 16 GEMM: 픽셀 p + 3</text>
+<text x="560" y="374" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">× 같은 weight (위 칸과 같은 DSP)</text>
+<polyline points="280,261 330,261 330,362 406,362" fill="none" stroke="#3c8a35" stroke-width="1.8" marker-end="url(#ag)"/>
+<polyline points="713,362 790,362 790,261 848,261" fill="none" stroke="#6d4596" stroke-width="1.8" marker-end="url(#ap)"/>
+<polyline points="560,110 560,126" fill="none" stroke="#c06a10" stroke-width="1.8" marker-end="url(#ao)"/>
+<text x="560" y="404" font-size="11.5" fill="#888888" text-anchor="middle" font-weight="normal">파란 칸: 실제 DSP 256개.  점선 칸: 같은 DSP의 둘째 곱(packing)</text>
+<text x="210" y="440" font-size="12" fill="#888888" text-anchor="start" font-weight="normal">시간 →</text>
+<text x="1090" y="440" font-size="12" fill="#888888" text-anchor="end" font-weight="normal">DPU의 데이터 클럭 한 주기 3.56 ns (281 MHz)</text>
+<line x1="210" y1="446" x2="1090" y2="446" stroke="#888888" stroke-width="1.2"/>
+<line x1="210" y1="441" x2="210" y2="451" stroke="#888888" stroke-width="1.2"/>
+<line x1="1090" y1="441" x2="1090" y2="451" stroke="#888888" stroke-width="1.2"/>
+<text x="200" y="475" font-size="12.5" fill="#333333" text-anchor="end" font-weight="bold">데이터 클럭 281 MHz</text>
+<rect x="210.0" y="454" width="880.0" height="32" fill="#f2f2f2" stroke="#888888" stroke-width="1.4"/>
+<text x="649.997668" y="475" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">한 주기: 픽셀 8개 × 입력 16채널이 들어오고, 8 픽셀 × 출력 16채널이 나간다</text>
+<text x="200" y="515" font-size="12.5" fill="#333333" text-anchor="end" font-weight="bold">GEMM 클럭 562 MHz</text>
+<rect x="210.0" y="494" width="440.0" height="32" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.4"/>
+<text x="430.005016" y="515" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">GEMM 클럭 1번째: 1,024 MAC (픽셀 0 – 3)</text>
+<rect x="650.0" y="494" width="440.0" height="32" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.4"/>
+<text x="870.0050160000001" y="515" font-size="12.5" fill="#333333" text-anchor="middle" font-weight="normal">GEMM 클럭 2번째: 1,024 MAC (픽셀 4 – 7)</text>
+<rect x="390" y="56" width="340" height="54" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="560.0" y="78.77499999999999" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">weight 16 × 16 = 256개 / 데이터 클럭</text>
+<text x="560.0" y="96.32499999999999" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">두 배열과 두 GEMM 클럭이 같은 weight를 쓴다</text>
+<rect x="30" y="205" width="250" height="112" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="155.0" y="239.22500000000002" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">입력</text>
+<text x="155.0" y="256.77500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">데이터 클럭마다 픽셀 8개</text>
+<text x="155.0" y="274.32500000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">× 입력 16채널 = 128개 값</text>
+<text x="155.0" y="291.875" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">(GEMM 클럭마다 픽셀 4개분)</text>
+<rect x="850" y="205" width="240" height="112" rx="6" fill="#f1eaf8" stroke="#6d4596" stroke-width="1.6"/>
+<text x="970.0" y="239.22500000000002" font-size="13" fill="#333333" text-anchor="middle" font-weight="bold">출력</text>
+<text x="970.0" y="256.77500000000003" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">데이터 클럭마다 8 픽셀</text>
+<text x="970.0" y="274.32500000000005" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">× 출력 16채널 = 128개 합</text>
+<text x="970.0" y="291.875" font-size="13" fill="#333333" text-anchor="middle" font-weight="normal">(픽셀끼리는 더하지 않는다)</text>
+<text x="560" y="548" font-size="15" fill="#333333" text-anchor="middle" font-weight="bold">DSP 512개 × 곱 2개(packing) = 1,024 MAC / GEMM 클럭 (562 MHz)</text>
+<rect x="30" y="572" width="520" height="190" rx="8" fill="#fafafa" stroke="#bbbbbb" stroke-width="1.2"/>
+<text x="290" y="596" font-size="13.5" fill="#333333" text-anchor="middle" font-weight="bold">DSP 하나 (INT8 packing WP486, 묶는 방향은 추정)</text>
+<rect x="46" y="612" width="150" height="36" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="121.0" y="634.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">입력 a[p]</text>
+<polyline points="196,630 218,630 218,676 232,676" fill="none" stroke="#333333" stroke-width="1.4" marker-end="url(#ak)"/>
+<rect x="46" y="658" width="150" height="36" rx="6" fill="#e9f5e7" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="121.0" y="680.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">입력 a[p + 1]</text>
+<polyline points="196,676 218,676 218,676 232,676" fill="none" stroke="#333333" stroke-width="1.4" marker-end="url(#ak)"/>
+<rect x="46" y="704" width="150" height="36" rx="6" fill="#fdf0e2" stroke="#c06a10" stroke-width="1.6"/>
+<text x="121.0" y="726.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">weight w (같이 씀)</text>
+<polyline points="196,722 218,722 218,676 232,676" fill="none" stroke="#333333" stroke-width="1.4" marker-end="url(#ak)"/>
+<rect x="234" y="634" width="168" height="84" rx="6" fill="#e8f0fa" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="318.0" y="664.0" font-size="12" fill="#333333" text-anchor="middle" font-weight="bold">DSP48E2</text>
+<text x="318.0" y="680.2" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">(a[p]·2^18 + a[p + 1]) × w</text>
+<text x="318.0" y="696.4" font-size="12" fill="#333333" text-anchor="middle" font-weight="normal">GEMM 클럭 562 MHz</text>
+<polyline points="402,676 420,676" fill="none" stroke="#333333" stroke-width="1.4" marker-end="url(#ak)"/>
+<rect x="422" y="634" width="116" height="84" rx="6" fill="#f1eaf8" stroke="#6d4596" stroke-width="1.6"/>
+<text x="480.0" y="656.7375" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">곱 2개</text>
+<text x="480.0" y="672.2624999999999" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">/ GEMM 클럭</text>
+<text x="480.0" y="687.7874999999999" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">픽셀 p와</text>
+<text x="480.0" y="703.3125" font-size="11.5" fill="#333333" text-anchor="middle" font-weight="normal">p + 1</text>
+<rect x="570" y="572" width="520" height="190" rx="8" fill="#fafafa" stroke="#bbbbbb" stroke-width="1.2"/>
+<text x="586" y="598" font-size="12.5" fill="#333333" text-anchor="start" font-weight="normal">· 1,024 MAC / GEMM 클럭 562 MHz (AMD 문서의 DSP 2배 클럭)</text>
+<text x="586" y="622" font-size="12.5" fill="#333333" text-anchor="start" font-weight="normal">· 곱셈 DSP 512개(셈한 값), core 전체 DSP 562개</text>
+<text x="586" y="646" font-size="12.5" fill="#333333" text-anchor="start" font-weight="normal">· 데이터 클럭으로 세면 GEMM 클럭 2번 = 픽셀 8개, 2,048 MAC</text>
+<text x="586" y="670" font-size="12.5" fill="#333333" text-anchor="start" font-weight="normal">· weight 하나가 픽셀 8개에 쓰인다: weight 읽기는 256개 / 클럭</text>
+<text x="586" y="694" font-size="12.5" fill="#333333" text-anchor="start" font-weight="normal">· 폭이 8보다 좁은 층은 다 못 쓴다 (7 × 7은 7 / 8)</text>
+<text x="586" y="718" font-size="12.5" fill="#333333" text-anchor="start" font-weight="normal">· 공개된 것: 병렬도 PP 8 / ICP 16 / OCP 16, DSP 2배 클럭(PG338),</text>
+<text x="586" y="742" font-size="12.5" fill="#888888" text-anchor="start" font-weight="normal">  packing(WP486). 배열 둘로 나눈 것과 픽셀 순서는 추정이다</text>
+</svg>

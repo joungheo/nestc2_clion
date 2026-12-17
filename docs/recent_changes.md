@@ -25,6 +25,15 @@
 
 ---
 
+### 2026-12-18 ubuntu2 — 다른 모델(ResNet101 / 152, Inception v1, SqueezeNet)을 EVTA 1개에서: 컴파일러 규칙 다섯 개, vtalib `maxpool_evta2`
+- **바뀐 것:**
+  - 컴파일러(`VTASave.cpp`, `VTA.cpp`, `GraphOptimizer.cpp`): residual 합치기 조건, shortcut max pool 옮기기, 채널 concat을 EVTA layout으로, 네 방향 pad가 다른 max pool을 EVTA로, 16의 배수가 아닌 출력 채널 채우기. `-sink-relu-below-concat`의 기본이 꺼짐으로 바뀌었다.
+  - vtalib 두 벌: `maxpool_evta2`(pad 넷). vtalib-systolic: `EVTA_WGT_CAP`(weight 버퍼를 일부만 쓰는 시험용).
+  - 새 Dir `vta/bundles/{Tv,Tf}*Test` 10개, `vtabundles_xcmpl/export_tv_model.py`, `export_tfslim_model.py`, `gen_tvzoo_bundle.sh`; `gen_calib_bundle.sh`에 `SIZE=`.
+  - 결과: TF-slim ResNet101 18.63 ms(DPU S의 114 %), ResNet152 26.17 ms(119 %). 기존 Resnet50Tv / MobileNetV2Tf bundle은 다시 만들어도 같다.
+- **다른 쪽이 할 일:** `git pull` + `git submodule update vta/vtalib`. `model-compiler`와 `image-classifier` 다시 빌드. 실행 파일 다시 빌드(새 bundle은 `maxpool_evta2`를 부른다). concat이 있는 모델은 profile도 다시 만든다(relu 옵션의 기본이 바뀜).
+- 자세히: [evta_model_zoo.md](evta_model_zoo.md), 자원 비교와 weight 버퍼 시험은 [evta_resource_shrink.md](evta_resource_shrink.md), 옵션은 [evta_user_manual.md](evta_user_manual.md).
+
 ### 2026-12-17 ubuntu2 — 가장 빠른 single 판을 기록(tag `hw-single-best-st03j-261217`)
 - **바뀐 것:** 지금의 single 기본 판(`_st03j` 403 / 580 MHz, Resnet50Tv 9.88 ms = DPU S의 127 %)을 자원을 줄이기 전의 성능 기준으로 묶어 두었다: git tag, 보드 보관 dir(`k_incr.dcp` 포함), 실행 파일 세트 `exe_261217_best_st03j`.
 - **다른 쪽이 할 일:** `git fetch --tags`. 이 판의 bitstream / 보관 dir / 실행 파일 세트는 지우지 않는다.

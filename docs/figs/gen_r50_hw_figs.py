@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-# JO added (2026-12-16): the figures of docs/resnet50_optimization.md (5.34 and the summary; 04 - 07: the earlier steps, 5.1 - 5.22).
+# JO added (2026-12-16): the figures of docs/resnet50_optimization.md (5.34 and the summary; 04 - 07: the earlier steps, 5.1 - 5.22)
+# and dpu_cmp_01 / 02 of docs/evta_dpu_compare.md 2.2 (2026-12-17).
 # usage: python3 docs/figs/gen_r50_hw_figs.py docs/figs        (style of gen_evta_stres_figs.py)
 import sys, html
 OUT = sys.argv[1]
@@ -376,4 +377,133 @@ def pages():
     f.save()
 
 
-ports(); rjoin(); progress(); gemm(); overlap(); store_ops(); pages()
+# ---------------------------------------------------------------- 8, 9. DPU B4096 GEMM and the single EVTA GEMM (evta_dpu_compare.md 2.2)
+def _gemm_frame(f, wl, il, ol, tot, dsp_title, dsp_in, dsp_mid, dsp_out, facts, yo=116):
+    f.box(390, 56, 340, 54, 'orange', wl, 13)
+    f.box(30, 205, 250, 112, 'green', il, 13)
+    f.box(850, 205, 240, 112, 'purple', ol, 13)
+    f.text(560, 432 + yo, tot, 15, INK, 'middle', True)
+    f.add(f'<rect x="30" y="{456 + yo}" width="520" height="190" rx="8" fill="#fafafa" stroke="#bbbbbb" stroke-width="1.2"/>')
+    f.text(290, 480 + yo, dsp_title, 13.5, INK, 'middle', True)
+    cols = ['green', 'green', 'orange'] if dsp_in[2].startswith('weight') else ['orange', 'orange', 'green']
+    for j, t in enumerate(dsp_in):
+        f.box(46, 496 + yo + j * 46, 150, 36, cols[j], [t], 12, bold0=False)
+        f.arrow([(196, 514 + yo + j * 46), (218, 514 + yo + j * 46), (218, 560 + yo), (232, 560 + yo)], 'k', 1.4)
+    f.box(234, 518 + yo, 168, 84, 'blue', dsp_mid, 12)
+    f.arrow([(402, 560 + yo), (420, 560 + yo)], 'k', 1.4)
+    f.box(422, 518 + yo, 116, 84, 'purple', dsp_out, 11.5, bold0=False)
+    f.add(f'<rect x="570" y="{456 + yo}" width="520" height="190" rx="8" fill="#fafafa" stroke="#bbbbbb" stroke-width="1.2"/>')
+    for j, t in enumerate(facts):
+        f.text(586, 482 + yo + j * 24, t, 12.5, INK if not t.startswith('  ') else GREY, 'start')
+
+
+# JO added (2026-12-17): the clocks on one time axis, 880 px = one DPU data clock period (1 / 281 MHz = 3.559 ns).
+# rows: (label, period ns, colour, [text of period 0, 1, ...]); a period that does not fit is cut at the right edge
+def _gemm_clocks(f, rows):
+    X0, W, T = 210, 880, 1000 / 281.0
+    f.text(X0, 440, '시간 →', 12, GREY, 'start')
+    f.text(X0 + W, 440, 'DPU의 데이터 클럭 한 주기 3.56 ns (281 MHz)', 12, GREY, 'end')
+    f.line(X0, 446, X0 + W, 446)
+    for x in (X0, X0 + W):
+        f.line(x, 441, x, 451)
+    for j, (lab, per, col, ts) in enumerate(rows):
+        y, pw = 454 + j * 40, W * per / T
+        f.text(X0 - 10, y + 21, lab, 12.5, INK, 'end', True)
+        for i, t in enumerate(ts):
+            x, w = X0 + i * pw, min(pw, W - i * pw)
+            if w <= 1:
+                break
+            fc, sc = C[col]
+            f.add(f'<rect x="{x:.1f}" y="{y}" width="{w:.1f}" height="32" fill="{fc}" stroke="{sc}" stroke-width="1.4"/>')
+            if w > 120:
+                f.text(x + w / 2, y + 21, t, 12.5)
+
+
+# JO changed (2026-12-17): each real 16 x 16 DSP array drawn as two 16 x 16 GEMMs side by side: the left one the DSPs,
+# the right one (dashed) the second product packed into the same DSPs. rows: [(left lines, right lines), ...]
+def _gemm_arrays(f, rows, plus):
+    for j, (y, (ll, rl)) in enumerate(zip((158, 278), rows)):
+        f.box(384, y, 176, 104, 'blue', ll, 12)
+        f.add(f'<rect x="560" y="{y}" width="176" height="104" rx="6" fill="{C["orange"][0]}" stroke="{C["orange"][1]}" stroke-width="1.6" stroke-dasharray="6,4"/>')
+        for i, t in enumerate(rl):
+            f.text(648, y + 52 - (len(rl) - 1) * 8.1 + 4.2 + i * 16.2, t, 12, INK, 'middle', i == 0)
+        f.arrow([(280, 261), (330, 261), (330, y + 52), (382, y + 52)], 'g')
+        f.arrow([(737, y + 52), (790, y + 52), (790, 261)] if j == 0 else [(737, y + 52), (790, y + 52), (790, 261), (848, 261)], 'p')
+    if plus:
+        f.add(f'<circle cx="790" cy="261" r="13" fill="#ffffff" stroke="{MK["p"]}" stroke-width="1.6"/>')
+        f.text(790, 267, '+', 18, MK['p'], 'middle', True)
+        f.arrow([(803, 261), (848, 261)], 'p')
+    f.arrow([(560, 110), (560, 126)], 'o')
+    f.text(560, 402, '파란 칸: 실제 DSP 256개.  점선 칸: 같은 DSP의 둘째 곱(packing)', 11.5, GREY)
+
+
+# JO changed (2026-12-17): DPU drawn as DSP 512 x packing 2 x two DSP clocks (was eight stacked 16 x 16 planes),
+# the same shape as ours, both with the clocks on one time axis
+def dpu_gemm():
+    f = Fig('dpu_cmp_01_dpu_gemm', 1120, 778, 'DPU B4096의 conv 계산부: 픽셀마다 따로 도는 16 × 16 GEMM 넷 = 1,024 MAC / GEMM 클럭 562 MHz')
+    f.add(f'<rect x="372" y="128" width="376" height="284" rx="8" fill="none" stroke="{MK["o"]}" stroke-width="1.4" stroke-dasharray="6,4"/>')
+    f.text(560, 146, 'GEMM 클럭 562 MHz (데이터 클럭 281 MHz의 2배)', 12.5, MK['o'])
+    # JO changed (2026-12-17): four independent 16 x 16 GEMMs in a column, one per pixel (no sum across them);
+    # blue = a real DSP array, dashed = the second product packed into the DSPs of the box above
+    for j, nm in enumerate(['픽셀 p', '픽셀 p + 1', '픽셀 p + 2', '픽셀 p + 3']):
+        y, yc = 156 + j * 60, 182 + j * 60
+        ls = ['16 × 16 GEMM: ' + nm, '× weight 16 × 16' if j == 0 else '× 같은 weight' + (' (위 칸과 같은 DSP)' if j % 2 else '')]
+        if j % 2 == 0:
+            f.box(408, y, 304, 52, 'blue', ls, 12)
+        else:
+            f.add(f'<rect x="408" y="{y}" width="304" height="52" rx="6" fill="{C["orange"][0]}" stroke="{C["orange"][1]}" stroke-width="1.6" stroke-dasharray="6,4"/>')
+            f.text(560, y + 22, ls[0], 12, INK, 'middle', True)
+            f.text(560, y + 38, ls[1], 12)
+        f.arrow([(280, 261), (330, 261), (330, yc), (406, yc)], 'g')
+        f.arrow([(713, yc), (790, yc), (790, 261), (848, 261)], 'p')
+    f.arrow([(560, 110), (560, 126)], 'o')
+    f.text(560, 404, '파란 칸: 실제 DSP 256개.  점선 칸: 같은 DSP의 둘째 곱(packing)', 11.5, GREY)
+    _gemm_clocks(f, [('데이터 클럭 281 MHz', 3.5587, 'grey', ['한 주기: 픽셀 8개 × 입력 16채널이 들어오고, 8 픽셀 × 출력 16채널이 나간다']),
+                     ('GEMM 클럭 562 MHz', 1.7794, 'blue', ['GEMM 클럭 1번째: 1,024 MAC (픽셀 0 – 3)',
+                                                          'GEMM 클럭 2번째: 1,024 MAC (픽셀 4 – 7)'])])
+    _gemm_frame(f, ['weight 16 × 16 = 256개 / 데이터 클럭', '두 배열과 두 GEMM 클럭이 같은 weight를 쓴다'],
+                ['입력', '데이터 클럭마다 픽셀 8개', '× 입력 16채널 = 128개 값', '(GEMM 클럭마다 픽셀 4개분)'],
+                ['출력', '데이터 클럭마다 8 픽셀', '× 출력 16채널 = 128개 합', '(픽셀끼리는 더하지 않는다)'],
+                'DSP 512개 × 곱 2개(packing) = 1,024 MAC / GEMM 클럭 (562 MHz)',
+                'DSP 하나 (INT8 packing WP486, 묶는 방향은 추정)',
+                ['입력 a[p]', '입력 a[p + 1]', 'weight w (같이 씀)'],
+                ['DSP48E2', '(a[p]·2^18 + a[p + 1]) × w', 'GEMM 클럭 562 MHz'],
+                ['곱 2개', '/ GEMM 클럭', '픽셀 p와', 'p + 1'],
+                ['· 1,024 MAC / GEMM 클럭 562 MHz (AMD 문서의 DSP 2배 클럭)',
+                 '· 곱셈 DSP 512개(셈한 값), core 전체 DSP 562개',
+                 '· 데이터 클럭으로 세면 GEMM 클럭 2번 = 픽셀 8개, 2,048 MAC',
+                 '· weight 하나가 픽셀 8개에 쓰인다: weight 읽기는 256개 / 클럭',
+                 '· 폭이 8보다 좁은 층은 다 못 쓴다 (7 × 7은 7 / 8)',
+                 '· 공개된 것: 병렬도 PP 8 / ICP 16 / OCP 16, DSP 2배 클럭(PG338),',
+                 '  packing(WP486). 배열 둘로 나눈 것과 픽셀 순서는 추정이다'])
+    f.save()
+
+
+def evta_gemm():
+    f = Fig('dpu_cmp_02_evta_gemm', 1120, 778, 'EVTA 1개(_st03j)의 GEMM: 16 × 16 GEMM 넷 = 32 × 32, 1,024 MAC / GEMM 클럭 579.4 MHz')
+    f.add(f'<rect x="372" y="128" width="376" height="284" rx="8" fill="none" stroke="{MK["o"]}" stroke-width="1.4" stroke-dasharray="6,4"/>')
+    f.text(560, 146, 'GEMM 클럭 579.4 MHz (밖 403.1 MHz와 비동기)', 12.5, MK['o'])
+    _gemm_arrays(f, [(['16 × 16 GEMM', '입력 블록 c', '× 출력 블록 k'], ['16 × 16 GEMM', '입력 블록 c (같은 값)', '× 출력 블록 k + 1']),
+                     (['16 × 16 GEMM', '입력 블록 c + 1', '× 출력 블록 k'], ['16 × 16 GEMM', '입력 블록 c + 1 (같은 값)', '× 출력 블록 k + 1'])], True)
+    _gemm_clocks(f, [('EVTA 클럭 403.1 MHz', 2.4808, 'grey', ['한 주기 2.48 ns: LOAD / STORE / ALU (GEMM과 비동기)', '']),
+                     ('GEMM 클럭 579.4 MHz', 1.7259, 'blue', ['GEMM 클럭 1번째: 1,024 MAC (픽셀 n)',
+                                                             'GEMM 클럭 2번째: 1,024 MAC (픽셀 n + 1)', ''])])
+    _gemm_frame(f, ['weight 32 × 32 = 1,024개', '배열에 넣어 두고 픽셀을 흘린다 (weight-stationary)'],
+                ['입력', '픽셀 1개 × 입력 32채널', '= 32개 값 / GEMM 클럭', '(inp 반쪽 둘: 블록 c, c + 1)'],
+                ['출력 (acc에 쌓음)', '1 픽셀 × 출력 32채널', '= 32개 합 / GEMM 클럭', '(위아래 배열을 채널마다 더함)'],
+                'DSP 512개 × 곱 2개(packing) = 1,024 MAC / GEMM 클럭 (579.4 MHz)',
+                'DSP 하나 (DSP packing, sa_pe_pk)',
+                ['weight w[k]', 'weight w[k + 1]', '입력 x (같이 씀)'],
+                ['DSP48E2', '(w[k + 1]·2^19 + w[k]) × x', 'GEMM 클럭 579.4 MHz'],
+                ['곱 2개', '/ GEMM 클럭', '아래 19 bit: k', '그 위: k + 1'],
+                ['· 1,024 MAC / GEMM 클럭 579.4 MHz (EVTA 클럭 403.1 MHz와 비동기)',
+                 '  (표의 "클럭당 2,048"은 DPU의 데이터 클럭 기준으로 맞춰 센 값)',
+                 '· 실제 배열은 위아래 둘(DSP 512개). 좌우는 packing. 전체 DSP 605개',
+                 '· 입력 하나가 출력 32채널에 쓰인다: 픽셀은 한 클럭에 1개',
+                 '· weight는 DSP마다 다르다: 배열에 넣는 데 약 21 클럭',
+                 '· 채널이 32의 배수가 아닌 곳은 다 못 쓴다 (conv0, depthwise)',
+                 '· weight −128은 −127로 자른다 (packing의 bit 폭 때문)'])
+    f.save()
+
+
+ports(); rjoin(); progress(); gemm(); overlap(); store_ops(); pages(); dpu_gemm(); evta_gemm()

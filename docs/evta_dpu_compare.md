@@ -162,6 +162,37 @@ ZCU102에서 우리 EVTA와 AMD의 DPU(Vitis AI의 NPU IP)를 **같은 float 모
 - https://github.com/nod-ai/iree-amd-aie
 - 모델 수: `docs/ref/performance/DPU_AMD/dpu_3.0_performance_tops_0.6.xlsx`의 기기 열(ZCU102 = 19번째 열)에서 숫자가 있는 행을 셌다.
 
+### 2.2 계산부의 구조: DPU B4096과 EVTA 1개의 GEMM (2026-12-17)
+
+둘 다 conv를 "입력값 × weight를 곱해 출력 채널마다 더하는" 곱셈기 묶음으로 계산한다. 뼈대는 같다: 곱셈 DSP 512개(16 × 16 배열 둘), DSP 하나에 곱 둘(packing), DSP가 밖 클럭보다 빠른 클럭(약 570 MHz)에서 돈다. 그림은 packing으로 생기는 둘째 곱을 점선의 16 × 16 GEMM으로 옆에 그렸다. 그래서 둘 다 한 GEMM 클럭에 16 × 16 GEMM 넷이 돈다. DPU는 넷이 픽셀 하나씩을 따로 맡아 세로로 나란히 그렸다(서로 더하지 않는다). GEMM 클럭 두 번에 픽셀 8개를 하므로 독립된 16 × 16 GEMM 8개와 같다. 우리는 넷이 입력 블록 둘 × 출력 블록 둘을 맡아 32 × 32 GEMM 하나처럼 돈다(위아래는 실제 배열 둘, 좌우는 packing). 곱셈기를 어느 방향으로 늘렸는지가 다르다. 곱셈 DSP가 도는 클럭을 둘 다 GEMM 클럭이라 부른다(DPU에서는 AMD 문서가 말하는 "DSP 2배 클럭" 562 MHz다). 그림은 둘 다 GEMM 클럭 한 번에 1,024 MAC으로 적었다. 가운데의 띠는 같은 시간(DPU의 데이터 클럭 한 주기 3.56 ns)에 두 클럭을 놓아 클럭의 차이만 보인다. 클럭이 다른 것은 하드웨어 설계의 차이이고 성능의 일부다.
+
+![DPU B4096의 conv 계산부](figs/dpu_cmp_01_dpu_gemm.svg)
+
+![EVTA 1개의 GEMM](figs/dpu_cmp_02_evta_gemm.svg)
+
+| 항목 | DPU B4096 1개 | EVTA 1개 (`_st03j`) |
+|---|---|---|
+| GEMM 클럭 한 번의 곱셈 | DSP 512 × packing 2 = 1,024<br>/ GEMM 클럭 | DSP 512 × packing 2 = 1,024<br>/ GEMM 클럭 |
+| 그 클럭 (MHz) | GEMM 클럭 562<br>(데이터 클럭 281의 2배) | GEMM 클럭 579.4<br>(EVTA 클럭 403.1과 비동기) |
+| 1,024의 구성 | 픽셀 4 × 입력 16채널<br>× 출력 16채널<br>(데이터 클럭으로는 픽셀 8, 2,048) | 픽셀 1 × 입력 32채널<br>× 출력 32채널 |
+| peak (GOPS) | 1,151 | 1,186.6 |
+| 늘린 방향 | 픽셀(한 행의 이웃 8개) | 채널(입력 블록 둘, 출력 블록 둘) |
+| 같이 쓰는 것 | weight 하나를 픽셀 8개가 | 입력값 하나를 출력 32채널이 |
+| 한 클럭에 넣는 입력값 | 128개 | 32개 |
+| 한 클럭에 쓰는 weight | 256개 | 1,024개(배열에 넣어 둠) |
+| DSP 하나의 곱 | 2개 × GEMM 클럭 562 MHz<br>(추정) | 2개 × GEMM 클럭 579.4 MHz<br>(weight 둘 × 같은 입력) |
+| 곱셈 DSP / 전체 DSP | 약 512(셈한 값) / 562 | 512 / 605 |
+| 다 못 쓰는 경우 | 폭이 8보다 좁은 층<br>(7 × 7은 7 / 8) | 채널이 32의 배수가 아닌 곳<br>(conv0, depthwise) |
+| 그 밖의 제한 | – | weight −128을 −127로 자름 |
+
+- **DPU 쪽은 추정이다.** 내부 회로는 공개되지 않았다. PG338의 병렬도(pixel parallelism 8, input / output channel parallelism 16)와 "DSP가 데이터 클럭의 2배로 돈다", INT8 packing(WP486)에서 셈한 그림이다([evta_todo.md](evta_todo.md) "DPU B4096이란"). 공개된 것은 병렬도 셋, 2배 클럭, packing까지다. DSP 512개를 16 × 16 배열 둘로 나눈 것, DSP 하나가 이웃 픽셀 둘을 맡는 것, GEMM 클럭 두 번에 픽셀을 나누는 순서는 추정이다.
+- **DPU의 2,048은 256 × 8로 보면 배열 8장 같지만 실제 DSP는 2배(512개)뿐이다.** 나머지 4배는 packing(2배)과 2배 클럭(2배)이다. 우리 이름으로는 p2c2(DSP 하나에 픽셀 둘 × 배열 둘, [evta_fusion_gemm_design.md](evta_fusion_gemm_design.md) §10)에 2clk(GEMM만 2배 클럭)를 더한 모양이다. 지금 우리 GEMM(2b)은 같은 DSP 512개와 packing, 빠른 클럭을 쓰되 픽셀이 아니라 채널 쪽으로 늘렸다.
+- **EVTA 쪽은 RTL 그대로다**(`gemm_2clka` → `gemm_sa` + `sa_array_pk`, [evta_gemm_32x32.md](evta_gemm_32x32.md) §2 – §4). 16 × 16 DSP 배열 둘이 입력 블록 c와 c + 1을 맡고, DSP 하나가 출력 블록 k와 k + 1의 weight 둘을 같은 입력에 곱한다. 두 배열의 행을 더해 acc의 두 반쪽에 쌓는다.
+- **클럭당 MAC을 세는 법:** 이 문서의 표는 EVTA를 "클럭당 2,048 MAC"으로 적는다. GEMM 클럭을 밖 클럭의 2배로 쳐서 DPU(데이터 클럭당 2,048)와 같은 기준으로 센 것이다. 실제 GEMM 클럭은 밖의 1.44배이므로 peak는 1,024 × 2 × 579.4 MHz = 1,186.6 GOPS로 센다. DPU의 1,151 GOPS와 3 % 차이다.
+- **DSP 패킹의 방향이 반대다.** DPU는 weight 하나에 픽셀 둘의 입력을 묶고(추정), 우리는 입력 하나에 weight 둘을 묶는다. 그래서 우리 쪽에만 weight −128 제한이 있다(두 weight를 한 port에 넣을 때의 bit 폭).
+- **입력 공급이 다르다.** DPU는 한 클럭에 픽셀 8개분을 넣어야 하고 weight는 256개만 읽는다. 우리는 픽셀을 하나씩 넣고 weight 1,024개를 배열에 미리 넣어 둔다(약 21 클럭).
+- 그림은 `docs/figs/gen_r50_hw_figs.py`가 만든다(`dpu_gemm`, `evta_gemm`).
+
 ## 3. 우리 하드웨어와 소프트웨어
 
 | 구분 | 파일 / 값 |

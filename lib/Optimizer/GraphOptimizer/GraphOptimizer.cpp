@@ -63,6 +63,12 @@ llvm::cl::opt<unsigned> constDedupSizeOpt(
         "A value equal to 0 means no limit. Default is 0."),
     llvm::cl::Optional, llvm::cl::init(0), llvm::cl::cat(graphOptCat));
 
+//#### JO added (2026-12-17): see "Sink RELU below batch concat nodes" below
+static llvm::cl::opt<bool> sinkReluBelowConcat(
+    "sink-relu-below-concat",
+    llvm::cl::desc("Concat(Relu(a), Relu(b)) -> Relu(Concat(a, b)) (Glow's default; off keeps the relus with their convs)"),
+    llvm::cl::init(false));
+
 using namespace glow;
 using llvm::cast;
 using llvm::dyn_cast;
@@ -1147,7 +1153,11 @@ bool SinkCode::run(Function *F, const CompilationContext &cctx) {
     if (auto *CN = dyn_cast<ConcatNode>(node)) {
       const Node *firstNode = CN->getInputs().front().getNode();
       // Sink RELU below batch concat nodes.
-      if (firstNode->getKind() == Kinded::Kind::ReluNodeKind) {
+      //#### JO changed (2026-12-17, docs/evta_model_zoo.md): only with -sink-relu-below-concat (default off). The relus
+      //#### stay with the convs before the concat, whose EVTA calls do them; the one relu below the concat ran on the CPU
+      //#### (GoogLeNet 19 ms). Profile (image-classifier) and bundle (model-compiler) must use the same value.
+      //if (firstNode->getKind() == Kinded::Kind::ReluNodeKind) {
+      if (sinkReluBelowConcat && firstNode->getKind() == Kinded::Kind::ReluNodeKind) {
         llvm::SmallVector<NodeValue, 6> CNInputs;
         for (auto &input : CN->getInputs()) {
           auto *inputRL = dyn_cast<ReluNode>(input);

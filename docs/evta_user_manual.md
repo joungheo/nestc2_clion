@@ -542,6 +542,11 @@ python3 vtabundles_xcmpl/fold_onnx.py deit_tiny.onnx deit_fold.onnx 1,3,224,224
 | `-vta-evta-depthwise` | depthwise channelwise conv를 EVTA에서(`dw_convolution_evta`). `-enable-channelwise-depthwise`에만 걸림 | §7.21 |
 | `-vta-evta-avgpool` | global avgpool을 EVTA ALU에서(`avgpool_evta`, `_alux`만) | isa_ext §8.12 |
 | `-vta-skip-evta-invalidate` | EVTA 출력을 free할 때까지 EVTA 호출만 읽으면 그 출력의 `VTABufferInvalidate`를 뺌(bundle 본문을 줄 단위로 보고 정함; MobileNetV2 0.5 ms) | dpu_compare §6.9 |
+| `-vta-pack-concat` | 채널 concat의 각 부분이 16채널 블록이면 EVTA layout 그대로 블록을 복사(기본 켬) | [evta_model_zoo.md](evta_model_zoo.md) §3 |
+| `-vta-evta-maxpool-pads` | 네 방향 pad가 다른 max pool도 EVTA로(vtalib `maxpool_evta2`; 기본 켬) | model_zoo §3 |
+| `-vta-pad-tail-channels` | 출력 채널이 16의 배수가 아닌 conv를 0으로 채우고 relu / pool 뒤에서 잘라냄(기본 켬; `VTA_PAD_TAIL_LOG=1`로 찍음) | model_zoo §3 |
+| `-vta-hoist-shortcut-pool` | conv와 add 사이의 shortcut max pool을 conv 앞으로 옮겨 add를 conv에 합침(기본 켬) | model_zoo §3 |
+| `-sink-relu-below-concat` | Glow의 relu를 concat 아래로 내리는 최적화(기본 끔; image-classifier와 model-compiler가 같은 값이어야 함) | model_zoo §3 |
 | `-vta-evta-elemadd` | packed int8 add를 정수 a A + b B >> N으로 EVTA ALU에서(`elemadd_evta`) | isa_ext §8.17 |
 | `-vta-elemadd-precise` (**꺼짐**) | 위를 22비트 곱수로(약 1.8배 ALU 시간) | isa_ext §8.17 |
 | `-vta-matmul-conv` | MatMul을 int8로, 상수 오른쪽 MatMul(Linear)을 EVTA 1x1 conv로 | §7.23 |
@@ -1067,6 +1072,7 @@ diff -r /tmp/dumpA /tmp/dumpB && echo same; sudo rm -rf /tmp/dumpA /tmp/dumpB   
 | `EVTA_TIME_NO_BRESET` | 0 | 시간만 잼(결과 틀림): 1×1 conv의 bias reset GEMM만 뺌(bias LOAD는 그대로). `EVTA_BIAS_FOLD`의 상한(2026-12-12, §5.18) |
 | `EVTA_WGT_PP` | 1 | vtalib-systolic: group이 둘 이상인 큰 1×1 conv(`wgtAll`, K2 짝)의 weight를 입력 블록 짝마다 ring 3칸에 한 짝 앞서 받아 GEMM과 겹침(group 경계도 이음). 0이면 group마다 한 번에. 결과 같음, Resnet50Tv 11.62 → 11.10 ms(2026-12-12, `docs/resnet50_optimization.md` §5.19). `EVTA_AHEAD_LOG=1`이면 `EVTA_WGT` 줄 |
 | `EVTA_WGT_PP_Q` | 2 | `EVTA_WGT_PP`의 묶음 크기(입력 블록 수, 짝수). 4 / 8 / 16은 더 느림(§5.19) |
+| `EVTA_WGT_CAP` | 1024 | vtalib-systolic: conv와 EVTA fc가 weight 버퍼의 반쪽마다 이 entry 수만 쓴다(64 – 1,024). 작은 weight 버퍼의 속도 손실을 지금 판에서 재는 용도다. 512 = BRAM 절반, Resnet50Tv +1.9 %([evta_resource_shrink.md](evta_resource_shrink.md) §5) |
 | `EVTA_TIME_BATCH2` | 0 | 시간만 잼(결과 틀림): 일반 conv를 입력 높이 두 배로 임시 버퍼에서 돌림(tile 하나면 tile도 두 배). run 시간의 반 = 두 장 묶음의 장당 시간(2026-12-12, `docs/resnet50_optimization.md` §5.20) |
 | `EVTA_TIME_STORE_NOWAIT` / `EVTA_TIME_INP2_ANY` | 0 | 시간만 잼, 결과 틀림. `STORE_NOWAIT=1`: group의 STORE 뒤 compute가 기다리지 않음(run 마지막 STORE만; acc / out 두 벌의 상한). `=2`(2026-12-14): conv의 마지막 STORE token도 없음(run 끝 `Synchronize` 장벽은 남아 시간은 같다). `=3`: 그 장벽의 STORE 쪽도 없음(run 끝 STORE를 다음 run과 겹치는 것의 상한, `docs/resnet50_optimization.md` §5.23: Resnet50Tv −0.74 ms). `INP2_ANY=1`: weight를 블록마다 올리는 conv에도 `EVTA_INP2` token(weight 두 벌의 상한). 2026-12-12, `docs/resnet50_optimization.md` §5.15 `INP2_ANY=2`(2026-12-15): pool을 STORE에서 하는 conv(conv0)에도 `inp2`를 켠다(conv0의 LOAD / GEMM 겹침 상한, §5.29) |
 | `EVTA_TIME_NO_LG` | 0 | vtalib-systolic, 시간만 잼(결과 틀림, 2026-12-16, `docs/resnet50_optimization.md` §5.32). bit 0: replay의 load ↔ compute token을 뺀다(run 끝의 한 쌍만 남김): run 시간이 두 모듈 가운데 긴 쪽이 된다. bit 1: GEMM을 모두 한 step으로. `=3` + `EVTA_ASYNC=0 EVTA_REPLAY_LOG=2`: run마다 LOAD / STORE만의 시간, `=1` + `EVTA_MEMEXP=15`: GEMM만의 시간 |

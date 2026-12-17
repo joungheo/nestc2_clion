@@ -36,6 +36,11 @@ int convolution_wo_tr_pool(int8_t* input, int8_t *kernel, int32_t *bias, int8_t 
 //#### JO added (2026-10-31): max pool on the EVTA, input >= 0, EVTA layout (see VTABundle.cpp)
 int maxpool_evta(int8_t *input, int8_t *output, int N, int H, int W, int C, int KH, int KW, int pad_size,
                  int stride_size, void *vtaCmdH, uint32_t idEVTA = 0);
+//#### JO added (2026-12-17): the same with the four pads on their own (top, left, bottom, right); the input must be >= 0
+//#### wherever a pad is (the LOAD pads with 0). VTA_MAXPOOL_EVTA2: a bundle can test for it.
+#define VTA_MAXPOOL_EVTA2 1
+int maxpool_evta2(int8_t *input, int8_t *output, int N, int H, int W, int C, int KH, int KW, int padT, int padL,
+                  int padB, int padR, int stride_size, void *vtaCmdH, uint32_t idEVTA = 0);
 //#### JO added (2026-11-02): fully connected layer on the EVTA, the arguments of fullyconnected (see VTABundle.cpp)
 int fullyconnected_evta(int8_t *input, float inputScale, int32_t inputOffset, int8_t *kernel, float kernelScale,
                         int32_t kernelOffset, int8_t *bias, float biasScale, int32_t biasOffset, int8_t *output,
