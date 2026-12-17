@@ -399,6 +399,9 @@ sudo cp /home/xilinx/JO/npuprg/bit/<목적>_<YYMMDD>/vtahw_<dir>.bin /lib/firmwa
      `vtabundles_xcmpl/save_exe_set.sh [-s <끝 이름>] exe_<yymmdd>_<vtalib commit> hw*/<Dir> ...`(보드 `bit/exe_sets/`).
   3. 예전 vtalib: `utils/hwver/old_vtalib.sh <tag|commit> [single|multievtax4] <target> ...`(worktree `../nestc_hwver/<이름>`,
      build dir `build_pc*_pcsysv_<이름>` / 보드 `build*_sysv_<이름>`, 실행 파일 `<target>_pcsysv_<이름>`, `run_prof.sh -s <그 이름>`).
+  4. 예전 컴파일러까지(예전 단계를 그때의 조건으로 다시 재기, Resnet50 두 모델): PC `utils/hwver/old_step.sh <commit> <tag>`
+     (`EXTRA=`, `PROF=`, `MODELS=`; worktree `../nestc_hwver/r50tv_steps`, 결과 `../nestc_hwver/steps_out/<tag>_<c|t>/`),
+     보드 `sudo sh utils/hwver/old_step_run.sh <cfg 파일>`(줄: `<tag> <bitstream 끝 이름> [환경변수=값]`). [evta_hw_versions.md](evta_hw_versions.md) §4.4.
 
 ## 3. bundle 소스 만들기 (시뮬레이터 빌드 `Debug2_remote`)
 

@@ -18,6 +18,32 @@ ZCU102에서 우리 EVTA와 AMD의 DPU(Vitis AI의 NPU IP)를 **같은 float 모
 
 ## 1. 요약
 
+**지금(2026-12-17): 같은 float 모델(torchvision ResNet-50, TF-slim MobileNetV2), 같은 ZCU102.**
+
+| 모델 | 구성 | 클럭당<br>MAC | 1장<br>ms | fps | GOPS | DPU S<br>대비 % | 가동률<br>% | ImageNet val top-1 %<br>float → int8 |
+|---|---|---|---|---|---|---|---|---|
+| ResNet50<br>(`Resnet50TvTest`) | DPU S (B4096 1개, 1 thread) | 2,048 | 12.51 | 79.92 | 653.6 | 100 | 57 | 76.1 → 76.0<br>(−0.1) |
+| | **EVTA 1개** (single `_st03j`,<br>uint8 입력, §6.13) | 2,048 | **9.88** | **101.2** | **828** | **127** | 70 | 76.15 → 75.29<br>(−0.86) |
+| | EVTA 4개 (multi4 `_rqa` 350 / 525 MHz,<br>int8 입력) | 2,048 | 44.8 | 89.2 | 729 | 112 | 68 | 같은 bundle |
+| | (참고) DPU T (B4096 3개, 여러 thread) | 6,144 | – | 189.7 | 1,551 | 237 | 45 | – |
+| MobileNetV2<br>(`MobileNetV2TfTest`) | DPU S | 2,048 | 3.70 | 270.0 | 178 | 100 | 15 | 70.13 → 67.67<br>(−2.46) |
+| | **EVTA 1개** (single `_st03j`,<br>uint8 입력, §6.13) | 2,048 | **4.46** | **224.3** | 148 | 83 | 12 | 71.80 → 68.43<br>(−3.37) |
+| | EVTA 4개 (multi4 `_rqa` 350 / 525 MHz,<br>int8 입력) | 2,048 | 10.52 | **380.1** | 250 | 141 | 23 | 같은 bundle |
+| | (참고) DPU T | 6,144 | – | 764.4 | 503 | 283 | 15 | – |
+
+- **구성:** EVTA 1개는 32 × 32 GEMM(1,024 MAC)이 밖 클럭 403.1 MHz의 약 1.44배인 579.4 MHz로 돈다. EVTA 4개는 16 × 16 GEMM 넷(1,024 MAC)이 525 MHz(밖 350 MHz)로 돈다. 클럭당 MAC은 DPU처럼 밖(데이터) 클럭 한 번에 2번 곱하는 것으로 센 값이다(DPU: 281 MHz, DSP 클럭 562 MHz).
+- **1장 ms:** 그림 한 장이 들어가서 나올 때까지의 시간이다. DPU S와 EVTA 1개는 장끼리 겹치지 않아 1000 ÷ fps다. EVTA 4개는 copy 하나가 한 장에 쓰는 시간(4 × 1000 ÷ fps)이라 EVTA 1개보다 길다(16 × 16 GEMM, 네 copy가 DDR을 나눠 씀). DPU T는 여러 thread의 처리량만 있어 비웠다.
+- **GOPS:** 1장 연산량을 양쪽 모두 우리 bundle 값으로 셌다(ResNet50 8.178 GOP, MobileNetV2 0.658 GOP). AMD 표는 8.2 / 0.6 GOP로 세어 DPU S를 655 / 163 GOPS로 적는다.
+- **가동률** = GOPS ÷ peak다. peak는 DPU B4096 1개 1,151(3개 3,453), EVTA 1개 1,186.6(1,024 MAC × 2 × 579.4 MHz), EVTA 4개 1,075 GOPS(4 × 256 MAC × 2 × 525 MHz)다.
+- **재는 범위:** EVTA 1개는 DPU 벤치마크와 같다(uint8 화소 → int8 변환, 실행, softmax / top-K가 시간 안, §6.13). EVTA 4개 값은 12-10에 미리 만든 int8 입력으로 잰 것이다([evta_perf_latest.md](evta_perf_latest.md)). uint8 입력으로는 다시 재지 않았다.
+- **ResNet50은 EVTA 1개가 DPU S보다 27 % 빠르다. MobileNetV2는 EVTA 1개가 DPU S의 83 %이고, EVTA 4개가 141 %다.**
+- **DPU T(B4096 3개)와 견줄 구성은 아직 없다.** 우리 쪽에서 MAC이 가장 많은 구성이 2,048이다. EVTA 4개는 DPU S와 같은 MAC 수의 다른 나눔으로 넣었다.
+- **자원(EVTA 1개 대 B4096 1개):** LUT 69,694 대 53,540(130 %), BRAM36 303 대 257(118 %), DSP 605 대 562(108 %)다.
+- **처음부터의 기록:** ResNet50은 맨 처음 판 632 ms에서 9.88 ms가 됐다(§6.14, [resnet50_optimization.md](resnet50_optimization.md) §0).
+
+**처음 비교(2026-11-24)의 표와 그 뒤의 기록:**
+
+
 | 모델 | | fps | GOPS | 가동률 | ImageNet val top-1: float → int8 |
 |---|---|---|---|---|---|
 | ResNet50 | DPU S (B4096 1개, 1 thread) | 79.9 | 655 | 57 % | 76.1 → 76.0 % (−0.1 %p) |
@@ -726,6 +752,26 @@ hw/script/run_prof.sh -s _pcsysU8d -n 100 Resnet50TvTest                      # 
 env INPUT_UINT8=0 hw/script/run_prof.sh -s _pcsysU8d -n 100 Resnet50TvTest    # 미리 만든 int8
 grep -a "INPUT_UINT8 copy\|THROUGHPUT" hw/Resnet50TvTest/pcsysU8d.log
 ```
+
+### 6.14 Resnet50Tv를 처음 판부터 다시 잼 (2026-12-17, ubuntu2)
+
+DPU와 견주는 모델인 `Resnet50TvTest`는 11-22에 생겼다. 그 앞 단계는 Caffe2 Resnet50으로만 쟀으므로, 각 단계의 commit(컴파일러 · vtalib · main)과 그때의 bitstream으로 Resnet50Tv를 다시 쟀다. EVTA 1개, 1코어, 그림 1장 calibration이다. 단계마다의 값과 대조는 [resnet50_optimization.md](resnet50_optimization.md) §0, 방법은 [evta_hw_versions.md](evta_hw_versions.md) §4.4에 있다.
+
+| 판 | GEMM<br>MAC / 클럭 | 1장<br>ms | fps | GOPS | DPU S<br>대비 % |
+|---|---|---|---|---|---|
+| (참고) 맨 처음 판, 첫 conv는 CPU<br>(ETRI 원본 EVTA) | 256 | 1,757 | 0.57 | 4.7 | 0.7 |
+| **비교의 시작:** 맨 처음 판 + 첫 conv를 EVTA로 | 256 | 632 | 1.58 | 12.9 | 2.0 |
+| Resnet18 기능이 들어간 뒤<br>(systolic `_sa_400mhz`) | 256 | 141.75 | 7.1 | 58 | 8.8 |
+| requantize 판(`_rq`), schedule,<br>fc, 입력 겹침, DMA 묶기 | 256 | 72.61 | 13.8 | 113 | 17 |
+| ALU 확장(`_alux3`), epilogue,<br>LOAD 앞당기기, schedule 다시 | 256 | 63.87 | 15.7 | 128 | 20 |
+| calibration 200장 bundle(§6.4의 값) | 256 | 68.41 | 14.6 | 120 | 18 |
+| 지금의 single `_st03j`, int8 입력 | 1,024 | 9.73 | 102.8 | 841 | 129 |
+| 같음, uint8 입력(DPU와 같은 범위, §6.13) | 1,024 | **9.88** | **101.2** | **828** | **127** |
+| DPU S (B4096 1개, 1 thread) | 2,048 | 12.51 | 79.92 | 653.6 | 100 |
+
+- GOPS = 8.178 GOP × fps다. top-1은 11-22의 bundle부터 76.15 → 75.29 %(ImageNet val 50,000장)이고 그 앞 줄은 재지 않았다(그림 1장 calibration).
+- 다시 잰 Caffe2 Resnet50은 13개 단계 모두 그때 적은 값과 0.1 ms 안팎으로 같았다.
+- 같은 calibration의 bundle끼리 보면 632 → 9.88 ms(64배)다.
 
 ## 7. 조건이 다른 점 (해석할 때 주의)
 

@@ -143,7 +143,11 @@ def rjoin():
 
 # ---------------------------------------------------------------- 3. Resnet50Tv 1 image ms, EVTA x 1
 def progress():
-    rows = [  # label, ms, kind (s = software, h = hardware, b = both)
+    # JO changed (2026-12-17): + the first comparison value (2.0: the first version with conv0 on the EVTA, 632 ms) as a broken
+    # bar: the axis (0 .. 70 ms) takes 1 / 3 of the width, the bar is cut (wavy break mark) and drawn 3 x the 68.39 bar.
+    # The unpatched first version (1,757 ms, conv0 on the CPU) is in the text only: not a fair comparison.
+    rows = [  # label, ms, kind (s = software, h = hardware, b = both, z = before this work)
+        ('맨 처음 판 + 첫 conv를 EVTA로 (비교의 시작)', 632, 's'),
         ('torchvision 모델을 처음 돌림', 68.39, 's'), ('소프트웨어 정리', 61.73, 's'), ('RTL load / store DMA', 54.22, 'h'),
         ('GEMM 두 클럭 (B)', 41.34, 'h'), ('32 × 32 GEMM (2b)', 21.28, 'b'), ('ALU rq를 acc에도 (_rqa)', 19.70, 'b'),
         ('GRQA · STHP1 · INP2P, residual을 STORE에서 (_sr)', 14.24, 'b'), ('입력 LOAD 앞당기기, STORE ping-pong, out 두 page (_opg)', 11.76, 'b'),
@@ -152,22 +156,35 @@ def progress():
         ('conv0 입력 미리 묶기, 0인 탭, fc 짝 step', 9.84, 's'), ('STORE를 load의 두 포트로 (_st03j), HP 포트 3 → 2', 9.73, 'h')]
     col = {'s': '#2f5f98', 'h': '#c06a10', 'b': '#6d4596'}
     W, H, x0, y0, bh, gap = 1100, 60 + len(rows) * 30 + 70, 470, 64, 20, 30
-    f = Fig('r50_hw_03_progress', W, H, 'Resnet50Tv 1장 시간, EVTA 1개 (2,048 MAC)')
-    sc = (W - x0 - 90) / 70.0
+    f = Fig('r50_hw_03_progress', W, H, 'Resnet50Tv 1장 시간, EVTA 1개')
+    full = W - x0 - 110
+    sc = full / 3.0 / 70.0
+    xb = x0 + 100 * sc                     # where the long bar is cut
     dx = x0 + 12.5 * sc
-    f.line(dx, y0 - 8, dx, y0 + len(rows) * gap, 'r', 1.4, True)
-    f.text(x0 + 21 * sc, y0 + 10 * gap + 14, '점선: DPU S 12.5 ms (B4096 1개, 2,048 MAC)', 12.5, MK['r'], 'start')
+    f.line(dx, y0 + gap - 8, dx, y0 + len(rows) * gap, 'r', 1.4, True)
+    f.text(dx + 70, y0 + 11 * gap + 14, '점선: DPU S 12.5 ms (B4096 1개, 2,048 MAC)', 12.5, MK['r'], 'start')
     for i, (lb, ms, k) in enumerate(rows):
         y = y0 + i * gap
-        f.text(x0 - 10, y + bh * 0.72, lb, 12.5, INK, 'end')
-        f.add(f'<rect x="{x0}" y="{y}" width="{ms * sc:.1f}" height="{bh}" rx="3" fill="{col[k]}"/>')
-        f.add(f'<text x="{x0 + ms * sc + 6:.1f}" y="{y + bh * 0.72}" font-size="12.5" fill="{INK}" text-anchor="start" paint-order="stroke" stroke="#ffffff" stroke-width="5"'
-              f' font-weight="{"bold" if i == len(rows) - 1 else "normal"}">{ms:.2f}</text>')
+        f.text(x0 - 10, y + bh * 0.72, lb, 12.5, INK, 'end', i == 0)
+        cut = ms > 70
+        w = 3.0 * 68.39 * sc if cut else ms * sc
+        f.add(f'<rect x="{x0}" y="{y}" width="{w:.1f}" height="{bh}" rx="3" fill="{col[k]}"/>')
+        if cut:   # break mark: a white gap between two wavy lines
+            ya, yb, q = y - 5, y + bh + 5, (bh + 10) / 4.0
+            wave = lambda x: f'M{x:.1f},{ya} q8,{q / 2:.1f} 0,{q:.1f} t0,{q:.1f} t0,{q:.1f} t0,{q:.1f}'
+            back = lambda x: f'L{x:.1f},{yb} q8,{-q / 2:.1f} 0,{-q:.1f} t0,{-q:.1f} t0,{-q:.1f} t0,{-q:.1f}'
+            f.add(f'<path d="{wave(xb)} {back(xb + 12)} z" fill="#ffffff"/>')
+            for x in (xb, xb + 12):
+                f.add(f'<path d="{wave(x)}" fill="none" stroke="{INK}" stroke-width="1.4"/>')
+        lab = f'{ms:,.0f} ms' if cut else f'{ms:.2f}'
+        f.add(f'<text x="{x0 + w + 6:.1f}" y="{y + bh * 0.72}" font-size="12.5" fill="{INK}" text-anchor="start" paint-order="stroke" stroke="#ffffff" stroke-width="5"'
+              f' font-weight="{"bold" if i in (0, len(rows) - 1) else "normal"}">{lab}</text>')
     yl = y0 + len(rows) * gap + 14
     f.line(x0, yl - 10, x0 + 70 * sc, yl - 10, 'gr', 1)
     for t in (0, 10, 20, 30, 40, 50, 60, 70):
         f.line(x0 + t * sc, yl - 10, x0 + t * sc, yl - 5, 'gr', 1); f.text(x0 + t * sc, yl + 8, str(t), 11.5, GREY)
     f.text(x0 + 70 * sc + 26, yl + 8, 'ms', 11.5, GREY)
+    f.text(x0 + 70 * sc + 60, yl + 8, '(맨 윗줄은 눈금 밖: 끊어 그림)', 11.5, GREY, 'start')
     for j, (k, nm) in enumerate([('s', '소프트웨어 (컴파일러, vtalib)'), ('h', '하드웨어'), ('b', '하드웨어 + vtalib')]):
         lx = 60 + j * 250
         f.add(f'<rect x="{lx}" y="{yl + 22}" width="14" height="14" rx="3" fill="{col[k]}"/>')

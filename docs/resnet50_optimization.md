@@ -3,7 +3,9 @@
 <style>table { border-collapse: collapse; } th, td { border: 1px solid #888; padding: 3px 6px; }</style>
 
 ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet50 1장을 줄인 과정이다.
-- **처음:** 160.3 ms(systolic 400 MHz, 1코어, Caffe2 Resnet50)였다.
+- **비교의 시작(맨 처음 판 + 첫 conv를 EVTA로):** Resnet50Tv 1장이 **632 ms**(1.58 fps)다. 이 작업 전의 컴파일러 · runtime · ETRI 원본 EVTA에, 첫 conv를 EVTA로 보내는 고침 하나(10-29, 8줄)만 얹은 것이다. 12-17에 처음 commit의 소스로 다시 만들어 쟀다(§2.0).
+- **고침 없는 맨 처음 판:** 1,757 ms(0.57 fps)다. 그 3분의 2는 CPU에서 도는 첫 conv라(첫 conv를 EVTA로 보내는 옵션이 없다) EVTA의 성능을 보는 값으로는 맞지 않아 참고로만 적는다.
+- **Resnet50을 처음 잰 값:** 160.3 ms(systolic 400 MHz, 1코어, Caffe2 Resnet50)였다. 같은 판으로 Resnet50Tv를 다시 재면 141.8 ms다(§0). Resnet18에서 만든 기능이 이미 들어간 뒤다.
 - **소프트웨어(11-05 ~ 11-26):** 62.3 ms가 됐다.
 - **하드웨어로 GEMM을 키운 뒤(12-01 ~ 12-10):** **20.4 ms**(Caffe2), DPU와 같은 float 모델인 torchvision Resnet50(`Resnet50TvTest`)은 **19.70 ms**(50.8 fps)다.
 - **EVTA 4개:** **89.2 fps(729 GOPS)**다. 같은 ZCU102의 AMD DPU S(B4096 1개, 79.92 fps, 653.6 GOPS)보다 연산 속도가 11.6 % 많다(같은 MAC 수).
@@ -54,6 +56,8 @@ ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet50 1장을 줄인 과정
 | 시점 | EVTA ×1<br>1장 ms | EVTA ×1<br>fps | EVTA ×4<br>fps | **EVTA ×4<br>GOPS** | DPU S 대비<br>fps % | top-1 float → int8<br>% (%p) |
 |---|---|---|---|---|---|---|
 | DPU S<br>(B4096 1개, 1 thread) | 12.5 | 79.9 | – | **654** | 100 | 76.1 → 76.0<br>(−0.1) |
+| (참고) 맨 처음 판<br>이 작업 전의 컴파일러 · vtalib,<br>ETRI 원본 EVTA, 첫 conv는 CPU<br>(12-17에 다시 잼, §2.0) | 1,757 | 0.57 | – | – | 0.7 | 안 잼<br>(그림 1장 281 맞음) |
+| **비교의 시작**<br>맨 처음 판 + 첫 conv를 EVTA로<br>(10-29의 8줄 고침만 얹음, §2.0) | **632** | 1.58 | – | – | 2.0 | 안 잼<br>(281 맞음) |
 | 시작<br>torchvision 모델을 처음 돌림<br>(`_alux3` / multi4 `_rq`) | 68.39 | 14.6 | 52.9 | **433** | 66 | 76.15 → 75.29<br>(−0.86) |
 | 소프트웨어 정리<br>CPU 일을 EVTA로, 호출마다 CPU 시간,<br>int8 입력, 1×1 weight 한 LOAD | 61.73 | 16.2 | 57.8 | 473 | 72 | 같음 |
 | RTL load / store DMA<br>(multi4 + HP 포트 QoS) | 54.22 | 18.4 | 70.1 | 573 | 88 | 같음 |
@@ -72,7 +76,8 @@ ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet50 1장을 줄인 과정
 | EVTA 1개<br>conv0 입력 미리 묶기, 0인 탭 건너뛰기,<br>fc 짝 step<br>(같은 `_sp` 판, vtalib 기본)<br>(12-15, §5.28–5.30) | 9.84 | 101.6 | (89.2) | 832(×1) | 127 | 같음 |
 | **지금(EVTA 1개)**<br>STORE를 load의 두 HP 포트로(`_st03j`):<br>HP 포트 3 → 2, LUT −596<br>(12-16, §5.34) | **9.73** | **102.8** | (89.2) | **841**(×1) | **129** | 같음 |
 
-- **열:** EVTA ×1 = EVTA 1개, OMP 1, 1장씩. 이 표의 값은 모두 미리 만든 int8 입력이다(마지막 줄을 uint8 입력으로 재면 9.88 ms, 101.2 fps, 127 %; 위 비교 표). 12-11부터는 `THROUGHPUT 1`(첫 장을 뺀 장당 시간)이다. 장끼리 겹치지 않으므로(`EVTA_ASYNC=0`도 11.10 ms) 1장 지연과 같다. 12-10까지의 1장 ms는 그 전 재는 법이라 1–2 ms 크다(같은 `_rqa` 판에서 19.70 대 17.21 ms, §5.11). EVTA ×4 = EVTA 4개에 bundle copy 4개를 동시에 돌린 처리량이다. 아래 네 줄의 ×4 열은 그대로다(multi4에는 12-11 이후 하드웨어가 아직 없다). 마지막 두 줄 GOPS는 EVTA 1개의 값이다. GOPS = 8.178 GOP × fps. DPU S의 GOPS도 같은 8.178 GOP × 79.92 fps = 653.6이다(AMD 표는 8.2 GOP로 655.3). 모델은 `Resnet50TvTest`(torchvision `IMAGENET1K_V1`, DPU `pt_resnet50`의 float 모델)이다.
+- **맨 위 두 줄(처음 판, §2.0):** 이 작업 전의 컴파일러 · vtalib과 ETRI 원본 EVTA로 12-17에 다시 만들어 쟀다(float 입력). 처음 판 그대로는 첫 conv가 CPU에서 돌아 1,757 ms이고(그 conv가 66 %), 첫 conv를 EVTA로 보내는 고침만 얹으면 632 ms다. 비교는 632 ms에서 시작한다. 그다음 줄(68.39 ms)과의 차이는 Resnet18에서 만든 기능(CPU 일을 EVTA로, 명령 다시 쓰기, systolic GEMM 400 MHz)이다.
+- **열:** EVTA ×1 = EVTA 1개, OMP 1, 1장씩. 맨 위 두 줄을 뺀 이 표의 값은 모두 미리 만든 int8 입력이다(마지막 줄을 uint8 입력으로 재면 9.88 ms, 101.2 fps, 127 %; 위 비교 표). 12-11부터는 `THROUGHPUT 1`(첫 장을 뺀 장당 시간)이다. 장끼리 겹치지 않으므로(`EVTA_ASYNC=0`도 11.10 ms) 1장 지연과 같다. 12-10까지의 1장 ms는 그 전 재는 법이라 1–2 ms 크다(같은 `_rqa` 판에서 19.70 대 17.21 ms, §5.11). EVTA ×4 = EVTA 4개에 bundle copy 4개를 동시에 돌린 처리량이다. 아래 네 줄의 ×4 열은 그대로다(multi4에는 12-11 이후 하드웨어가 아직 없다). 마지막 두 줄 GOPS는 EVTA 1개의 값이다. GOPS = 8.178 GOP × fps. DPU S의 GOPS도 같은 8.178 GOP × 79.92 fps = 653.6이다(AMD 표는 8.2 GOP로 655.3). 모델은 `Resnet50TvTest`(torchvision `IMAGENET1K_V1`, DPU `pt_resnet50`의 float 모델)이다.
 - **top-1:** ImageNet val 50,000장. 속도 단계는 모두 EVTA conv 출력이 byte 단위로 같아 76.15 → 75.29 %가 그대로다. single 2b만 weight −128을 −127로 잘라 출력이 바뀐다. 그래서 val 앞 10,000장에서 K2 판(자르지 않음)과 견줬다(75.54 → 75.50 %, 50,000장은 안 잼).
 - **같은 MAC 수다.** DPU S는 데이터 클럭(281 MHz)마다 2,048 MAC다. 우리 EVTA ×4 g2b는 밖 클럭마다 4 × 512 = 2,048 MAC, EVTA ×1 2b도 2,048 MAC다(GEMM 클럭을 밖의 2배로 셈, §5).
 
@@ -80,7 +85,8 @@ ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet50 1장을 줄인 과정
 
 **강조할 점**
 - **EVTA 1개가 같은 MAC 수의 DPU S보다 연산 속도와 fps가 127 %다(126.7 %).** DPU와 같은 범위(uint8 입력)로 828 대 654 GOPS, 101.2 대 79.9 fps다. 1장 지연도 12.5 → 9.88 ms로 21 % 짧다. 미리 만든 int8 입력으로는 9.74 ms(129 %)다.
-- **EVTA 1개 1장은 68.4 → 9.73 ms(7.0배)다.** 시작(14.6 fps, DPU S의 18 %)에서 여기까지 왔다. Caffe2 Resnet50으로 센 처음 값은 160.3 ms다.
+- **처음과 견주면 632 → 9.88 ms(64배)다.** 비교의 시작은 이 작업 전의 판에 첫 conv를 EVTA로 보내는 고침만 얹은 것이다(1.58 fps, DPU S의 2.0 %, §2.0). 고침 없는 맨 처음 판은 1,757 ms(178배)인데 그 3분의 2가 CPU의 첫 conv라 참고로만 적는다. 둘 다 양자화하지 않은 입력에서 시작하는 시간이다(처음 판은 float, 지금은 uint8 화소).
+- **torchvision 모델을 지금의 흐름으로 처음 돌린 값에서는 68.4 → 9.73 ms(7.0배)다.** 그때(14.6 fps, DPU S의 18 %)는 Resnet18에서 만든 기능이 이미 들어간 뒤다. Caffe2 Resnet50으로 센 처음 값은 160.3 ms다.
 - **절반은 GEMM을 키워서, 나머지는 GEMM 밖 시간을 겹쳐 숨겨서 얻었다.** 32 × 32 GEMM까지 68.4 → 21.3 ms, 그 뒤 LOAD / STORE / requantize / pool을 GEMM과 겹치거나 STORE DMA로 옮겨 21.3 → 9.73 ms다(§5.9–5.34).
 - **정확도는 속도 단계에서 바뀌지 않았다.** EVTA conv 출력이 byte 단위로 같다(weight를 −127로 자른 2b 한 번만 val 앞 10,000장 75.54 → 75.50 %).
 - **EVTA 4개로도 DPU S의 111 %다(729 GOPS, 89.2 fps).** 다만 EVTA 1개보다 느리고 자원이 많다.
@@ -99,58 +105,87 @@ ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet50 1장을 줄인 과정
 
 ## 0. 한눈에
 
-| 단계 | Resnet50<br>1장 ms | Resnet50Tv<br>1장 ms | fps | GOPS | top-1 %<br>Resnet50<br>ImageNetV2 | 바꾼 곳 | 근거 |
-|---|---|---|---|---|---|---|---|
-| 처음 잼<br>(Resnet18 기능 포함, `_sa_400mhz`) | 160.27 | – | 6.2 | 51 | 44.66 | – | §2 |
-| 하드웨어 세 단계<br>(ALU II 1, bias reset, requantize) | 147.92 | – | 6.8 | 55 | 44.66 | **하드웨어** | §2 |
-| ① res2_0 residual 합치기 | 122.46 | – | 8.2 | 67 | 44.66 | 컴파일러<br>+ vtalib | §3.1 |
-| ② Resnet50 모양의 schedule | 85.71 | – | 11.7 | 95 | 44.66 | schedule | §3.2 |
-| ④ fc를 EVTA로 | 83.40 | – | 12.0 | 98 | 44.66 | 컴파일러<br>+ vtalib | §3.3 |
-| ⑥ conv0 입력 복사를 conv와 겹침 | 83.41 →<br>82.21 | – | 12.2 | 99 | 44.66 | vtalib runtime | §3.5 |
-| conv DMA 묶기<br>(`EVTA_CONV_BURST`) | 82.20 →<br>**69.56** | – | 14.4 | 118 | 44.66 | vtalib | §3.6 |
-| avgpool을 EVTA로<br>(`_alux` 380 MHz) | 72.04 →<br>71.20 | – | 14.0 | 115 | 44.66 | 컴파일러<br>+ vtalib | §4 |
-| ALU 확장 + 레지스터,<br>`_alux` 400 MHz | 71.28 →<br>68.82 | – | 14.5 | 119 | 44.66 | **하드웨어** | §4 |
-| 다음 tile LOAD 앞당기기<br>(`EVTA_LOAD_AHEAD=2`) | 68.85 →<br>**65.41** | – | 15.3 | 125 | 44.66 | vtalib | §4 |
-| schedule 다시 찾기<br>(`sched_search.py`) | 65.46 →<br>64.18 | – | 15.6 | 127 | 44.66 | schedule | §4 |
-| calibration 200장,<br>첫 conv 반올림 결함 | 64.18 →<br>64.59 | – | 15.5 | 127 | **52.92** | 컴파일러<br>(정확도) | §4 |
-| torchvision 모델 추가,<br>그 CPU 일을 EVTA로 | – | 68.41 →<br>63.68 | – | – | 52.92 | 컴파일러<br>+ vtalib | §4 |
-| 호출마다 CPU 시간 | 64.48 →<br>63.33 | 63.75 →<br>62.86 | 15.8 | 129 | 52.92 | vtalib runtime | §4 |
-| bundle 다시 만듦, int8 입력<br>(`_alux3` 400 MHz) | 64.48 →<br>**62.27** | 63.75 →<br>**61.73** | 16.1 | 131 | 52.92 | 컴파일러<br>+ main | §4 |
-| RTL load / store DMA<br>`_alux3_dma2` 400 MHz | 59.29 →<br>54.75 | 58.71 →<br>54.22 | 18.3 | 149 | 52.92 | **하드웨어** | §5.1 |
-| uop LOAD 합치기<br>(`EVTA_UOP_MERGE`) | 59.20 →<br>58.17 | 63.17 →<br>62.18 | – | – | 52.92 | vtalib | §5.1 |
-| GEMM 2배 클럭 G<br>278.1 / 556.25 MHz | 57.30 →<br>48.74 | 56.48 →<br>47.65 | 20.5 | 168 | 52.92 | **하드웨어** | §5.2 |
-| U: wgt HP 2개, uop LOAD<br>290 / 580 MHz | 45.56 | 44.50 | 21.9 | 179 | 52.92 | **하드웨어** | §5.2 |
-| B: 비동기 다리<br>403.07 / 579.41 MHz | 43.09 | 42.28 | 23.2 | 190 | 52.92 | **하드웨어** | §5.2 |
-| bias 재사용<br>(`EVTA_BIAS_KEEP`) | 43.10 →<br>43.00 | 42.28 →<br>42.16 | 23.3 | 190 | 52.92 | vtalib | §5.2 |
-| B에서 schedule 다시 찾기 | 43.06 →<br>42.16 | 42.19 →<br>41.34 | 23.7 | 194 | 52.92 | schedule | §5.2 |
-| 32 × 16 GEMM K2<br>363.4 / 522.2 MHz | 42.14 →<br>30.57 | 41.34 →<br>29.84 | 32.7 | 268 | 52.92 | **하드웨어**<br>+ vtalib | §5.3 |
-| K2 bn(ring 좁힘)<br>403.07 / 579.41 MHz | **28.50** | **27.85** | 35.1 | 287 | 52.92 | **하드웨어** | §5.3 |
-| 32 × 32 GEMM 2b<br>O2 끔 → 켬 | 28.62 →<br>23.60 | 27.96 →<br>22.86 | 42.4 | 347 | 52.92 | **하드웨어**<br>+ vtalib | §5.4 |
-| 두 반쪽을 명령 하나로,<br>O2 커널 수 2배 | 23.60 →<br>22.44 | 22.84 →<br>21.82 | 44.6 | 364 | 52.92 | vtalib | §5.5 |
-| reset / bias reset의<br>두 반쪽을 uop 하나로 | 22.43 →<br>**21.91** | 21.79 →<br>**21.28** | **45.7** | **373** | 52.92 | vtalib | §5.6 |
-| ALU rq 결과를 acc에도<br>(`_rqa` 398.1 / 572.3 MHz) | 21.93 →<br>20.36 | 21.32 →<br>19.70 | 49.1 | 402 | 52.92 | **하드웨어**<br>+ vtalib | §5.8 |
-| *여기부터 1장 = 처리량*<br>*(`THROUGHPUT 1`, 같은 `_rqa` 판)* | – | 19.70 →<br>17.21 | – | – | 52.92 | 재는 법 | §5.11 |
-| conv0 + pool 짝, residual 짝,<br>run 시작만 하고 돌아옴,<br>conv0 tile 28 × 28 | – | 17.21 →<br>15.83 | – | – | 52.92 | vtalib<br>+ schedule | §5.10 |
-| GEMM rq를 acc에도, STORE를 HP1로,<br>inp LOAD 두 포트(gsi 395.6 / 568.8 MHz) | 16.41 →<br>15.69 | 15.83 →<br>15.15 | 63.7 | 521 | 52.92 | **하드웨어**<br>+ vtalib | §5.10 |
-| replay run 이어 넣기<br>(`EVTA_CHAIN`) | 15.68 →<br>15.56 | 15.15 →<br>15.04 | 64.3 | 526 | 52.92 | vtalib | §5.12 |
-| residual을 STORE에서<br>(`_sr` 390.0 / 560.5 MHz) | 15.56 →<br>14.20 | 15.06 →<br>14.24 | 70.4 | 576 | 52.92 | **하드웨어**<br>+ vtalib | §5.13 |
-| 입력 LOAD 한 블록 더 앞서<br>(`EVTA_INP2`) | 14.20 →<br>13.44 | 14.24 →<br>13.48 | 74.4 | 608 | 52.92 | vtalib | §5.14 |
-| STORE ping-pong<br>(`EVTA_ST_PP`) | 13.46 →<br>12.21 | 13.49 →<br>12.27 | 81.9 | 670 | 52.92 | vtalib | §5.16 |
-| out 두 page(`_opg`),<br>배치 AltSpreadLogic_high<br>396.2 / 569.5 MHz | 12.21 →<br>11.72 | 12.27 →<br>11.76 | 85.3 | 698 | 52.92 | **하드웨어**<br>+ vtalib | §5.17 |
-| 1×1 weight를 GEMM과 겹침<br>(`EVTA_WGT_PP`) | 11.72 →<br>11.26 | 11.76 →<br>11.31 | 88.8 | 726 | 52.92 | vtalib | §5.19 |
-| bias를 첫 GEMM에<br>(`_bf` 392.5 / 564.3 MHz) | 11.26 →<br>11.06 | 11.31 →<br>11.10 | 90.4 | 739 | 52.92 | **하드웨어**<br>+ vtalib | §5.18 |
-| max pool을 STORE에서<br>(`_sp` 403.1 / 579.4 MHz,<br>incremental 배치) | 11.06 →<br>**10.40** | 11.11 →<br>**10.45** | 96.1 | 786 | 52.92 | **하드웨어**<br>+ vtalib | §5.22 |
-| STORE 포트의 쓰기 QoS 0<br>(같은 `_sp` 판, vtalib 기본) | – | 10.45 →<br>**10.32** | – | – | 52.92 | vtalib | §5.25 |
-| run 끝 STORE를 다음 run과 겹침<br>(`EVTA_RUN_TAIL`, vtalib 기본) | – | 10.32 →<br>**10.09** | – | – | 52.92 | vtalib | §5.27 |
-| 다음 장의 conv0 입력 미리 묶기(`EVTA_INPUT_PRE`),<br>conv0의 0인 탭 건너뛰기(`EVTA_TAP_SKIP`),<br>fc 짝 step(`EVTA_FC_PAIR`) | – | 10.09 →<br>**9.84** | – | – | 52.92 | vtalib,<br>공통 main | §5.28–5.30 |
-| STORE를 load의 두 HP 포트로<br>(`_st03j` 403.1 / 579.4 MHz,<br>HP 포트 3 → 2, LUT −596) | – | 9.78 →<br>**9.73** | – | – | 52.92 | **하드웨어** | §5.34 |
+| 단계 | Resnet50Tv<br>1장 ms | fps | GOPS | top-1 %<br>Resnet50Tv<br>ImageNet val | 바꾼 곳 | 근거 |
+|---|---|---|---|---|---|---|
+| (참고) 맨 처음 판<br>이 작업 전의 컴파일러 · vtalib,<br>ETRI 원본 EVTA, 첫 conv는 CPU | 1,757 | 0.57 | 4.7 | 안 잼 | – | §2.0 |
+| **비교의 시작**<br>맨 처음 판 + 첫 conv를 EVTA로<br>(0을 채워 16채널로, 8줄) | **632** | 1.58 | 12.9 | 안 잼 | 컴파일러 | §2.0 |
+| 처음 잼<br>(Resnet18 기능 포함, `_sa_400mhz`) | 141.75 | 7.1 | 58 | 안 잼 | – | §2 |
+| 하드웨어 세 단계<br>(ALU II 1, bias reset, requantize) | 141.75 →<br>128.85 | 7.8 | 63 | 안 잼 | **하드웨어** | §2 |
+| ① res2_0 residual 합치기<br>(Resnet50Tv에는 걸리지 않음) | 128.85 →<br>129.20 | 7.7 | 63 | 안 잼 | 컴파일러<br>+ vtalib | §3.1 |
+| ② Resnet50 모양의 schedule | 129.20 →<br>**92.80** | 10.8 | 88 | 안 잼 | schedule | §3.2 |
+| ④ fc를 EVTA로 | 92.80 →<br>90.51 | 11.0 | 90 | 안 잼 | 컴파일러<br>+ vtalib | §3.3 |
+| ⑥ conv0 입력 복사를 conv와 겹침 | 90.51 →<br>88.90 | 11.2 | 92 | 안 잼 | vtalib runtime | §3.5 |
+| conv DMA 묶기<br>(`EVTA_CONV_BURST`) | 85.39 →<br>**72.61** | 13.8 | 113 | 안 잼 | vtalib | §3.6 |
+| avgpool을 EVTA로<br>(`_alux` 380 MHz) | 75.04 →<br>74.20 | 13.5 | 110 | 안 잼 | 컴파일러<br>+ vtalib | §4 |
+| conv epilogue<br>(Resnet50Tv의 남은 residual 하나가 합쳐짐,<br>`_alux` 380 MHz) | 74.20 →<br>71.00 | 14.1 | 115 | 안 잼 | 컴파일러<br>+ vtalib | §4 |
+| ALU 확장 + 레지스터,<br>`_alux` 400 MHz | 71.00 →<br>68.59 | 14.6 | 119 | 안 잼 | **하드웨어** | §4 |
+| 다음 tile LOAD 앞당기기<br>(`EVTA_LOAD_AHEAD=2`) | 68.58 →<br>**65.14** | 15.4 | 126 | 안 잼 | vtalib | §4 |
+| schedule 다시 찾기<br>(`sched_search.py`, `_alux3` 400 MHz) | 65.15 →<br>63.87 | 15.7 | 128 | 안 잼 | schedule | §4 |
+| calibration 200장(KL + pow2 MSE),<br>첫 conv 반올림 결함 고침<br>(Resnet50Tv는 CPU 일이 생김) | 63.87 →<br>68.37 | 14.6 | 120 | **75.29** | 컴파일러<br>(정확도) | §4 |
+| 그 CPU 일(입력 전처리, relu)을 EVTA로<br>(torchvision 모델을 정식으로 추가) | 68.41 →<br>63.68 | 15.7 | 128 | 75.29 | 컴파일러<br>+ vtalib | §4 |
+| 호출마다 CPU 시간 | 63.75 →<br>62.86 | 15.9 | 130 | 75.29 | vtalib runtime | §4 |
+| bundle 다시 만듦, int8 입력<br>(`_alux3` 400 MHz) | 63.75 →<br>**61.73** | 16.2 | 132 | 75.29 | 컴파일러<br>+ main | §4 |
+| RTL load / store DMA<br>`_alux3_dma2` 400 MHz | 58.71 →<br>54.22 | 18.4 | 151 | 75.29 | **하드웨어** | §5.1 |
+| uop LOAD 합치기<br>(`EVTA_UOP_MERGE`) | 63.17 →<br>62.18 | – | – | 75.29 | vtalib | §5.1 |
+| GEMM 2배 클럭 G<br>278.1 / 556.25 MHz | 56.48 →<br>47.65 | 21.0 | 172 | 75.29 | **하드웨어** | §5.2 |
+| U: wgt HP 2개, uop LOAD<br>290 / 580 MHz | 44.50 | 22.5 | 184 | 75.29 | **하드웨어** | §5.2 |
+| B: 비동기 다리<br>403.07 / 579.41 MHz | 42.28 | 23.7 | 193 | 75.29 | **하드웨어** | §5.2 |
+| bias 재사용<br>(`EVTA_BIAS_KEEP`) | 42.28 →<br>42.16 | 23.7 | 194 | 75.29 | vtalib | §5.2 |
+| B에서 schedule 다시 찾기 | 42.19 →<br>41.34 | 24.2 | 198 | 75.29 | schedule | §5.2 |
+| 32 × 16 GEMM K2<br>363.4 / 522.2 MHz | 41.34 →<br>29.84 | 33.5 | 274 | 75.29 | **하드웨어**<br>+ vtalib | §5.3 |
+| K2 bn(ring 좁힘)<br>403.07 / 579.41 MHz | **27.85** | 35.9 | 294 | 75.29 | **하드웨어** | §5.3 |
+| 32 × 32 GEMM 2b<br>O2 끔 → 켬 | 27.96 →<br>22.86 | 43.7 | 358 | 75.50<br>(앞 1만 장,<br>K2는 75.54) | **하드웨어**<br>+ vtalib | §5.4 |
+| 두 반쪽을 명령 하나로,<br>O2 커널 수 2배 | 22.84 →<br>21.82 | 45.8 | 375 | 같음 | vtalib | §5.5 |
+| reset / bias reset의<br>두 반쪽을 uop 하나로 | 21.79 →<br>**21.28** | **47.0** | **384** | 같음 | vtalib | §5.6 |
+| ALU rq 결과를 acc에도<br>(`_rqa` 398.1 / 572.3 MHz) | 21.32 →<br>19.70 | 50.8 | 415 | 같음 | **하드웨어**<br>+ vtalib | §5.8 |
+| *여기부터 1장 = 처리량*<br>*(`THROUGHPUT 1`, 같은 `_rqa` 판)* | 19.70 →<br>17.21 | 58.1 | 475 | 같음 | 재는 법 | §5.11 |
+| conv0 + pool 짝, residual 짝,<br>run 시작만 하고 돌아옴,<br>conv0 tile 28 × 28 | 17.21 →<br>15.83 | 63.2 | 517 | 같음 | vtalib<br>+ schedule | §5.10 |
+| GEMM rq를 acc에도, STORE를 HP1로,<br>inp LOAD 두 포트(gsi 395.6 / 568.8 MHz) | 15.83 →<br>15.15 | 66.0 | 540 | 같음 | **하드웨어**<br>+ vtalib | §5.10 |
+| replay run 이어 넣기<br>(`EVTA_CHAIN`) | 15.15 →<br>15.04 | 66.5 | 544 | 같음 | vtalib | §5.12 |
+| residual을 STORE에서<br>(`_sr` 390.0 / 560.5 MHz) | 15.06 →<br>14.24 | 70.2 | 574 | 같음 | **하드웨어**<br>+ vtalib | §5.13 |
+| 입력 LOAD 한 블록 더 앞서<br>(`EVTA_INP2`) | 14.24 →<br>13.48 | 74.2 | 607 | 같음 | vtalib | §5.14 |
+| STORE ping-pong<br>(`EVTA_ST_PP`) | 13.49 →<br>12.27 | 81.5 | 667 | 같음 | vtalib | §5.16 |
+| out 두 page(`_opg`),<br>배치 AltSpreadLogic_high<br>396.2 / 569.5 MHz | 12.27 →<br>11.76 | 85.0 | 695 | 같음 | **하드웨어**<br>+ vtalib | §5.17 |
+| 1×1 weight를 GEMM과 겹침<br>(`EVTA_WGT_PP`) | 11.76 →<br>11.31 | 88.4 | 723 | 같음 | vtalib | §5.19 |
+| bias를 첫 GEMM에<br>(`_bf` 392.5 / 564.3 MHz) | 11.31 →<br>11.10 | 90.1 | 737 | 같음 | **하드웨어**<br>+ vtalib | §5.18 |
+| max pool을 STORE에서<br>(`_sp` 403.1 / 579.4 MHz,<br>incremental 배치) | 11.11 →<br>**10.45** | 95.7 | 783 | 같음 | **하드웨어**<br>+ vtalib | §5.22 |
+| STORE 포트의 쓰기 QoS 0<br>(같은 `_sp` 판, vtalib 기본) | 10.45 →<br>**10.32** | 96.9 | 792 | 같음 | vtalib | §5.25 |
+| run 끝 STORE를 다음 run과 겹침<br>(`EVTA_RUN_TAIL`, vtalib 기본) | 10.32 →<br>**10.09** | 99.1 | 811 | 같음 | vtalib | §5.27 |
+| 다음 장의 conv0 입력 미리 묶기(`EVTA_INPUT_PRE`),<br>conv0의 0인 탭 건너뛰기(`EVTA_TAP_SKIP`),<br>fc 짝 step(`EVTA_FC_PAIR`) | 10.09 →<br>**9.84** | 101.6 | 832 | 같음 | vtalib,<br>공통 main | §5.28–5.30 |
+| STORE를 load의 두 HP 포트로<br>(`_st03j` 403.1 / 579.4 MHz,<br>HP 포트 3 → 2, LUT −596) | 9.78 →<br>**9.73** | 102.8 | 841 | 같음 | **하드웨어** | §5.34 |
 
-- **열:** 1장 ms는 EVTA 1개, OMP 1이다. fps와 GOPS는 Resnet50(Caffe2) 열의 값이다(fps = 1000 / ms, "a → b"면 b; GOPS = 8.178 GOP × fps). 두 Resnet50은 연산량이 같고 시간이 2–3 % 다르다.
-- 쓰기 QoS 줄은 Resnet50Tv만 쟀다(Resnet50(Caffe2) 열과 그 fps / GOPS는 재지 않음).
+- **열:** 1장 ms는 EVTA 1개, OMP 1, Resnet50Tv(torchvision ResNet-50)다. fps = 1000 / ms("a → b"면 b), GOPS = 8.178 GOP × fps다. 12-17까지 이 표에는 Resnet50(Caffe2) 열이 있었고 앞 단계는 그 모델로만 쟀다. 그 값은 §2–§4의 본문과 표에 그대로 있다(두 모델은 연산량이 같다).
+- **맨 위 두 줄(12-17에 다시 만들어 잼, §2.0):** 이 작업의 첫 commit(10-02)의 컴파일러 · vtalib과 ETRI 원본 EVTA(16 × 16 GEMM)로 Resnet50Tv를 잰 값이고, fps와 GOPS도 Resnet50Tv의 것이다.
+  - **1,757 ms(참고):** 처음 판 그대로다. 3채널인 첫 conv를 EVTA로 보내는 옵션이 없어 CPU에서 돌고, 그것이 1,159 ms(66 %)다. EVTA의 성능을 보는 값이 아니라서 비교에는 쓰지 않는다.
+  - **632 ms(비교의 시작):** 첫 conv의 입력을 0으로 채워 16채널로 만들어 EVTA로 보낸 것이다(이 작업의 첫 컴파일러 변경, 10-29). EVTA conv 53개가 157.5 ms이고 나머지 474 ms는 CPU 일(layout 변환 203.9, residual add 151.4, fc 37.4, relu 31.3, max pool 21.7)이다.
+  - **그 아래 "처음 잼" 141.75 ms와의 차이**는 Resnet18에서 한 일이다: CPU 일을 EVTA 호출로 옮기고(layout 유지, residual / max pool / fc / 전처리), 명령을 기록해 다시 쓰고, systolic GEMM 400 MHz로 바꿨다([resnet18_optimization.md](resnet18_optimization.md)).
+- **"처음 잼"부터 "calibration 200장"까지 13줄(12-17에 다시 만들어 잼):** 그때는 Resnet50Tv가 없어서 Caffe2 Resnet50으로만 쟀다. 각 단계의 commit을 따로 꺼내(`../nestc_hwver/r50tv_steps`, git worktree) 그 컴파일러로 두 모델을 컴파일하고, 그 vtalib · main으로 빌드해 보드에 남아 있는 그때의 bitstream에서 쟀다(문장별 시간 빌드, 8번 중 뒤 3번, 목록 전체를 두 번 돌려 0.1 ms 안). 모델 파일은 지금의 것이고 calibration은 그때처럼 그림 1장이다(마지막 줄만 그 commit의 200장 profile).
+
+  | 단계 | commit | 끄고 켠 것 | bitstream | Resnet50(Caffe2)<br>다시 잰 값 ms | 그때 적은 값<br>ms | **Resnet50Tv**<br>ms |
+  |---|---|---|---|---|---|---|
+  | 처음 잼 | `ca028f3` | – | `_sa_400mhz` | 160.2 | 160.27 | **141.75** |
+  | 하드웨어 세 단계 | 같음 | bitstream | `_sa_400mhz_rq` | 147.9 | 147.92 | **128.85** |
+  | ① residual | `e5bf5db` | commit | `_rq` | 122.45 | 122.46 | **129.20** |
+  | ② schedule | `46afca1` | commit | `_rq` | 85.65 | 85.71 | **92.80** |
+  | ④ fc | `f071fe0` | commit | `_rq` | 83.40 | 83.40 | **90.51** |
+  | ⑥ 입력 겹침 | `93799e8` | `EVTA_INPUT_STREAM=0` → 기본 | `_rq` | 83.38 →<br>82.19 | 83.41 →<br>82.21 | **90.51 →<br>88.90** |
+  | DMA 묶기 | `d8de578` | `EVTA_CONV_BURST=0` → 기본 | `_rq` | 82.20 →<br>69.60 | 82.20 →<br>69.56 | **85.39 →<br>72.61** |
+  | avgpool | `bf20900` | `-vta-evta-avgpool=false` → 기본 | `_alux` 380 | 72.05 →<br>71.23 | 72.04 →<br>71.20 | **75.04 →<br>74.20** |
+  | conv epilogue | `7a128c5` | commit(앞 줄의 b와) | `_alux` 380 | 71.23 →<br>71.27 | – | **74.20 →<br>71.00** |
+  | ALU 확장 400 MHz | `7a128c5` | bitstream | `_alux` 380 → 400 | 71.27 →<br>68.95 | 71.28 →<br>68.82 | **71.00 →<br>68.59** |
+  | LOAD 앞당기기 | `76fa924` | `EVTA_LOAD_AHEAD=0` → 기본 | `_alux` 400 | 68.86 →<br>65.44 | 68.85 →<br>65.41 | **68.58 →<br>65.14** |
+  | schedule 다시 | `fd1a93b` → `860d8d3` | commit | `_alux3` 400 | 65.41 →<br>64.09 | 65.46 →<br>64.18 | **65.15 →<br>63.87** |
+  | calibration 200장 | `a9b4ad1` | profile + `-vta-round-shift` | `_alux3` 400 | 64.09 →<br>64.48 | 64.18 →<br>64.59 | **63.87 →<br>68.37** |
+
+  - **다시 잰 Caffe2 값이 모든 줄에서 그때 적은 값과 0.1 ms 안팎으로 같다.** 그래서 같은 실행 조건의 Resnet50Tv 값을 그 단계의 값으로 썼다.
+  - **① res2_0 residual 합치기는 Resnet50Tv에 걸리지 않는다.** 그 commit의 Resnet50Tv bundle에는 CPU `elemadd` + `relu`가 하나씩 남는다(Caffe2는 0개). 그 하나는 conv epilogue(11-14)에서 합쳐져 74.20 → 71.00 ms가 된다. Caffe2에는 그 commit의 효과가 없어서(71.23 → 71.27) 원래 표에는 이 줄이 없었다.
+  - **⑥과 DMA 묶기 사이(88.90 → 85.39), DMA 묶기와 avgpool 사이(72.61 → 75.04)는 줄이 이어지지 않는다.** 앞은 그 사이(11-06 ~ 10)의 다른 vtalib 변경이고, 뒤는 bitstream이 `_rq` 400 MHz에서 `_alux` 380 MHz로 바뀌어서다.
+  - **calibration 200장 줄은 Resnet50Tv에서 4.5 ms 느려진다.** 반올림 항만 켜면(`-vta-round-shift`, 그림 1장) 63.84 ms로 그대로다. 200장 profile(KL + pow2 MSE)로 만든 bundle에는 입력 전처리(transpose, quantize, elemsub, elemdiv)가 conv0 묶음에 합쳐지지 않고 relu 하나가 CPU에 남는다(생성된 bundle의 호출 목록으로 확인, 까닭은 그때의 §4). 다음 줄이 그것을 EVTA 쪽으로 옮긴 것이다. 68.37 ms는 그때 적은 값 68.41 ms와 같다.
+  - Resnet50Tv가 처음 두 줄에서 Caffe2보다 18 ms 빠른 까닭은 보지 않았다.
 - **"a → b":** 같은 때 이전 판(bitstream, vtalib, 환경변수)과 번갈아 잰 값이다. 줄마다 실행 파일과 재는 법이 달라 줄끼리는 1–5 % 어긋난다. 예를 들어 uop LOAD 합치기 줄은 첫 장(기록)까지 넣은 100장 평균이라 다른 줄보다 크다(fps를 적지 않았다). RTL DMA부터는 PC cross build 실행 파일(`_pcsys*`)로 쟀다.
-- **top-1:** Resnet50(Caffe2), ImageNetV2 10,000장([evta_accuracy.md](evta_accuracy.md) §6). 속도 단계는 모두 출력 byte가 같다(conv dump, `EVTA_RES_CHECK=1`; 초기 단계는 분류 281, 확률 0.581379가 그대로). 그래서 정확도를 고치기 전의 값 44.66 %가 그 앞 줄들의 값이다. 2b 판도 Resnet50(Caffe2)에는 −128 weight가 없어 출력이 K2와 같다.
-- **Resnet50Tv 열:** ImageNet val 50,000장 76.15 → 75.29 %(−0.86 %p)가 2b 앞까지 모든 줄의 값이다. 2b부터는 val 앞 10,000장 75.54 → 75.50 %다(위 "목표" 표).
-- **줄어든 폭:** Resnet50(Caffe2) 160.27 → 21.91 ms(7.3배, 2b까지)다. 소프트웨어로 160.3 → 62.3 ms(2.6배), 하드웨어로 62.3 → 21.9 ms(2.8배)다. 그 뒤 12-10 ~ 12에 Resnet50Tv 19.70(1장) / 17.21(처리량) → **11.10 ms**가 됐다(처리량 기준 −35 %). 그 가운데 하드웨어(`_rqa`, gsi, `_sr`, `_opg`, `_bf`)와 vtalib(겹치기)이 거의 반씩이다.
+- **top-1:** Resnet50Tv, ImageNet val 50,000장 76.15(float) → 75.29 %(−0.86 %p)다([evta_dpu_compare.md](evta_dpu_compare.md) §4). 11-22의 bundle부터 잰 값이고, 속도 단계는 모두 출력 byte가 같아 그대로다(conv dump, `EVTA_RES_CHECK=1`). 그 앞 줄은 그림 1장으로 calibration한 bundle이라 재지 않았다(그림 1장의 분류 281만 확인). Resnet50(Caffe2)의 ImageNetV2 값(44.66 → 52.92 %)은 [evta_accuracy.md](evta_accuracy.md) §6에 있다.
+- **2b부터:** weight −128을 −127로 잘라 출력이 바뀌므로 val 앞 10,000장에서 K2 판과 견줬다(75.54 → 75.50 %, 위 "목표" 표).
+- **줄어든 폭:** "처음 잼"에서 2b까지 141.75 → 21.28 ms(6.7배)다. 소프트웨어로 141.8 → 61.7 ms(2.3배), 하드웨어로 61.7 → 21.3 ms(2.9배)다(Resnet50(Caffe2)로는 160.27 → 21.91 ms, 7.3배). 그 뒤 12-10 ~ 12에 19.70(1장) / 17.21(처리량) → **11.10 ms**가 됐다(처리량 기준 −35 %). 그 가운데 하드웨어(`_rqa`, gsi, `_sr`, `_opg`, `_bf`)와 vtalib(겹치기)이 거의 반씩이다.
 - **12-10 뒤 줄:** "a → b"의 a는 그 단계 바로 앞 판 / 설정으로 같은 날 번갈아 잰 값이다. 클럭이 바뀐 줄(`_sr`, `_opg`, `_bf`)은 클럭 손해가 들어 있다(§5.13, §5.17, §5.18).
 
 ## 1. 측정 조건
@@ -164,6 +199,72 @@ ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet50 1장을 줄인 과정
 | 측정 | 11-26까지 `run_prof.sh -s _systimed -r` / `_sysprof -r`, 25장 중 runs 2–25 중앙값. 그 뒤 `run_prof.sh -n 25`(× 4) 판을 번갈아 2번 평균. EVTA 4개는 `m4perf.sh`(`build/g2clk/`, copy마다 25장) |
 
 ## 2. 출발점: Resnet18에서 한 일은 들어갔는데 왜 느린가 (11-05)
+
+### 2.0 맨 처음 판으로 잰 Resnet50Tv: 1,757 ms (12-17에 다시 만들어 잼)
+
+**구성.** ZCU102, ETRI 원본 EVTA bitstream(`zcu102_1x16_i8w8a32_16_16_19_18.bin`, HLS GEMM 16 × 16 = 클럭당 256 MAC), 이 작업의 첫 commit `37a0d57`(10-02)의 컴파일러와 `vta/vtalib`(`9629ceb`), Resnet50Tv, 1코어, 1장씩.
+
+이 문서의 다른 "처음" 값(Caffe2 160.3 ms, Resnet50Tv 68.4 ms)은 Resnet18에서 만든 기능이 들어간 뒤에 잰 것이다. 이 작업 전의 판에서는 Resnet50을 잰 적이 없어서, 그때의 소스로 다시 만들어 쟀다.
+
+- **컴파일러:** `37a0d57`을 따로 꺼내(`../nestc_hwver/first_37a0d57`) `model-compiler` / `image-classifier`를 빌드했다. 그 commit은 ETRI의 NEST-C에 보드에서 돌리기 위한 고침(캐시 flush / invalidate, ISA 2 bit)만 더한 것이다.
+- **bundle:** 그때의 `Resnet50Test` CMake 명령 그대로(그림 1장 `cat_285.png`로 profile, `symmetric_with_power2_scale`) 지금의 torchvision ONNX를 컴파일했다. conv 53개 중 52개가 EVTA 호출(`convolution_wo_tr`)이고 첫 conv는 CPU에서 int8로 돈다(`nonvtaconvolution`). residual add, relu, max pool, fc, 평균 pool은 모두 CPU다.
+- **실행 파일:** 그때의 vtalib과 main(`caffe2_resnet50Main.cpp`)으로 cross build했다. main에는 추론을 여러 번 부르고 벽시계 시간을 찍는 줄만 더했다(원래는 `clock()`으로 한 번).
+- **결과:** 5번 연속 1,756–1,760 ms로 고르다(두 번 반복, OMP 1과 4가 같음). top-1 281(confidence 0.724)로 맞다. 정확도는 재지 않았다.
+
+| bitstream | 1장<br>ms | fps |
+|---|---|---|
+| **ETRI 원본** | **1,757** | **0.57** |
+| 우리 HLS 판 333 MHz (`vtahw_single_y219`) | 1,748 | 0.57 |
+| 우리 HLS 판 380 MHz (`..._380mhz`) | 1,743 | 0.57 |
+
+클럭을 바꿔도 14 ms밖에 줄지 않는다. 시간의 92 %가 EVTA 밖에 있기 때문이다.
+
+**어디서 드는가** (ETRI 원본 판, 문장별 시간 `timed_bundle.py`, 세 번째 추론, 합 1,755.9 ms)
+
+| 일 | 호출<br>수 | 시간<br>ms | 몫<br>% | 지금은 |
+|---|---|---|---|---|
+| 첫 conv, CPU int8 (`nonvtaconvolution`) | 1 | 1,159.0 | 66.0 | EVTA (conv0 pack) |
+| layout 변환 NHWC ↔ EVTA (`transpose_*`) | 104 | 188.5 | 10.7 | 없음 (EVTA layout 유지) |
+| residual add, CPU (`elemadd`) | 16 | 151.4 | 8.6 | STORE DMA가 더함 (`_sr`) |
+| **EVTA conv 52개 (`convolution_wo_tr`)** | 52 | **140.7** | **8.0** | 전체 9.88 ms |
+| fc, CPU | 1 | 37.3 | 2.1 | EVTA |
+| relu, CPU | 16 | 31.4 | 1.8 | conv의 requantize에 |
+| max pool, CPU | 1 | 21.6 | 1.2 | STORE DMA (`_sp`) |
+| VTA buffer 할당 / 해제 | 208 | 16.1 | 0.9 | 재사용 |
+| 그 밖 (평균 pool, 양자화, flush 등) | | 9.9 | 0.6 | |
+
+- **첫 conv 하나가 3분의 2다.** 7 × 7, 3 → 64 채널(118 Mops)을 CPU에서 한 번에 한 곱씩 계산한다.
+- **EVTA conv 52개는 140.7 ms(7,938 Mops, 56 GOPS)다.** 이것만 보면 지금의 9.88 ms(전체)와 14배 차이다.
+- **첫 conv를 빼도 597 ms다.** 나머지 CPU 일(변환, add, fc, relu, pool)이 456 ms로 EVTA 시간의 3배가 넘는다. Resnet18에서 먼저 한 일(§2 아래, [resnet18_optimization.md](resnet18_optimization.md))이 바로 이것을 EVTA로 옮긴 것이다.
+
+**첫 conv를 다르게 돌리는 길 (처음 판에 있던 것과 없던 것)**
+
+처음 판의 컴파일러는 입력 채널이 16의 배수인 conv만 EVTA로 보낸다(`VTASave.cpp` `saveConvolutionInst`의 `srcDims[3] % 16 == 0`). 그래서 3채널인 첫 conv를 EVTA로 보내는 옵션은 없다. 채널을 0으로 채워 16채널로 만드는 코드는 있었지만 BNN 빌드(`VTA_BNN`)에서만 쓰였다.
+
+| 첫 conv | 처음 판에<br>있나 | 첫 conv<br>ms | 1장<br>ms | 380 MHz 판<br>ms | 결과 |
+|---|---|---|---|---|---|
+| CPU int8 (`nonvtaconvolution`), Resnet50의 기본 | 있음 | 1,159.0 | **1,757** | 1,743 | 281 맞음 |
+| CPU float (`convolutionFloat`),<br>`VTASkipQuantizeNodes.txt`로 양자화에서 뺌<br>(ETRI가 Resnet18에 쓰던 옵션) | 있음 | 1,538.3 | 2,142 | 2,128 | 971 (틀림) |
+| EVTA, 16채널로 0 채움<br>(10-29 commit `7d15263`의 8줄을 얹음) | **없음** | 약 16.9 + 6.8<br>(conv는 EVTA 53개와 52개의 차,<br>+ 입력 복사) | **632** | 614 | 281 맞음 |
+
+- **float 옵션은 더 느리고 결과가 틀렸다.** 뺄 노드 이름(`_Sub`, `_Div`, `_net_conv1_Conv__2`)은 Resnet18의 목록을 본떠 정했다. 틀린 까닭은 찾지 않았다.
+- **첫 conv를 EVTA로 보내면 632 ms다.** 이 고침은 이 작업의 첫 컴파일러 변경(10-29)이고, 있던 0 채움 코드를 BNN이 아닐 때도 쓰게 한 것이다. EVTA conv 53개 157.5 ms, 나머지 474 ms는 CPU다(add 151.4, layout 변환 203.9, fc 37.4, relu 31.3, max pool 21.7 등).
+- **Resnet18에서는 float 첫 conv가 76.7 ms였다**(10-26, [evta_runtime_aot.md](evta_runtime_aot.md) §3). 그것은 CPU 연산을 고친 10-19의 vtalib(`cd5590c`)으로 잰 값이고, 처음 판의 vtalib에서는 같은 모양의 conv가 1.5 초다.
+
+```bash
+# PC (nestc-build 컨테이너): 옛 컴파일러 빌드, bundle 생성, 보드용 cross build
+# (gen_sq.sh / xb_sq.sh: float 첫 conv, gen_c0.sh / xb_c0.sh: 첫 conv를 EVTA로. conv0_evta.patch를 얹은 상태로 남아 있다)
+../nestc_hwver/first_37a0d57/cfg.sh     # model-compiler, image-classifier (하위 모듈은 지금 tree에서 복사)
+../nestc_hwver/first_37a0d57/gen.sh     # Debug2_remote/r50tv/resnet50.cpp, .weights.bin
+../nestc_hwver/first_37a0d57/xb.sh      # vtabundles_xcmpl/hw/Resnet50Test/vtaCaffe2Resnet50Bundle_first (xbt.sh: 문장별 시간)
+# 보드 (/home/xilinx/JO/first_r50tv, root): ETRI 판을 올리고 5번
+vtabundles_xcmpl/hw/script/load_bit.sh zcu102_1x16_i8w8a32_16_16_19_18.bin
+OMP_NUM_THREADS=1 RUNS=5 ./vtaCaffe2Resnet50Bundle_first <tree>/glow/tests/images/imagenet/cat_285.png
+```
+
+옛 소스 dir(`../nestc_hwver/first_37a0d57`, 빌드 포함 git에 없음)과 보드의 `first_r50tv/`는 남겨 두었다. 실행 뒤에는 기본 bitstream을 다시 올렸다.
+
+### 2.1 Resnet18의 기능이 들어간 뒤 (11-05)
 
 같은 실행 파일을 systolic 비트스트림 네 개에서 차례로 돌렸다.
 

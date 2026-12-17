@@ -77,45 +77,189 @@ utils/hwver/build_info.sh add bit/<dir>/build_info.txt exe  "exe_sets/<set>: <�
 
 ## 3. 주요 판 (보드 `/lib/firmware`, 보관 dir `bit/`)
 
-| bitstream (`vtahw_zcu102_1x16_i8w8a32_` 뒤) | md5 앞 8자 | 소스 tag (= commit) | 만든 법, WNS | vtalib-systolic | 쓰임 | 보관 dir, 실행 파일 세트 |
-|---|---|---|---|---|---|---|
-| `16_16_19_18_380mhz.bin`, `16_15_18_17_4evta_380mhz.bin` 등 | | `hw-hls-380-261028` (`709b616`) | HLS GEMM 380 MHz, HP 333 | (`vta/vtalib`) | `BIN` 기본(`run_all.sh`, HLS vtalib) | `bit/evta_single_380MHz_pass_261028/` 등 |
-| `16_16_19_18_sa_400mhz_rq.bin` | 56645900 | `hw-single-sa-rq-261104` (`8ff0e4b`) | ExplorePostRoutePhysOpt, +0.039 | `d26c3e3` 이후 | single 기본 11-04 ~ 11-21 | `bit/evta_sys_rq_400MHz_pass_261104/` |
-| `16_15_18_17_4evta_sa_400mhz_rq.bin` | 6a7b3df3 | `hw-multi4-sa-rq-261104` (`797a4ad`) | ExtraNetDelay_high + y219 흐름, +0.002 | `d26c3e3` 이후 | multi4 기본 11-04 ~ 11-23 | `bit/evta_multi4_rq_400MHz_pass_261104/` |
-| `16_16_19_18_sa_alux3_400mhz_rq.bin` | 52616f85 | `hw-single-alux3-261115` (`8191320`) | ExplorePostRoutePhysOpt, +0.022 | `8191320` 이후 | **single 기본(11-22부터)** | `bit/evta_single_alux3_400MHz_261115/`; `exe_261126_38e3da6`, `exe_261123_398f358` |
-| `16_15_18_17_4evta_sa_amul_400mhz_hp322_rq.bin` | 12824472 | `hw-multi4-amul-261123` (`4b80d48`) | y219 흐름 + HP 321.7 MHz, 0.000 | `398f358` 이후 | multi4 기본 11-24 ~ 11-25 | `bit/evta_multi4_amul_400MHz_pass_261123/` |
-| `16_15_18_17_4evta_sa_amul_dw_400mhz_hp304_rq.bin` | 8ebdfbb4 | `hw-multi4-amul-dw-261125` (`818a73c`) | `VTA_CONTAIN=1` y219 흐름 + HP 304.3 MHz, +0.002 | `818a73c` 이후 | multi4 기본 11-26 ~ 12-01 | `bit/evta_multi4_amul_dw_400MHz_261125/`; `exe_261126_38e3da6`, `exe_261127_6c862f4` |
-| `16_15_18_17_4evta_sa_amul_dw_dma2_396mhz_hp333_rq.bin` | 7bbe32c4 | `hw-multi4-amul-dw-dma2-261201` (12-02 커밋) | `DMA=2`, `VTA_CONTAIN=1` y219 흐름 + PLL 395.8 MHz, HP 333 MHz, +0.002 | 12-02 커밋 이후(HP AFI QoS, [evta_dma.md](evta_dma.md) §8) | multi4 기본 12-02 ~ 12-06 | `bit/evta_multi4_amul_dw_dma2_396MHz_261201/` |
-| `16_16_19_18_sa_alux3_p2c2_dma2_333mhz_rq.bin` | c15dac36 | `hw-single-p2c2-333-261202` (12-02 커밋) | `GEMM=p2c2 DMA=2`, `Performance_NetDelay_high`, `VTA_FENCE_EDGE=1`, +0.025 | 12-02 커밋 이후(`_p2c2`, bias 4벌; 그 전 vtalib은 결과가 틀림) | GEMM 4배 시험판(`BIN=`) | `bit/evta_single_alux3_p2c2_dma2_333MHz_261202/` |
-| `16_16_19_18_sa_amul_dw_p2c2_dma2_392mhz_rq.bin` | f0251da5 | `hw-single-amdw-p2c2-392-261202` (12-02 커밋) | `ALUMUL=1 DWU=1 GEMM=p2c2 DMA=2`, `Congestion_SpreadLogic_high` 400 → PLL 391.7 MHz, +0.011 | 12-02 p2c2 커밋 이후 | CNN이 가장 빠른 시험판(`BIN=`; DeiT는 느림) | `bit/evta_single_amul_dw_p2c2_dma2_392MHz_261202/` |
-| `16_16_19_18_sa_amul_dw_2clk_dma2_278mhz_rq.bin` | cfba01c0 | (12-03 커밋) | `ALUMUL=1 DWU=1 GEMM=2clk DMA=2 FREQ=290`, `Performance_ExplorePostRoutePhysOpt` → MMCM 11.125: EVTA 278.1 / GEMM 556.25 MHz, +0.006 | 12-03 커밋 이후 | 2-clock GEMM 시험판(`BIN=`) | `bit/evta_single_amul_dw_2clk_dma2_278MHz_261203/` |
-| `16_16_19_18_sa_amul_dw_2clk_dma2_w2u_290mhz_rq.bin` | 39011107 | (12-05 커밋) | `ALUMUL=1 DWU=1 GEMM=2clk DMA=2 LOAD2P=1 FREQ=290 BUILD_TAG=w2u`, Explore, 290 / 580 MHz, 0.000 | 12-03 커밋 이후 | 2-clock 기준판 12-04 ~ 12-05(`BIN=`) | `bit/evta_single_amul_dw_2clk_dma2_w2u_290MHz_261204/` |
-| `16_16_19_18_sa_amul_dw_2clka9_dma2_w2_403mhz_g580_rq.bin` | fbb797bc | (12-05 커밋) | `ALUMUL=1 DWU=1 GEMM=2clka ACCLAT=9 DMA=2 LOAD2P=1 FREQ=403 GFREQ=580`, Explore: EVTA 403.07 / GEMM 579.41 MHz 비동기, 0.000 | 12-03 커밋 이후 | 2-clock 기준판, single 기본 12-06(`BIN=`) | `bit/evta_single_amul_dw_2clka9_dma2_w2_403MHz_g580_261205/` |
-| `16_16_19_18_sa_amul_dw_2clka9_dma2_w2_363mhz_g522_k2_rq.bin` | 22ef4099 | `hw-single-k2-261207` (`8465730`) | `ALUMUL=1 DWU=1 GEMM=2clka ACCLAT=9 DMA=2 LOAD2P=1 K2=1`, 403 / 580에서 못 맞춰 `g2a_retime.tcl`로 EVTA 363.4 / GEMM 522.2 MHz, 0.000 이상 | 12-07 커밋 이후(`evtaK2`: `_k2` 판에서 입력 block 짝 지음; 그 전 vtalib도 돌지만 짝 없이 느림) | single 기본 12-07 오전: 32 x 16 GEMM, Resnet18 11.80 ms | `bit/evta_single_amul_dw_2clka9_dma2_w2_k2_363MHz_g522_261207/` |
-| `16_16_19_18_sa_amul_dw_2clka9_dma2_w2_403mhz_g580_bn_k2_rq.bin` | 3483a8f6 | (12-07 다음 커밋) | 위 + `G2ABN=1 BUILD_TAG=dwp`, `sa_array` `gcr` max_fanout, inp `cascade_height 1`, `sa_dw` 곱 2단; 빌드만으로 EVTA 403.07 +0.030 / GEMM 579.41 0.000 ns(이름에서 `_dwp` 뺌) | `8465730` 이후 | **single 기본(12-07 오후부터)**: Resnet18 10.86 ms | `bit/evta_single_amul_dw_2clka9_dma2_w2_k2_bn_403MHz_g580_261207/` |
-| `16_16_19_18_sa_amul_dw_2clka9_dma2_w2_403mhz_g580_bn_k2_o2pkh_rq.bin` | e0cdec32 | `hw-single-o2pkh-261208` (12-08 커밋) | 위 + `O2=1 PK=1`(32 × 32, DSP 패킹, load의 weight clip `WCLIP`), `sa_rmw` `OREG`, `sa_ctrl` 레지스터 tready, `Congestion_SpreadLogic_medium` + 배선 뒤 phys_opt: EVTA 403.07 +0.031 / GEMM 579.41 0.000 / HP +0.180 | 12-08 커밋 이후(`_o2pkh`: O2, 소프트웨어 clip 없음) | **single `SYS_BIN` 12-08부터**. Resnet18 8.97, Resnet50Tv 21.82, MobileNetV2Tf 7.17 ms(vtalib 두 반쪽 합치기 / 커널 수 2배 포함); −128 weight가 있는 모델은 출력이 조금 다름 | `bit/evta_single_amul_dw_2clka9_dma2_w2_k2_bn_o2pkh_403MHz_g580_261208/` |
-| `16_16_19_18_sa_amul_dw_2clka9_dma2_w2_373mhz_g537_bn_k2_o2pkh_dw2_rq.bin` | 64958f03 | (12-09 커밋) | 2b + `DW2=1`(depthwise 블록 둘 / step), `Congestion_SpreadLogic_medium` −0.124 → `g2a_retime.tcl` MMCM 75.125: EVTA 373.29 +0.117 / GEMM 536.6 +0.001 / HP +0.102 | 12-09 DW2 커밋 이후(`_dw2`) | 시험판(`BIN=`). MobileNetV2Tf 7.157 ms(DW2 끔 7.459), Resnet 계열은 2b보다 4–5 % 느림 | `bit/evta_single_amul_dw_2clka9_dma2_w2_k2_bn_o2pkh_dw2_373MHz_g537_261209/` |
-| `16_15_18_17_4evta_sa_amul_dw_2clka9_dma2_360mhz_g495_bn_hp313_rq.bin` | 7d10c03f | `hw-multi4-g2b-261207` (`8465730`) | multi4 tree `ALUMUL=1 DWU=1 GEMM=2clka ACCLAT=9 DMA=2 G2ABN=1`, Y219 흐름 + `g2a_retime.tcl` + HP `mmcm_hp_set.tcl` 45.0: EVTA 360 / GEMM 495 / HP 313 MHz | 12-02 커밋 이후 | **multi4 기본(12-07부터)**: 4개 동시 Resnet18 215.4 fps | `bit/evta_multi4_amul_dw_2clka9_dma2_360MHz_g495_bn_261207/` |
-| `16_16_19_18_sa_amul_dw_rqa_2clka9_dma2_w2i_st1_sr_390mhz_g560_bn_k2_o2pkh_grqa_rq.bin` | 6c14f61a | (12-11, 커밋 전) | gsi + `STRES=1`(store가 residual을 HP1 read로 읽어 더함, `store_dma` RES), `BUILD_TAG=gsr`: 전체 배치 GEMM −0.178(보드에서 lane 15 출력이 틀림, 낮은 클럭에서도) → gsi 배선에서 `incr_impl.tcl`(cell 92.6 % 재사용) −0.052 → `g2a_retime.tcl` MMCM 78.5: EVTA 390.0 / GEMM 560.5, hold −0.006(store `w_rpar`) | 12-11 저녁 vtalib 이후(`_sr_`: `evtaStoreRes`; 그 전 vtalib은 gsi처럼 돈다) | single 기본(12-11 밤 ~ 12-12): Resnet50Tv 15.06 → 14.24, Resnet18 6.39 → 5.25 ms(처리량) | `bit/evta_single_amul_dw_rqa_2clka9_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_390MHz_g560_261211/` |
-| `16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st1_sr_sp_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin` | 3b0f6988 | c7d8cbf | `_bf` + `SPOOL=1`(`store_dma.v` `POOL`: STORE가 conv tile을 읽어 max pool, 명령 `spool` [191:160]): 기본 배치 GEMM −0.121, 배치 지시어 8가지 가장 좋은 것 −0.075 → `_bf` 392 판(`rt_med.dcp`)에서 `scripts/incr_impl.tcl` TimingClosure(셀 98.4 % 재사용): EVTA +0.022 / GEMM 0.000 → `g2a_retime.tcl` 원래 MMCM 81.125: EVTA 403.1 / GEMM 579.4 | c7d8cbf vtalib 이후(`_sp_`: `evtaStorePool`; 그 전 vtalib은 `_bf` 판처럼 돈다) | single 기본(12-13 밤 ~ 12-16): Resnet50Tv 11.11 → 10.45, Resnet18 5.00 → 4.42, MobileNetV2Tf 5.04 → 4.95 ms, 출력 같음(`resnet50_optimization.md` §5.22) |
-| `16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin` | 5a008569 | `hw-single-best-st03j-261217` | `_sp`에서 `STHP1=1` 대신 `STALT=2`(store가 load의 SmartConnect 입력을 같이 씀: `store_dma_altx` + `sda_rjoin`, HP1 / `axi_smc2` 없음): 받아 두는 레지스터가 없는 첫 netlist EVTA −0.474 → AW / AR 레지스터를 넣고 `_sp`의 `v_incr2.dcp`에서 `scripts/incr_impl.tcl` TimingClosure(셀 94.3 % 재사용): EVTA +0.004 / GEMM 0.000 / HP +0.186, MMCM 그대로: EVTA 403.1 / GEMM 579.4. LUT 70,290 → 69,694 | dd68f77 vtalib 이후(HP0 쓰기 QoS 0; 그 전 것도 같은 결과로 돈다) | **single 기본(12-16부터), 가장 빠른 single 판(§3.1)**: HP 포트 3 → 2, Resnet50Tv 9.78 → 9.73, MobileNetV2Tf 4.55 → 4.44 ms, 출력 같음(`resnet50_optimization.md` §5.34) | `bit/evta_single_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_k2_bn_o2pkh_grqa_403MHz_g580_261216/` |
-| `16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st1_sr_392mhz_g564_bn_k2_o2pkh_grqa_rq.bin` | 0052e9dc | (12-12 밤, 커밋 전) | `_opg` + `BFOLD=1`(GEMM `bias_add` / `bias_base`, `sa_ctrl` 주소 셈 + `tag_ra`, newrun을 `sa_uexp`로), `BUILD_TAG=b4`: 기본 배치는 혼잡으로 7 net 미배선 → `impl_var.tcl` AltSpreadLogic_medium GEMM −0.041 → `g2a_retime.tcl` MMCM 79.0: EVTA 392.5 / GEMM 564.3 | 12-12 밤 vtalib 이후(`_bf_`: `evtaBiasFold`; 그 전 vtalib은 `_opg` 판처럼 돈다) | single 기본(12-12 밤 ~ 12-13): Resnet50Tv 11.31 → 11.10, MobileNetV2Tf 5.09 → 5.03 ms(처리량, `EVTA_WGT_PP` 포함) | `bit/evta_single_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_392MHz_g564_261212/` |
-| `16_16_19_18_sa_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_396mhz_g569_bn_k2_o2pkh_grqa_rq.bin` | 66cd879f | (12-12 커밋) | 378 MHz `_opg` 판과 같은 opt dcp를 배치 지시어 `AltSpreadLogic_high`로(`scripts/impl_var.tcl`): GEMM −0.026 → `g2a_retime.tcl` MMCM 79.75: EVTA 396.2 / GEMM 569.5. 다른 지시어: ExtraPostPlacementOpt −0.085, 기본(ExtraTimingOpt) −0.101 | 12-12 vtalib 이후(`_opg`) | single 기본(12-12 저녁): Resnet50Tv 12.27 → 11.76, Resnet18 5.22 → 4.97, MobileNetV2Tf 5.35 → 5.09 ms(처리량, `_sr` 판 대비) | `bit/evta_single_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_396MHz_g569_261212/` |
-| `16_16_19_18_sa_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_378mhz_g544_bn_k2_o2pkh_grqa_rq.bin` | 062a0787 | (12-12 커밋) | `_sr` + `OPG=1`(out 버퍼 두 page, GEMM 명령 `out_page`, BRAM 287 → 303): 전체 배치 GEMM −0.101 → `g2a_retime.tcl` MMCM 76.125: EVTA 378.2 / GEMM 543.8. gsr 배선 incremental(cell 83 %)은 −0.397이라 버림 | 12-12 vtalib 이후(`_opg`: `evtaOutPage`; 그 전 vtalib은 `_sr` 판처럼 돈다) | single 기본(12-12 낮 잠깐): Resnet50Tv 12.27 → 12.13, MobileNetV2Tf 5.35 → 5.24 ms(처리량, `_sr` 판 대비) | `bit/evta_single_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_378MHz_g544_261212/` |
-| `16_16_19_18_sa_amul_dw_rqa_2clka9_dma2_w2i_st1_396mhz_g569_bn_k2_o2pkh_grqa_rq.bin` | 780ed677 | (12-11, 커밋 전) | `_rqa` + `GRQA=1`(`sa_rmw` rq round 3을 acc에도) + `STHP1=1`(store → HP1) + `INP2P=1`(inp LOAD 두 HP 포트), `BUILD_TAG=gsi`: 배선 −0.042 → `po.tcl` −0.028 → `g2a_retime.tcl` MMCM 79.625: EVTA 395.65 +0.072 / GEMM 568.75 +0.001 / HP +0.191 | 12-11 vtalib 이후(`_grqa`: `evtaGemmRqAcc`; 그 전 vtalib도 결과는 같음) | single 기본(12-11): Resnet50Tv 15.15 ms(처리량) | `bit/evta_single_amul_dw_rqa_2clka9_dma2_w2i_st1_k2_bn_o2pkh_grqa_396MHz_g569_261211/` |
-| `16_16_19_18_sa_amul_dw_rqa_2clka9_dma2_w2_st1_387mhz_g556_bn_k2_o2pkh_grqa_rq.bin` | – | (12-11, 커밋 전) | `_rqa` + `GRQA=1 STHP1=1`, `BUILD_TAG=gs1`, ETO −0.064 → MMCM 77.875: EVTA 386.8 / GEMM 556.2 | 위와 같음 | 시험판: Resnet50Tv 15.59, Resnet18 6.58 ms(클럭이 낮아 gsi보다 느림) | `/lib/firmware`만 |
-| `16_16_19_18_sa_amul_dw_rqa_2clka9_dma2_w2_398mhz_g572_bn_k2_o2pkh_rq.bin` | 594553be | (12-10 커밋) | 2b + `RQACC=1`(ALU `rq_acc`), `Performance_ExtraTimingOpt` → `po.tcl` → `g2a_retime.tcl` MMCM 80.125: EVTA 398.10 +0.028 / GEMM 572.26 +0.002 | 12-10 커밋 이후(`_rqa`: `VTARequantAcc`; 그 전 vtalib도 결과는 같고 빠르지 않을 뿐) | single 기본 12-10 ~ 11 | `bit/evta_single_amul_dw_rqa_2clka9_dma2_w2_k2_bn_o2pkh_398MHz_g572_261210/` |
-| `16_15_18_17_4evta_sa_amul_dw_rqa_2clka9_dma2_350mhz_g525_bn_hp333_rq.bin` | 41fec193 | (12-10 커밋 다음) | 아래 hp333 판의 배치 / 배선 그대로 MMCM만 DIV 1 MULT 10.5 O0 3.0 O1 2(`retarget.tcl`) + 배선 뒤 phys_opt: EVTA 350 / GEMM 525 / HP 333 MHz, 0.000 | 12-10 커밋 이후 | **multi4 기본(12-10 저녁부터)** | `bit/evta_multi4_amul_dw_rqa_2clka9_dma2_350MHz_g525_bn_hp333_261210/` |
-| `16_15_18_17_4evta_sa_amul_dw_rqa_2clka9_dma2_360mhz_g495_bn_hp333_rq.bin` | 90a99c3a | (12-10 커밋 다음) | 같은 opt dcp, Y219 흐름 배치 `AltSpreadLogic_high`: 클럭 그대로 EVTA 360 / GEMM 495 / HP 333 MHz, +0.004 | 12-10 커밋 이후 | multi4 기본 12-10 낮 | `bit/evta_multi4_amul_dw_rqa_2clka9_dma2_360MHz_g495_bn_hp333_261210/` |
-| `16_15_18_17_4evta_sa_amul_dw_rqa_2clka9_dma2_360mhz_g495_bn_hp282_rq.bin` | 552dc484 | (12-10 커밋) | g2b + `RQACC=1`, Y219 흐름 배치 `ExtraTimingOpt` → 배선 뒤 phys_opt → RapidWright → HP `mmcm_hp_set.tcl` 40.5: EVTA 360 / GEMM 495 / HP 281.7 MHz, +0.008 | 12-10 커밋 이후 | multi4 기본 12-10 오전 | `bit/evta_multi4_amul_dw_rqa_2clka9_dma2_360MHz_g495_bn_hp282_261210/` |
-| `16_15_18_17_3evta_sa_amul_p2c2_dma2_379mhz_hp333_rq.bin` | cbce7f5e | (12-03 커밋) | multi4 tree `NUM_EVTA=3 VTA_EVTA_LO=1 VTA_HP_MAP=0,1,3 ALUMUL=1 GEMM=p2c2 DMA=2`, Y219 흐름 → PLL 379.2 MHz, +0.003 | 12-03 커밋 이후(`EVTA_AFI_QOS=7,7,7,7`) | EVTA 3개 p2c2 크기 시험(`BIN=`, `MULTI_MASK=7`) | `bit/evta_multi3_amul_p2c2_dma2_379MHz_261203/` |
-| `16_15_18_17_4evta_sa_amul_dw_2clk_dma2_263mhz_rq.bin` | 577ed139 | (12-03 다음 커밋) | multi4 tree `ALUMUL=1 DWU=1 GEMM=2clk DMA=2 FREQ=290`, Y219 흐름 → MMCM 10.5: EVTA / HP 262.5, GEMM 525 MHz, +0.008 | 12-03 커밋 이후 | EVTA 4개 2-clock GEMM 시험판(`BIN=`) | `bit/evta_multi4_amul_dw_2clk_dma2_263MHz_261203/` |
-| `16_16_19_18_sa_alux3_dw_387mhz_rq.bin` | 641d91ba | `hw-single-alux3-dw387-261126` (`818a73c`) | ExtraTimingOpt → phys_opt → PLL 387.5, +0.010 | `818a73c` 이후 | MobileNetV2용(`BIN=`) | `bit/evta_single_alux3_dw_387MHz_261126/`; `exe_261127_6c862f4` |
-| `16_16_19_18_sa_alux3_dw_383mhz_rq.bin`, `_375mhz_rq.bin` | 93ce01ba, 3680407d | (387과 같음), 375는 tag 없음 | PLL 383.3 / 375 | `818a73c` 이후 | 쓰지 않음 / 첫 시험판 | `bit/evta_single_alux3_dw_383MHz_261126/`, `..._375MHz_261125/` |
+| 번호 | bitstream<br>(`vtahw_zcu102_1x16_i8w8a32_` 뒤) | md5<br>앞 8자 | 소스 tag<br>(= commit) | 쓰임 |
+|---|---|---|---|---|
+| 1 | `16_16_19_18_380mhz.bin`, `16_15_18_17_4evta_380mhz.bin` 등 |  | `hw-hls-380-261028`<br>(`709b616`) | `BIN` 기본(`run_all.sh`, HLS vtalib) |
+| 2 | `16_16_19_18_sa_400mhz_rq.bin` | 56645900 | `hw-single-sa-rq-261104`<br>(`8ff0e4b`) | single 기본 11-04 ~ 11-21 |
+| 3 | `16_15_18_17_4evta_sa_400mhz_`<br>`rq.bin` | 6a7b3df3 | `hw-multi4-sa-rq-261104`<br>(`797a4ad`) | multi4 기본 11-04 ~ 11-23 |
+| 4 | `16_16_19_18_sa_alux3_400mhz_`<br>`rq.bin` | 52616f85 | `hw-single-alux3-261115`<br>(`8191320`) | **single 기본(11-22부터)** |
+| 5 | `16_15_18_17_4evta_sa_amul_`<br>`400mhz_hp322_rq.bin` | 12824472 | `hw-multi4-amul-261123`<br>(`4b80d48`) | multi4 기본 11-24 ~ 11-25 |
+| 6 | `16_15_18_17_4evta_sa_amul_dw_`<br>`400mhz_hp304_rq.bin` | 8ebdfbb4 | `hw-multi4-amul-dw-261125`<br>(`818a73c`) | multi4 기본 11-26 ~ 12-01 |
+| 7 | `16_16_19_18_sa_alux3_dw_387mhz_`<br>`rq.bin` | 641d91ba | `hw-single-alux3-dw387-261126`<br>(`818a73c`) | MobileNetV2용(`BIN=`) |
+| 8 | `16_16_19_18_sa_alux3_dw_383mhz_`<br>`rq.bin`, `_375mhz_rq.bin` | 93ce01ba<br>3680407d | (387과 같음), 375는 tag 없음 | 쓰지 않음 / 첫 시험판 |
+| 9 | `16_15_18_17_4evta_sa_amul_dw_`<br>`dma2_396mhz_hp333_rq.bin` | 7bbe32c4 | `hw-multi4-amul-dw-dma2-261201`<br>(12-02 커밋) | multi4 기본 12-02 ~ 12-06 |
+| 10 | `16_16_19_18_sa_alux3_p2c2_dma2_`<br>`333mhz_rq.bin` | c15dac36 | `hw-single-p2c2-333-261202`<br>(12-02 커밋) | GEMM 4배 시험판(`BIN=`) |
+| 11 | `16_16_19_18_sa_amul_dw_p2c2_`<br>`dma2_392mhz_rq.bin` | f0251da5 | `hw-single-amdw-p2c2-392-261202`<br>(12-02 커밋) | CNN이 가장 빠른 시험판(`BIN=`; DeiT는 느림) |
+| 12 | `16_16_19_18_sa_amul_dw_2clk_`<br>`dma2_278mhz_rq.bin` | cfba01c0 | (12-03 커밋) | 2-clock GEMM 시험판(`BIN=`) |
+| 13 | `16_15_18_17_3evta_sa_amul_p2c2_`<br>`dma2_379mhz_hp333_rq.bin` | cbce7f5e | (12-03 커밋) | EVTA 3개 p2c2 크기 시험(`BIN=`, `MULTI_MASK=7`) |
+| 14 | `16_15_18_17_4evta_sa_amul_dw_`<br>`2clk_dma2_263mhz_rq.bin` | 577ed139 | (12-03 다음 커밋) | EVTA 4개 2-clock GEMM 시험판(`BIN=`) |
+| 15 | `16_16_19_18_sa_amul_dw_2clk_`<br>`dma2_w2u_290mhz_rq.bin` | 39011107 | (12-05 커밋) | 2-clock 기준판 12-04 ~ 12-05(`BIN=`) |
+| 16 | `16_16_19_18_sa_amul_dw_2clka9_`<br>`dma2_w2_403mhz_g580_rq.bin` | fbb797bc | (12-05 커밋) | 2-clock 기준판, single 기본 12-06(`BIN=`) |
+| 17 | `16_15_18_17_4evta_sa_amul_dw_`<br>`2clka9_dma2_360mhz_g495_bn_`<br>`hp313_rq.bin` | 7d10c03f | `hw-multi4-g2b-261207`<br>(`8465730`) | **multi4 기본(12-07부터)**: 4개 동시 Resnet18 215.4 fps |
+| 18 | `16_16_19_18_sa_amul_dw_2clka9_`<br>`dma2_w2_363mhz_g522_k2_rq.bin` | 22ef4099 | `hw-single-k2-261207`<br>(`8465730`) | single 기본 12-07 오전: 32 x 16 GEMM, Resnet18 11.80 ms |
+| 19 | `16_16_19_18_sa_amul_dw_2clka9_`<br>`dma2_w2_403mhz_g580_bn_k2_`<br>`rq.bin` | 3483a8f6 | (12-07 다음 커밋) | **single 기본(12-07 오후부터)**: Resnet18 10.86 ms |
+| 20 | `16_16_19_18_sa_amul_dw_2clka9_`<br>`dma2_w2_403mhz_g580_bn_k2_`<br>`o2pkh_rq.bin` | e0cdec32 | `hw-single-o2pkh-261208`<br>(12-08 커밋) | **single `SYS_BIN` 12-08부터** |
+| 21 | `16_16_19_18_sa_amul_dw_2clka9_`<br>`dma2_w2_373mhz_g537_bn_k2_`<br>`o2pkh_dw2_rq.bin` | 64958f03 | (12-09 커밋) | 시험판(`BIN=`) |
+| 22 | `16_16_19_18_sa_amul_dw_rqa_`<br>`2clka9_dma2_w2_398mhz_g572_bn_`<br>`k2_o2pkh_rq.bin` | 594553be | (12-10 커밋) | single 기본 12-10 ~ 11 |
+| 23 | `16_15_18_17_4evta_sa_amul_dw_`<br>`rqa_2clka9_dma2_360mhz_g495_bn_`<br>`hp282_rq.bin` | 552dc484 | (12-10 커밋) | multi4 기본 12-10 오전 |
+| 24 | `16_15_18_17_4evta_sa_amul_dw_`<br>`rqa_2clka9_dma2_360mhz_g495_bn_`<br>`hp333_rq.bin` | 90a99c3a | (12-10 커밋 다음) | multi4 기본 12-10 낮 |
+| 25 | `16_15_18_17_4evta_sa_amul_dw_`<br>`rqa_2clka9_dma2_350mhz_g525_bn_`<br>`hp333_rq.bin` | 41fec193 | (12-10 커밋 다음) | **multi4 기본(12-10 저녁부터)** |
+| 26 | `16_16_19_18_sa_amul_dw_rqa_`<br>`2clka9_dma2_w2_st1_387mhz_g556_`<br>`bn_k2_o2pkh_grqa_rq.bin` | – | (12-11, 커밋 전) | 시험판: Resnet50Tv 15.59, Resnet18 6.58 ms(클럭이 낮아 gsi보다 느림) |
+| 27 | `16_16_19_18_sa_amul_dw_rqa_`<br>`2clka9_dma2_w2i_st1_396mhz_`<br>`g569_bn_k2_o2pkh_grqa_rq.bin` | 780ed677 | (12-11, 커밋 전) | single 기본(12-11): Resnet50Tv 15.15 ms(처리량) |
+| 28 | `16_16_19_18_sa_amul_dw_rqa_`<br>`2clka9_dma2_w2i_st1_sr_390mhz_`<br>`g560_bn_k2_o2pkh_grqa_rq.bin` | 6c14f61a | (12-11, 커밋 전) | single 기본(12-11 밤 ~ 12-12) |
+| 29 | `16_16_19_18_sa_amul_dw_rqa_`<br>`2clka9_opg_dma2_w2i_st1_sr_`<br>`378mhz_g544_bn_k2_o2pkh_grqa_`<br>`rq.bin` | 062a0787 | (12-12 커밋) | single 기본(12-12 낮 잠깐) |
+| 30 | `16_16_19_18_sa_amul_dw_rqa_`<br>`2clka9_opg_dma2_w2i_st1_sr_`<br>`396mhz_g569_bn_k2_o2pkh_grqa_`<br>`rq.bin` | 66cd879f | (12-12 커밋) | single 기본(12-12 저녁) |
+| 31 | `16_16_19_18_sa_amul_dw_rqa_`<br>`2clka9_opg_bf_dma2_w2i_st1_sr_`<br>`392mhz_g564_bn_k2_o2pkh_grqa_`<br>`rq.bin` | 0052e9dc | (12-12 밤, 커밋 전) | single 기본(12-12 밤 ~ 12-13) |
+| 32 | `16_16_19_18_sa_amul_dw_rqa_`<br>`2clka9_opg_bf_dma2_w2i_st1_sr_`<br>`sp_403mhz_g580_bn_k2_o2pkh_`<br>`grqa_rq.bin` | 3b0f6988 | c7d8cbf | single 기본(12-13 밤 ~ 12-16) |
+| 33 | `16_16_19_18_sa_amul_dw_rqa_`<br>`2clka9_opg_bf_dma2_w2i_st03j_`<br>`sr_sp_403mhz_g580_bn_k2_o2pkh_`<br>`grqa_rq.bin` | 5a008569 | `hw-single-best-st03j-261217` | **single 기본(12-16부터), 가장 빠른 single 판(§3.1)** |
 
+- **줄의 순서는 만든 때의 순서다**(위가 오래된 것, 맨 아래가 가장 새 것). 같은 날의 판은 만든 순서대로다. 날짜는 tag 이름 끝(`-26MMDD`)이나 tag 칸의 커밋 날짜에 있다.
+- **표의 bitstream 이름은 폭 때문에 여러 줄로 끊어 썼다.** 끊긴 조각을 이으면 한 이름이다. 끊지 않은 이름과 만든 법, vtalib, 결과, 보관 dir은 아래 "판별 기록"에 같은 번호로 있다.
 - 위 표에 없는 판(`_alu1_epr`, `_bias`, `_alux`, `_alux2`, `_amul`, `_amul_bc` …)과 그 vtalib는 [evta_isa_ext.md](evta_isa_ext.md) §5 표에 있다. 보관 dir README에 빌드 기록이 있는 것도 많다.
 - 같은 commit에 두 판(`818a73c`)이 있는 것은 multi4와 single을 같은 소스로 만들었기 때문이다.
 - tag 목록: `git tag -l 'hw-*' -n1`. ubun 쪽은 `git fetch --tags`로 받는다.
+
+### 3.0 판별 기록 (표의 번호 순)
+
+- **1. `16_16_19_18_380mhz.bin`, `16_15_18_17_4evta_380mhz.bin` 등**
+  - 만든 법, WNS(ns): HLS GEMM 380 MHz, HP 333
+  - vtalib-systolic: (`vta/vtalib`)
+  - 보관 dir, 실행 파일 세트: `bit/evta_single_380MHz_pass_261028/` 등
+- **2. `16_16_19_18_sa_400mhz_rq.bin`**
+  - 만든 법, WNS(ns): ExplorePostRoutePhysOpt, +0.039
+  - vtalib-systolic: `d26c3e3` 이후
+  - 보관 dir, 실행 파일 세트: `bit/evta_sys_rq_400MHz_pass_261104/`
+- **3. `16_15_18_17_4evta_sa_400mhz_rq.bin`**
+  - 만든 법, WNS(ns): ExtraNetDelay_high + y219 흐름, +0.002
+  - vtalib-systolic: `d26c3e3` 이후
+  - 보관 dir, 실행 파일 세트: `bit/evta_multi4_rq_400MHz_pass_261104/`
+- **4. `16_16_19_18_sa_alux3_400mhz_rq.bin`**
+  - 만든 법, WNS(ns): ExplorePostRoutePhysOpt, +0.022
+  - vtalib-systolic: `8191320` 이후
+  - 보관 dir, 실행 파일 세트: `bit/evta_single_alux3_400MHz_261115/`; `exe_261126_38e3da6`, `exe_261123_398f358`
+- **5. `16_15_18_17_4evta_sa_amul_400mhz_hp322_rq.bin`**
+  - 만든 법, WNS(ns): y219 흐름 + HP 321.7 MHz, 0.000
+  - vtalib-systolic: `398f358` 이후
+  - 보관 dir, 실행 파일 세트: `bit/evta_multi4_amul_400MHz_pass_261123/`
+- **6. `16_15_18_17_4evta_sa_amul_dw_400mhz_hp304_rq.bin`**
+  - 만든 법, WNS(ns): `VTA_CONTAIN=1` y219 흐름 + HP 304.3 MHz, +0.002
+  - vtalib-systolic: `818a73c` 이후
+  - 보관 dir, 실행 파일 세트: `bit/evta_multi4_amul_dw_400MHz_261125/`; `exe_261126_38e3da6`, `exe_261127_6c862f4`
+- **7. `16_16_19_18_sa_alux3_dw_387mhz_rq.bin`**
+  - 만든 법, WNS(ns): ExtraTimingOpt → phys_opt → PLL 387.5, +0.010
+  - vtalib-systolic: `818a73c` 이후
+  - 보관 dir, 실행 파일 세트: `bit/evta_single_alux3_dw_387MHz_261126/`; `exe_261127_6c862f4`
+- **8. `16_16_19_18_sa_alux3_dw_383mhz_rq.bin`, `_375mhz_rq.bin`**
+  - 만든 법, WNS(ns): PLL 383.3 / 375
+  - vtalib-systolic: `818a73c` 이후
+  - 보관 dir, 실행 파일 세트: `bit/evta_single_alux3_dw_383MHz_261126/`, `..._375MHz_261125/`
+- **9. `16_15_18_17_4evta_sa_amul_dw_dma2_396mhz_hp333_rq.bin`**
+  - 만든 법, WNS(ns): `DMA=2`, `VTA_CONTAIN=1` y219 흐름 + PLL 395.8 MHz, HP 333 MHz, +0.002
+  - vtalib-systolic: 12-02 커밋 이후(HP AFI QoS, [evta_dma.md](evta_dma.md) §8)
+  - 보관 dir, 실행 파일 세트: `bit/evta_multi4_amul_dw_dma2_396MHz_261201/`
+- **10. `16_16_19_18_sa_alux3_p2c2_dma2_333mhz_rq.bin`**
+  - 만든 법, WNS(ns): `GEMM=p2c2 DMA=2`, `Performance_NetDelay_high`, `VTA_FENCE_EDGE=1`, +0.025
+  - vtalib-systolic: 12-02 커밋 이후(`_p2c2`, bias 4벌; 그 전 vtalib은 결과가 틀림)
+  - 보관 dir, 실행 파일 세트: `bit/evta_single_alux3_p2c2_dma2_333MHz_261202/`
+- **11. `16_16_19_18_sa_amul_dw_p2c2_dma2_392mhz_rq.bin`**
+  - 만든 법, WNS(ns): `ALUMUL=1 DWU=1 GEMM=p2c2 DMA=2`, `Congestion_SpreadLogic_high` 400 → PLL 391.7 MHz, +0.011
+  - vtalib-systolic: 12-02 p2c2 커밋 이후
+  - 보관 dir, 실행 파일 세트: `bit/evta_single_amul_dw_p2c2_dma2_392MHz_261202/`
+- **12. `16_16_19_18_sa_amul_dw_2clk_dma2_278mhz_rq.bin`**
+  - 만든 법, WNS(ns): `ALUMUL=1 DWU=1 GEMM=2clk DMA=2 FREQ=290`, `Performance_ExplorePostRoutePhysOpt` → MMCM 11.125: EVTA 278.1 / GEMM 556.25 MHz, +0.006
+  - vtalib-systolic: 12-03 커밋 이후
+  - 보관 dir, 실행 파일 세트: `bit/evta_single_amul_dw_2clk_dma2_278MHz_261203/`
+- **13. `16_15_18_17_3evta_sa_amul_p2c2_dma2_379mhz_hp333_rq.bin`**
+  - 만든 법, WNS(ns): multi4 tree `NUM_EVTA=3 VTA_EVTA_LO=1 VTA_HP_MAP=0,1,3 ALUMUL=1 GEMM=p2c2 DMA=2`, Y219 흐름 → PLL 379.2 MHz, +0.003
+  - vtalib-systolic: 12-03 커밋 이후(`EVTA_AFI_QOS=7,7,7,7`)
+  - 보관 dir, 실행 파일 세트: `bit/evta_multi3_amul_p2c2_dma2_379MHz_261203/`
+- **14. `16_15_18_17_4evta_sa_amul_dw_2clk_dma2_263mhz_rq.bin`**
+  - 만든 법, WNS(ns): multi4 tree `ALUMUL=1 DWU=1 GEMM=2clk DMA=2 FREQ=290`, Y219 흐름 → MMCM 10.5: EVTA / HP 262.5, GEMM 525 MHz, +0.008
+  - vtalib-systolic: 12-03 커밋 이후
+  - 보관 dir, 실행 파일 세트: `bit/evta_multi4_amul_dw_2clk_dma2_263MHz_261203/`
+- **15. `16_16_19_18_sa_amul_dw_2clk_dma2_w2u_290mhz_rq.bin`**
+  - 만든 법, WNS(ns): `ALUMUL=1 DWU=1 GEMM=2clk DMA=2 LOAD2P=1 FREQ=290 BUILD_TAG=w2u`, Explore, 290 / 580 MHz, 0.000
+  - vtalib-systolic: 12-03 커밋 이후
+  - 보관 dir, 실행 파일 세트: `bit/evta_single_amul_dw_2clk_dma2_w2u_290MHz_261204/`
+- **16. `16_16_19_18_sa_amul_dw_2clka9_dma2_w2_403mhz_g580_rq.bin`**
+  - 만든 법, WNS(ns): `ALUMUL=1 DWU=1 GEMM=2clka ACCLAT=9 DMA=2 LOAD2P=1 FREQ=403 GFREQ=580`, Explore: EVTA 403.07 / GEMM 579.41 MHz 비동기, 0.000
+  - vtalib-systolic: 12-03 커밋 이후
+  - 보관 dir, 실행 파일 세트: `bit/evta_single_amul_dw_2clka9_dma2_w2_403MHz_g580_261205/`
+- **17. `16_15_18_17_4evta_sa_amul_dw_2clka9_dma2_360mhz_g495_bn_hp313_rq.bin`**
+  - 만든 법, WNS(ns): multi4 tree `ALUMUL=1 DWU=1 GEMM=2clka ACCLAT=9 DMA=2 G2ABN=1`, Y219 흐름 + `g2a_retime.tcl` + HP `mmcm_hp_set.tcl` 45.0: EVTA 360 / GEMM 495 / HP 313 MHz
+  - vtalib-systolic: 12-02 커밋 이후
+  - 보관 dir, 실행 파일 세트: `bit/evta_multi4_amul_dw_2clka9_dma2_360MHz_g495_bn_261207/`
+- **18. `16_16_19_18_sa_amul_dw_2clka9_dma2_w2_363mhz_g522_k2_rq.bin`**
+  - 만든 법, WNS(ns): `ALUMUL=1 DWU=1 GEMM=2clka ACCLAT=9 DMA=2 LOAD2P=1 K2=1`, 403 / 580에서 못 맞춰 `g2a_retime.tcl`로 EVTA 363.4 / GEMM 522.2 MHz, 0.000 이상
+  - vtalib-systolic: 12-07 커밋 이후(`evtaK2`: `_k2` 판에서 입력 block 짝 지음; 그 전 vtalib도 돌지만 짝 없이 느림)
+  - 보관 dir, 실행 파일 세트: `bit/evta_single_amul_dw_2clka9_dma2_w2_k2_363MHz_g522_261207/`
+- **19. `16_16_19_18_sa_amul_dw_2clka9_dma2_w2_403mhz_g580_bn_k2_rq.bin`**
+  - 만든 법, WNS(ns): 위 + `G2ABN=1 BUILD_TAG=dwp`, `sa_array` `gcr` max_fanout, inp `cascade_height 1`, `sa_dw` 곱 2단; 빌드만으로 EVTA 403.07 +0.030 / GEMM 579.41 0.000 ns(이름에서 `_dwp` 뺌)
+  - vtalib-systolic: `8465730` 이후
+  - 보관 dir, 실행 파일 세트: `bit/evta_single_amul_dw_2clka9_dma2_w2_k2_bn_403MHz_g580_261207/`
+- **20. `16_16_19_18_sa_amul_dw_2clka9_dma2_w2_403mhz_g580_bn_k2_o2pkh_rq.bin`**
+  - 만든 법, WNS(ns): 위 + `O2=1 PK=1`(32 × 32, DSP 패킹, load의 weight clip `WCLIP`), `sa_rmw` `OREG`, `sa_ctrl` 레지스터 tready, `Congestion_SpreadLogic_medium` + 배선 뒤 phys_opt: EVTA 403.07 +0.031 / GEMM 579.41 0.000 / HP +0.180
+  - vtalib-systolic: 12-08 커밋 이후(`_o2pkh`: O2, 소프트웨어 clip 없음)
+  - 결과: Resnet18 8.97, Resnet50Tv 21.82, MobileNetV2Tf 7.17 ms(vtalib 두 반쪽 합치기 / 커널 수 2배 포함); −128 weight가 있는 모델은 출력이 조금 다름
+  - 보관 dir, 실행 파일 세트: `bit/evta_single_amul_dw_2clka9_dma2_w2_k2_bn_o2pkh_403MHz_g580_261208/`
+- **21. `16_16_19_18_sa_amul_dw_2clka9_dma2_w2_373mhz_g537_bn_k2_o2pkh_dw2_rq.bin`**
+  - 만든 법, WNS(ns): 2b + `DW2=1`(depthwise 블록 둘 / step), `Congestion_SpreadLogic_medium` −0.124 → `g2a_retime.tcl` MMCM 75.125: EVTA 373.29 +0.117 / GEMM 536.6 +0.001 / HP +0.102
+  - vtalib-systolic: 12-09 DW2 커밋 이후(`_dw2`)
+  - 결과: MobileNetV2Tf 7.157 ms(DW2 끔 7.459), Resnet 계열은 2b보다 4–5 % 느림
+  - 보관 dir, 실행 파일 세트: `bit/evta_single_amul_dw_2clka9_dma2_w2_k2_bn_o2pkh_dw2_373MHz_g537_261209/`
+- **22. `16_16_19_18_sa_amul_dw_rqa_2clka9_dma2_w2_398mhz_g572_bn_k2_o2pkh_rq.bin`**
+  - 만든 법, WNS(ns): 2b + `RQACC=1`(ALU `rq_acc`), `Performance_ExtraTimingOpt` → `po.tcl` → `g2a_retime.tcl` MMCM 80.125: EVTA 398.10 +0.028 / GEMM 572.26 +0.002
+  - vtalib-systolic: 12-10 커밋 이후(`_rqa`: `VTARequantAcc`; 그 전 vtalib도 결과는 같고 빠르지 않을 뿐)
+  - 보관 dir, 실행 파일 세트: `bit/evta_single_amul_dw_rqa_2clka9_dma2_w2_k2_bn_o2pkh_398MHz_g572_261210/`
+- **23. `16_15_18_17_4evta_sa_amul_dw_rqa_2clka9_dma2_360mhz_g495_bn_hp282_rq.bin`**
+  - 만든 법, WNS(ns): g2b + `RQACC=1`, Y219 흐름 배치 `ExtraTimingOpt` → 배선 뒤 phys_opt → RapidWright → HP `mmcm_hp_set.tcl` 40.5: EVTA 360 / GEMM 495 / HP 281.7 MHz, +0.008
+  - vtalib-systolic: 12-10 커밋 이후
+  - 보관 dir, 실행 파일 세트: `bit/evta_multi4_amul_dw_rqa_2clka9_dma2_360MHz_g495_bn_hp282_261210/`
+- **24. `16_15_18_17_4evta_sa_amul_dw_rqa_2clka9_dma2_360mhz_g495_bn_hp333_rq.bin`**
+  - 만든 법, WNS(ns): 바로 위 hp282 판과 같은 opt dcp, Y219 흐름 배치 `AltSpreadLogic_high`: 클럭 그대로 EVTA 360 / GEMM 495 / HP 333 MHz, +0.004
+  - vtalib-systolic: 12-10 커밋 이후
+  - 보관 dir, 실행 파일 세트: `bit/evta_multi4_amul_dw_rqa_2clka9_dma2_360MHz_g495_bn_hp333_261210/`
+- **25. `16_15_18_17_4evta_sa_amul_dw_rqa_2clka9_dma2_350mhz_g525_bn_hp333_rq.bin`**
+  - 만든 법, WNS(ns): 바로 위 hp333 판의 배치 / 배선 그대로 MMCM만 DIV 1 MULT 10.5 O0 3.0 O1 2(`retarget.tcl`) + 배선 뒤 phys_opt: EVTA 350 / GEMM 525 / HP 333 MHz, 0.000
+  - vtalib-systolic: 12-10 커밋 이후
+  - 보관 dir, 실행 파일 세트: `bit/evta_multi4_amul_dw_rqa_2clka9_dma2_350MHz_g525_bn_hp333_261210/`
+- **26. `16_16_19_18_sa_amul_dw_rqa_2clka9_dma2_w2_st1_387mhz_g556_bn_k2_o2pkh_grqa_rq.bin`**
+  - 만든 법, WNS(ns): `_rqa` + `GRQA=1 STHP1=1`, `BUILD_TAG=gs1`, ETO −0.064 → MMCM 77.875: EVTA 386.8 / GEMM 556.2
+  - vtalib-systolic: gsi 판(다음 줄)과 같음
+  - 보관 dir, 실행 파일 세트: `/lib/firmware`만
+- **27. `16_16_19_18_sa_amul_dw_rqa_2clka9_dma2_w2i_st1_396mhz_g569_bn_k2_o2pkh_grqa_rq.bin`**
+  - 만든 법, WNS(ns): `_rqa` + `GRQA=1`(`sa_rmw` rq round 3을 acc에도) + `STHP1=1`(store → HP1) + `INP2P=1`(inp LOAD 두 HP 포트), `BUILD_TAG=gsi`: 배선 −0.042 → `po.tcl` −0.028 → `g2a_retime.tcl` MMCM 79.625: EVTA 395.65 +0.072 / GEMM 568.75 +0.001 / HP +0.191
+  - vtalib-systolic: 12-11 vtalib 이후(`_grqa`: `evtaGemmRqAcc`; 그 전 vtalib도 결과는 같음)
+  - 보관 dir, 실행 파일 세트: `bit/evta_single_amul_dw_rqa_2clka9_dma2_w2i_st1_k2_bn_o2pkh_grqa_396MHz_g569_261211/`
+- **28. `16_16_19_18_sa_amul_dw_rqa_2clka9_dma2_w2i_st1_sr_390mhz_g560_bn_k2_o2pkh_grqa_rq.bin`**
+  - 만든 법, WNS(ns): gsi + `STRES=1`(store가 residual을 HP1 read로 읽어 더함, `store_dma` RES), `BUILD_TAG=gsr`: 전체 배치 GEMM −0.178(보드에서 lane 15 출력이 틀림, 낮은 클럭에서도) → gsi 배선에서 `incr_impl.tcl`(cell 92.6 % 재사용) −0.052 → `g2a_retime.tcl` MMCM 78.5: EVTA 390.0 / GEMM 560.5, hold −0.006(store `w_rpar`)
+  - vtalib-systolic: 12-11 저녁 vtalib 이후(`_sr_`: `evtaStoreRes`; 그 전 vtalib은 gsi처럼 돈다)
+  - 결과: Resnet50Tv 15.06 → 14.24, Resnet18 6.39 → 5.25 ms(처리량)
+  - 보관 dir, 실행 파일 세트: `bit/evta_single_amul_dw_rqa_2clka9_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_390MHz_g560_261211/`
+- **29. `16_16_19_18_sa_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_378mhz_g544_bn_k2_o2pkh_grqa_rq.bin`**
+  - 만든 법, WNS(ns): `_sr` + `OPG=1`(out 버퍼 두 page, GEMM 명령 `out_page`, BRAM 287 → 303): 전체 배치 GEMM −0.101 → `g2a_retime.tcl` MMCM 76.125: EVTA 378.2 / GEMM 543.8. gsr 배선 incremental(cell 83 %)은 −0.397이라 버림
+  - vtalib-systolic: 12-12 vtalib 이후(`_opg`: `evtaOutPage`; 그 전 vtalib은 `_sr` 판처럼 돈다)
+  - 결과: Resnet50Tv 12.27 → 12.13, MobileNetV2Tf 5.35 → 5.24 ms(처리량, `_sr` 판 대비)
+  - 보관 dir, 실행 파일 세트: `bit/evta_single_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_378MHz_g544_261212/`
+- **30. `16_16_19_18_sa_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_396mhz_g569_bn_k2_o2pkh_grqa_rq.bin`**
+  - 만든 법, WNS(ns): 378 MHz `_opg` 판과 같은 opt dcp를 배치 지시어 `AltSpreadLogic_high`로(`scripts/impl_var.tcl`): GEMM −0.026 → `g2a_retime.tcl` MMCM 79.75: EVTA 396.2 / GEMM 569.5. 다른 지시어: ExtraPostPlacementOpt −0.085, 기본(ExtraTimingOpt) −0.101
+  - vtalib-systolic: 12-12 vtalib 이후(`_opg`)
+  - 결과: Resnet50Tv 12.27 → 11.76, Resnet18 5.22 → 4.97, MobileNetV2Tf 5.35 → 5.09 ms(처리량, `_sr` 판 대비)
+  - 보관 dir, 실행 파일 세트: `bit/evta_single_amul_dw_rqa_2clka9_opg_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_396MHz_g569_261212/`
+- **31. `16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st1_sr_392mhz_g564_bn_k2_o2pkh_grqa_rq.bin`**
+  - 만든 법, WNS(ns): `_opg` + `BFOLD=1`(GEMM `bias_add` / `bias_base`, `sa_ctrl` 주소 셈 + `tag_ra`, newrun을 `sa_uexp`로), `BUILD_TAG=b4`: 기본 배치는 혼잡으로 7 net 미배선 → `impl_var.tcl` AltSpreadLogic_medium GEMM −0.041 → `g2a_retime.tcl` MMCM 79.0: EVTA 392.5 / GEMM 564.3
+  - vtalib-systolic: 12-12 밤 vtalib 이후(`_bf_`: `evtaBiasFold`; 그 전 vtalib은 `_opg` 판처럼 돈다)
+  - 결과: Resnet50Tv 11.31 → 11.10, MobileNetV2Tf 5.09 → 5.03 ms(처리량, `EVTA_WGT_PP` 포함)
+  - 보관 dir, 실행 파일 세트: `bit/evta_single_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st1_sr_k2_bn_o2pkh_grqa_392MHz_g564_261212/`
+- **32. `16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st1_sr_sp_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin`**
+  - 만든 법, WNS(ns): `_bf` + `SPOOL=1`(`store_dma.v` `POOL`: STORE가 conv tile을 읽어 max pool, 명령 `spool` [191:160]): 기본 배치 GEMM −0.121, 배치 지시어 8가지 가장 좋은 것 −0.075 → `_bf` 392 판(`rt_med.dcp`)에서 `scripts/incr_impl.tcl` TimingClosure(셀 98.4 % 재사용): EVTA +0.022 / GEMM 0.000 → `g2a_retime.tcl` 원래 MMCM 81.125: EVTA 403.1 / GEMM 579.4
+  - vtalib-systolic: c7d8cbf vtalib 이후(`_sp_`: `evtaStorePool`; 그 전 vtalib은 `_bf` 판처럼 돈다)
+  - 결과: Resnet50Tv 11.11 → 10.45, Resnet18 5.00 → 4.42, MobileNetV2Tf 5.04 → 4.95 ms, 출력 같음(`resnet50_optimization.md` §5.22)
+- **33. `16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin`**
+  - 만든 법, WNS(ns): `_sp`에서 `STHP1=1` 대신 `STALT=2`(store가 load의 SmartConnect 입력을 같이 씀: `store_dma_altx` + `sda_rjoin`, HP1 / `axi_smc2` 없음): 받아 두는 레지스터가 없는 첫 netlist EVTA −0.474 → AW / AR 레지스터를 넣고 `_sp`의 `v_incr2.dcp`에서 `scripts/incr_impl.tcl` TimingClosure(셀 94.3 % 재사용): EVTA +0.004 / GEMM 0.000 / HP +0.186, MMCM 그대로: EVTA 403.1 / GEMM 579.4. LUT 70,290 → 69,694
+  - vtalib-systolic: dd68f77 vtalib 이후(HP0 쓰기 QoS 0; 그 전 것도 같은 결과로 돈다)
+  - 결과: HP 포트 3 → 2, Resnet50Tv 9.78 → 9.73, MobileNetV2Tf 4.55 → 4.44 ms, 출력 같음(`resnet50_optimization.md` §5.34)
+  - 보관 dir, 실행 파일 세트: `bit/evta_single_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_k2_bn_o2pkh_grqa_403MHz_g580_261216/`
 
 **실행 파일 세트** (보드 `bit/exe_sets/`, 2026-11-27 저장, 모두 `run_exe_set.sh`로 다시 돌려 0 differ를 확인했다)
 
@@ -212,6 +356,50 @@ utils/hwver/old_vtalib.sh <tag|commit> [single|multievtax4] <target> ...
   - `_sa_amul_400mhz_rq` / `_alux3` 판에서 `EVTA_RES_CHECK` 152건 0 differ, 282였다.
   - 1장 약 15.4 ms였다(옛 main, 100회 합 1538–1567 ms, float 입력, 첫 장 포함). 지금 판(int8 입력, 첫 장 뺌)은 13.06 ms인데, 조건이 달라 그대로 비교하지는 않는다.
 - 정리: `git worktree remove <tree>/../nestc_hwver/<이름>`, build dir은 `rm -rf`.
+
+### 4.4 예전 컴파일러까지 그대로: 단계별로 다시 재기 (2026-12-17)
+
+§4.3은 vtalib만 예전 것이고 bundle은 지금 것이다. 예전 최적화 단계를 그때의 조건으로 다시 재려면 컴파일러도 그 commit의 것이어야 한다(bundle이 부르는 함수와 schedule이 commit마다 다르다). Resnet50Tv의 앞 단계를 이렇게 다시 쟀다([resnet50_optimization.md](resnet50_optimization.md) §0).
+
+```bash
+# PC, 트리의 루트에서 (nestc-build 컨테이너를 쓴다. commit마다 컴파일러 빌드 약 10분)
+utils/hwver/old_step.sh <commit> <tag>
+#   예: utils/hwver/old_step.sh 46afca1 p3
+#   EXTRA="<model-compiler 옵션>"  PROF=<profile .yaml[.gz]>  MODELS="c t"(기본) | c | t
+#   예: EXTRA="-vta-evta-avgpool=false" utils/hwver/old_step.sh bf20900 q3n
+scp -r ../nestc_hwver/steps_out/<tag>_* xilinx@<보드>:/home/xilinx/JO/steps/
+
+# 보드, 트리의 루트에서. cfg 파일의 한 줄: <tag> <bitstream 끝 이름> [환경변수=값 ...]
+#   예: p4 sa_400mhz_rq EVTA_CONV_BURST=0
+sudo sh utils/hwver/old_step_run.sh <cfg 파일>
+```
+
+- **하는 일(PC, `old_step.sh` → `old_step_docker.sh`):**
+  1. `<tree>/../nestc_hwver/r50tv_steps/`에 그 commit을 worktree로 꺼낸다. 처음 한 번 만들고(2.0 GB, `glow`와 `vta/vtalib`도 그 commit의 submodule commit으로), 다음부터는 commit만 바꾼다. 지금 트리와 `Debug2_remote`는 그대로다.
+  2. 그 안의 `Debug2_remote`에서 `model-compiler` / `image-classifier`를 빌드한다.
+  3. Caffe2(`c`)와 torchvision(`t`) Resnet50을 그때의 `Resnet50Test` 생성 명령(그림 1장 profile)으로 컴파일한다. 모델 파일은 지금 트리의 `Debug2_remote`에 있는 것이다.
+  4. 그 commit의 `vtabundles_xcmpl`, `vtalib-zcu102-systolic`, main으로 문장별 시간 실행 파일을 cross build한다(`-DBUNDLE_TIMED=ON`). 결과는 `../nestc_hwver/steps_out/<tag>_<c|t>/`다.
+- **보드(`old_step_run.sh`):** cfg의 줄마다 bitstream을 올리고 두 모델을 8번씩 돌려 뒤 3번의 시간과 분류 결과를 찍는다. 목록 전체를 두 번 돈다. 끝에 single `SYS_BIN`을 다시 올린다.
+- **bitstream은 다시 만들지 않는다.** 보드 `/lib/firmware`에 남아 있는 그때의 `.bin`을 쓴다.
+- **대조:** Caffe2 Resnet50을 함께 만들어 그때 문서에 적은 값과 같은지 본다. 12-17에 13개 단계가 모두 0.1 ms 안팎으로 같았다.
+
+| commit | 단계 | bitstream (`vtahw_..._18_` 뒤) |
+|---|---|---|
+| `37a0d57` (10-02) | 맨 처음 판<br>(따로 `../nestc_hwver/first_37a0d57`, vtalib `9629ceb`) | ETRI `zcu102_1x16_i8w8a32_16_16_19_18.bin` |
+| `ca028f3` (11-05) | 처음 잼, 하드웨어 세 단계 | `sa_400mhz`, `sa_400mhz_rq` |
+| `e5bf5db`, `46afca1`, `f071fe0` (11-05) | residual 합치기, schedule, fc | `sa_400mhz_rq` |
+| `93799e8` (11-06) | conv0 입력 겹침(`EVTA_INPUT_STREAM`) | `sa_400mhz_rq` |
+| `d8de578` (11-10) | DMA 묶기(`EVTA_CONV_BURST`) | `sa_400mhz_rq` |
+| `bf20900` (11-14) | avgpool(`-vta-evta-avgpool`) | `sa_alux_380mhz_rq` |
+| `7a128c5` (11-14) | conv epilogue, ALU 확장 400 MHz | `sa_alux_380mhz_rq`, `sa_alux_400mhz_rq` |
+| `76fa924` (11-16) | LOAD 앞당기기(`EVTA_LOAD_AHEAD`) | `sa_alux_400mhz_rq` |
+| `fd1a93b`, `860d8d3` (11-22) | schedule 다시 찾기 | `sa_alux3_400mhz_rq` |
+| `a9b4ad1` (11-22) | calibration 200장<br>(`PROF=`그 commit의 `calib/` profile, `EXTRA=-vta-round-shift` …) | `sa_alux3_400mhz_rq` |
+
+- **주의:**
+  - `docker`를 sudo로 부르는 환경에서는 환경변수가 컨테이너로 넘어가지 않는다. 스크립트가 `-e`로 값을 직접 넘긴다.
+  - 11-22보다 뒤의 commit은 main과 CMake가 달라(공통 main, int8 입력) 이 스크립트 그대로는 시험하지 않았다. 그 뒤 단계는 §4.1 – §4.3으로 충분하다.
+- 정리: `git worktree remove`로 `r50tv_steps/glow`, `r50tv_steps/vta/vtalib`(각 submodule 저장소에서), `r50tv_steps`를 지우고 `steps_out`과 보드의 `/home/xilinx/JO/steps`를 지운다.
 
 ## 5. 새 판을 만들 때 할 일 (요약)
 
