@@ -24,13 +24,33 @@ SEEDS=${@:-1}
 export PATH=$HOME/bin_sudo_docker:$PATH
 CF=$(cd $X && python3 ../../config/vta_config.py --cflags)
 S="source /tools/Xilinx/v2020.1/Vivado/2020.1/settings64.sh >/dev/null"
+#### JO added (2026-12-18, docs/evta_resource_shrink.md 10): RTLC=1: rtl/compute_rtl.v + alu_lane.v in place of the HLS compute (work dir
+#### <dir>_rtlc; SHARE=0|1 (default 1) the lanes' shifter); ALU=1: ALU instructions in the program (also for the HLS compute; the
+#### C model then has -DVTA_RQ_ACC), HZ=<steps> their reuse distance (default 17), POP=1 pop tokens (RTLC only), PADS=1 acc LOADs
+#### with rows and pads
+RTLC=${RTLC:-0}; SHARE=${SHARE:-1}
+if [ "$RTLC" = 1 ]; then W=${W}_rtlc$SHARE${WTAG:+_$WTAG}; mkdir -p $W; CV="$R/compute_rtl.v $R/alu_lane.v"; XD="-d RTLC -d RTLC_SHARE=$SHARE"; CPD=true
+else CV="$HV/*.v"; XD=; CPD="cp $HV/*.dat ."; SHARE=0; [ -n "$WTAG" ] && { W=${W}_$WTAG; mkdir -p $W; }; fi
+[ "${ALU:-0}" = 1 ] && OPGD="$OPGD -DVTA_RQ_ACC"
 docker exec -u ubuntu -w $W vivado2020-build bash -c "$S; cd $X && g++ -std=c++11 -O1 -w -I/tools/Xilinx/v2020.1/Vivado/2020.1/include $CF \
-    -DVTA_SYSTOLIC -DVTA_ALU_MUL -DVTA_DWU -DVTA_GEMM_2CLK ${OPGD} src/vta.cc sim/g2sys_gen.cc -o $W/gen && cd $W && cp $HV/*.dat . && \
-  xvlog -sv $HV/*.v $R/sa_pe.v $R/sa_array.v $R/sa_ctrl.v $R/sa_rmw.v $R/sa_dw.v $R/sa_pe_pk.v $R/sa_array_pk.v $R/gemm_sa.v $R/sa_uexp.v $R/gemm_2clk.v $R/gemm_2clka.v $R/gemm_2clk_bd.v \
+    -DVTA_SYSTOLIC -DVTA_ALU_MUL -DVTA_DWU -DVTA_GEMM_2CLK ${OPGD} src/vta.cc sim/g2sys_gen.cc -o $W/gen && cd $W && $CPD && \
+  xvlog -sv $XD $CV $R/sa_pe.v $R/sa_array.v $R/sa_ctrl.v $R/sa_rmw.v $R/sa_dw.v $R/sa_pe_pk.v $R/sa_array_pk.v $R/gemm_sa.v $R/sa_uexp.v $R/gemm_2clk.v $R/gemm_2clka.v $R/gemm_2clk_bd.v \
     $T/tb_g2sys.sv \$XILINX_VIVADO/data/verilog/src/glbl.v > xvlog.log 2>&1 || { grep -E 'ERROR' xvlog.log | head -20; exit 1; }; \
   xelab -L unisims_ver -timescale 1ns/1ps -generic_top ASYNC=$A -generic_top LH=$LH -generic_top BN=${BN:-0} -generic_top K2=${K2:-0} -generic_top O2=${O2:-0} -generic_top PK=${PK:-0} -generic_top OPG=${OPG:-0} -generic_top BF=${BF:-0} tb_g2sys glbl -s tb > xelab.log 2>&1 || { grep -E 'ERROR' xelab.log | head -20; exit 1; }"
+#### JO added (2026-12-18): PAR=1: the seeds at once (one xsim each in <dir>/s<seed> with its own copy of xsim.dir: two xsim -R of one
+#### snapshot in one directory take each other's arguments), results printed at the end; WTAG=<tag>: work
+#### dir <dir>_<tag> (several configurations at once)
+if [ "${PAR:-0}" = 1 ]; then
+  for s in $SEEDS; do
+    mkdir -p $W/s$s
+    docker exec -e UHALF=${UHALF:-0} -e NOBIAS=${NOBIAS:-$O2V} -e WCLIP=${PK:-0} -e ALU=${ALU:-0} -e HZ=${HZ:-17} -e SHARE=$SHARE -e POP=${POP:-0} -e PADS=${PADS:-0} -u ubuntu -w $W/s$s vivado2020-build bash -c "$S; rm -rf xsim.dir && cp -r ../xsim.dir . && ../gen . $s ${NG:-60} > ../gen_s$s.log && xsim tb -R -testplusarg dir=. -testplusarg tf=${TF:-1.798} -testplusarg ts=${TS:-2.5} -testplusarg ph=${PH:-0.$((s * 37 % 100))} > ../xsim_s$s.log 2>&1" &
+  done
+  wait
+  for s in $SEEDS; do grep -E '^RESULT|^ERR|TIMEOUT' $W/xsim_s$s.log | head -6; done
+  exit 0
+fi
 for s in $SEEDS; do
   mkdir -p $W/s$s
-  docker exec -e UHALF=${UHALF:-0} -e NOBIAS=${NOBIAS:-$O2V} -e WCLIP=${PK:-0} -u ubuntu -w $W vivado2020-build bash -c "$S; ./gen s$s $s ${NG:-60} && xsim tb -R -testplusarg dir=s$s -testplusarg tf=${TF:-1.798} -testplusarg ts=${TS:-2.5} -testplusarg ph=${PH:-0.$((s * 37 % 100))} > xsim_s$s.log 2>&1"
+  docker exec -e UHALF=${UHALF:-0} -e NOBIAS=${NOBIAS:-$O2V} -e WCLIP=${PK:-0} -e ALU=${ALU:-0} -e HZ=${HZ:-17} -e SHARE=$SHARE -e POP=${POP:-0} -e PADS=${PADS:-0} -u ubuntu -w $W vivado2020-build bash -c "$S; ./gen s$s $s ${NG:-60} && xsim tb -R -testplusarg dir=s$s -testplusarg tf=${TF:-1.798} -testplusarg ts=${TS:-2.5} -testplusarg ph=${PH:-0.$((s * 37 % 100))} > xsim_s$s.log 2>&1"
   grep -E '^RESULT|^ERR|TIMEOUT' $W/xsim_s$s.log | head -12
 done

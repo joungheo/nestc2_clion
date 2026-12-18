@@ -92,6 +92,28 @@ module tb_g2sys;
   reg  [5:0]  s_awaddr = 0, s_araddr = 0; reg s_awvalid = 0, s_wvalid = 0, s_arvalid = 0; reg [31:0] s_wdata = 0;
   wire        s_awready, s_wready, s_arready, s_rvalid, s_bvalid; wire [31:0] s_rdata;
 
+  //#### JO added (2026-12-18, docs/evta_resource_shrink.md 10): `define RTLC (run_g2sys.sh RTLC=1): rtl/compute_rtl.v in place of the HLS compute
+`ifdef RTLC
+  reg tk_l = 0, tk_s = 0; reg [15:0] tk_r = 16'hace1;   // pop tokens offered now and then (generator POP=1)
+  always @(posedge clk_s) begin tk_r <= {tk_r[14:0], tk_r[15] ^ tk_r[13] ^ tk_r[12] ^ tk_r[10]}; tk_l <= tk_r[3:0] == 0 || (tk_l && !c.l2g_tready); tk_s <= tk_r[8:5] == 0 || (tk_s && !c.s2g_tready); end
+  assign u_awvalid = 1'b0; assign u_wvalid = 1'b0; assign d_awvalid = 1'b0; assign d_wvalid = 1'b0;
+  compute_rtl #(.LH(LH), .SHARE(`RTLC_SHARE), .NOLEFT(0), .UB(UB)) c (
+    .clk(clk_s), .rstn(rstn),
+    .s_awaddr(s_awaddr), .s_awvalid(s_awvalid), .s_awready(s_awready), .s_wdata(s_wdata), .s_wvalid(s_wvalid), .s_wready(s_wready),
+    .s_bvalid(s_bvalid), .s_bready(1'b1), .s_araddr(s_araddr), .s_arvalid(s_arvalid), .s_arready(s_arready),
+    .s_rdata(s_rdata), .s_rvalid(s_rvalid), .s_rready(1'b1),
+    .u_araddr(u_araddr), .u_arlen(u_arlen), .u_arvalid(u_arvalid), .u_arready(u_arready), .u_rdata(u_rdata), .u_rvalid(u_rvalid), .u_rready(u_rready),
+    .d_araddr(d_araddr), .d_arlen(d_arlen), .d_arvalid(d_arvalid), .d_arready(d_arready), .d_rdata(d_rdata), .d_rvalid(d_rvalid), .d_rready(d_rready),
+    .insn_tdata(q_data), .insn_tvalid(q_valid), .insn_tready(q_ready),
+    .l2g_tvalid(tk_l), .l2g_tready(), .s2g_tvalid(tk_s), .s2g_tready(),
+    .g2l_tvalid(c_g2l_v), .g2l_tready(c_g2l_r), .g2s_tvalid(c_g2s_v), .g2s_tready(c_g2s_r),
+    .gemm_tdata(c_uop_d), .gemm_tvalid(c_uop_v), .gemm_tready(c_uop_r), .done_tvalid(c_done_v), .done_tready(c_done_r),
+    .uop_en(c_uop_en), .uop_we(c_uop_we), .uop_addr(c_uop_addr), .uop_din(c_uop_din),
+    .acc_a_en(c_acc_a_en), .acc_a_we(c_acc_a_we), .acc_a_addr(c_acc_a_addr), .acc_a_din(c_acc_a_din),
+    .acc_b_en(c_acc_b_en), .acc_b_we(c_acc_b_we), .acc_b_addr(c_acc_b_addr), .acc_b_din(c_acc_b_din), .acc_b_dout(c_acc_b_dout),
+    .out_en(c_out_en), .out_we(c_out_we), .out_addr(c_out_addr), .out_din(c_out_din));
+  assign c_g2l_d = 8'd1; assign c_g2s_d = 8'd1;
+`else
   compute c (
     .ap_clk(clk_s), .ap_rst_n(rstn),
     .m_axi_uop_port_AWVALID(u_awvalid), .m_axi_uop_port_AWREADY(u_awready), .m_axi_uop_port_AWADDR(), .m_axi_uop_port_AWID(),
@@ -139,6 +161,7 @@ module tb_g2sys;
     .s_axi_CONTROL_BUS_ARVALID(s_arvalid), .s_axi_CONTROL_BUS_ARREADY(s_arready), .s_axi_CONTROL_BUS_ARADDR(s_araddr),
     .s_axi_CONTROL_BUS_RVALID(s_rvalid), .s_axi_CONTROL_BUS_RREADY(1'b1), .s_axi_CONTROL_BUS_RDATA(s_rdata), .s_axi_CONTROL_BUS_RRESP(),
     .s_axi_CONTROL_BUS_BVALID(s_bvalid), .s_axi_CONTROL_BUS_BREADY(1'b1), .s_axi_CONTROL_BUS_BRESP(), .interrupt());
+`endif
 
   g2_axi_rd #(.W(64), .LN(1024), .BASE(32'h0)) um (
     .clk(clk_s), .rstn(rstn), .arvalid(u_arvalid), .arready(u_arready), .araddr(u_araddr), .arlen(u_arlen),

@@ -64,6 +64,22 @@ int main(int argc, char **argv) {
     u[VTA_UOP_DW_EMIT] = rnd() & 1;
     uops[i] = u;
   }
+  //#### JO added (2026-12-18, docs/evta_resource_shrink.md 10): ALU=1: ALU instructions too (for rtl/compute_rtl.v; the HLS compute runs
+  //#### them as well). Their uops are DRAM [768, 1024) -> SRAM [512, 768): dst / src below 2048, so that with the loop offsets
+  //#### (at most 2 x 64 + 3 x 64) every entry stays inside acc (the C model indexes acc_mem with 13 bits).
+  const bool with_alu = getenv("ALU") && atoi(getenv("ALU"));
+  const int alu_hz = getenv("HZ") ? atoi(getenv("HZ")) : 17;          // no read of an entry written in the HZ steps before
+  const bool alu_share = getenv("SHARE") && atoi(getenv("SHARE"));  // one shifter per lane: SHR only with rq_shift 0
+  const bool with_pop = getenv("POP") && atoi(getenv("POP"));       // pop tokens (the testbench must supply them)
+  const bool with_pad = getenv("PADS") && atoi(getenv("PADS"));     // acc LOADs with rows and pads
+  if (with_alu)
+    for (int i = 768; i < NU; i++) {
+      uop_T u = 0;
+      u.range(VTA_UOP_ALU_0_1, VTA_UOP_ALU_0_0) = rnd() % 2048;
+      u.range(VTA_UOP_ALU_1_1, VTA_UOP_ALU_1_0) = rnd() % 2048;
+      uops[i] = u;
+    }
+  int n_alu = 0, n_alu_skip = 0, n_pop_l = 0, n_pop_s = 0;
   for (int i = 0; i < NB * ACC_MAT_AXI_RATIO; i++)
     for (int k = 0; k < VTA_BUS_WIDTH / 32; k++) bias[i].range(32 * k + 31, 32 * k) = (int) (rnd() & 0xfff) - 2048;
 
@@ -113,6 +129,7 @@ int main(int argc, char **argv) {
   } else {
   prog.push_back(mem_insn(VTA_MEM_ID_UOP, 0, 0, 256));
   prog.push_back(mem_insn(VTA_MEM_ID_UOP, 256, 256, 256));
+  if (with_alu) prog.push_back(mem_insn(VTA_MEM_ID_UOP, 512, 768, 256));
   //#### JO added (2026-12-04): UHALF=1: the GEMMs keep to one half of [0, 512) for a while and most uop LOADs go to the other half,
   //#### so the token-free uop LOADs that do not wait for gemm_2clk (vta.cc sa_ulo / sa_uhi) are exercised
   const bool uhalf = getenv("UHALF") && atoi(getenv("UHALF"));
@@ -124,7 +141,61 @@ int main(int argc, char **argv) {
       int h = uhalf ? (rnd() % 4 ? half ^ 1 : half) : rnd() % 2;
       prog.push_back(mem_insn(VTA_MEM_ID_UOP, h * 256, (rnd() % 4) * 256, 256));
     }
+    if (r == 1 && with_pad && (rnd() & 1)) {
+      //#### JO added (2026-12-18): an acc LOAD with rows and pads (vta.cc load_pad_2d)
+      insn_T q = 0;
+      VTAMemInsn &m = *((VTAMemInsn *) &q);
+      m.opcode = VTA_OPCODE_LOAD; m.memory_type = VTA_MEM_ID_ACC;
+      m.y_size = rnd() % 4; m.x_size = rnd() % 9; m.x_stride = m.x_size + rnd() % 4;
+      m.x_pad_0 = rnd() % 4; m.x_pad_1 = rnd() % 4; m.y_pad_0 = rnd() % 3; m.y_pad_1 = rnd() % 3;
+      m.sram_base = rnd() % (VTA_ACC_BUFF_DEPTH - 256); m.dram_base = rnd() % (NB - 64);
+      m.push_prev_dep = rnd() % 3 == 0; m.push_next_dep = rnd() % 3 == 0;
+      if (with_pop) { m.pop_prev_dep = rnd() % 3 == 0; m.pop_next_dep = rnd() % 3 == 0; n_pop_l += m.pop_prev_dep; n_pop_s += m.pop_next_dep; }
+      prog.push_back(q);
+    } else
     if (r == 1) prog.push_back(mem_insn(VTA_MEM_ID_ACC, rnd() % (VTA_ACC_BUFF_DEPTH - 16), (rnd() % (NB - 16)), 1 + rnd() % 16));
+    if (with_alu && rnd() % 3 == 0) {
+      //#### JO added (2026-12-18): an ALU instruction: MIN / MAX / ADD / SHR over two entries or with the immediate, MUL by the
+      //#### immediate, random rq_* / rq_acc; drawn again until no step reads an entry written in the alu_hz steps before it
+      //#### (the hardware's pipeline; vta.cc runs the steps one after the other)
+      for (int tries = 0; tries < 200; tries++) {
+        insn_T q = 0;
+        VTAAluInsn &a = *((VTAAluInsn *) &q);
+        a.opcode = VTA_OPCODE_ALU;
+        int nu = 1 + rnd() % 8;
+        a.uop_bgn = 512 + rnd() % (256 - nu); a.uop_end = a.uop_bgn + nu;
+        a.iter_out = 1 + rnd() % 3; a.iter_in = 1 + rnd() % 4;
+        a.dst_factor_out = rnd() % 65; a.dst_factor_in = rnd() % 65; a.src_factor_out = rnd() % 65; a.src_factor_in = rnd() % 65;
+        a.use_imm = rnd() & 1;
+        int op = rnd() % (a.use_imm ? 5 : 4);
+        if (op == 4) { a.alu_opcode = 0; a.alu_op_ext = 1; } else a.alu_opcode = op;
+        a.imm = (rnd() & 1) ? (int) (rnd() % 64) - 32 : (int) (rnd() & 0xffff) - 32768;
+        a.rq_en = rnd() & 1; a.rq_round = rnd() % 3; a.rq_shift = rnd() % 32;
+        if (alu_share && op == 3) a.rq_shift = 0;
+        int lo = (int) (rnd() % 256) - 128, hi = (int) (rnd() % 256) - 128;
+        if (hi < lo) { int t = hi; hi = lo; lo = t; }
+        a.rq_lo = lo; a.rq_hi = hi;
+        a.rq_acc = rnd() & 1;
+        std::vector<int> ds, ss;
+        for (int io = 0; io < (int) a.iter_out; io++)
+          for (int ii = 0; ii < (int) a.iter_in; ii++)
+            for (int u = a.uop_bgn; u < (int) a.uop_end; u++) {
+              uop_T w = uops[768 + (u - 512)];
+              ds.push_back((int) w.range(VTA_UOP_ALU_0_1, VTA_UOP_ALU_0_0) + io * (int) a.dst_factor_out + ii * (int) a.dst_factor_in);
+              ss.push_back((int) w.range(VTA_UOP_ALU_1_1, VTA_UOP_ALU_1_0) + io * (int) a.src_factor_out + ii * (int) a.src_factor_in);
+            }
+        bool hz = false;
+        for (size_t t = 0; t < ds.size() && !hz; t++)
+          for (size_t b = t > (size_t) alu_hz ? t - alu_hz : 0; b < t; b++)
+            if (ds[b] == ds[t] || (!a.use_imm && ds[b] == ss[t])) { hz = true; break; }
+        if (hz) { if (tries == 199) n_alu_skip++; continue; }
+        a.push_prev_dep = rnd() % 3 == 0; a.push_next_dep = rnd() % 3 == 0;
+        if (with_pop) { a.pop_prev_dep = rnd() % 3 == 0; a.pop_next_dep = rnd() % 3 == 0; n_pop_l += a.pop_prev_dep; n_pop_s += a.pop_next_dep; }
+        prog.push_back(q);
+        n_alu++;
+        break;
+      }
+    }
     insn_T q = 0;
     VTAGemInsn &i = *((VTAGemInsn *) &q);
     i.opcode = VTA_OPCODE_GEMM;
@@ -151,6 +222,7 @@ int main(int argc, char **argv) {
 #endif
     i.push_prev_dep = rnd() % 3 == 0; i.push_next_dep = rnd() % 3 == 0;
     g2l += i.push_prev_dep; g2s += i.push_next_dep;
+    if (with_pop) { i.pop_prev_dep = rnd() % 4 == 0; i.pop_next_dep = rnd() % 4 == 0; n_pop_l += i.pop_prev_dep; n_pop_s += i.pop_next_dep; }
     prog.push_back(q);
   }
   }
@@ -161,6 +233,8 @@ int main(int argc, char **argv) {
   hls::stream<bool> l2g, s2g, g2lq, g2sq, gdone;
   hls::stream<sa_uop_T> guop;
   for (auto &q : prog) gq.write(q);
+  for (int i = 0; i < n_pop_l; i++) l2g.write(1);
+  for (int i = 0; i < n_pop_s; i++) s2g.write(1);
   volatile uint32_t done = 0;
   for (size_t n = 0; n < prog.size(); n++)
     compute(done, (volatile uop_T *) uops, (volatile bus_T *) bias, gq, l2g, s2g, g2lq, g2sq, inp_mem, wgt_mem, out_mem,
@@ -168,7 +242,8 @@ int main(int argc, char **argv) {
   int cl = 0, cs = 0;
   while (!g2lq.empty()) { g2lq.read(); cl++; }
   while (!g2sq.empty()) { g2sq.read(); cs++; }
-  if (cl != g2l || cs != g2s) printf("WARN tokens %d/%d %d/%d\n", cl, g2l, cs, g2s);
+  if (!with_alu && !with_pad && (cl != g2l || cs != g2s)) printf("WARN tokens %d/%d %d/%d\n", cl, g2l, cs, g2s);
+  if (with_alu) printf("g2sys_gen: %d ALU instructions (%d not placed), pops l2g %d s2g %d\n", n_alu, n_alu_skip, n_pop_l, n_pop_s);
 
   FILE *f;
   f = fopen((dir + "/insn.hex").c_str(), "w"); for (auto &q : prog) hexw<VTA_INS_WIDTH>(f, q); fclose(f);

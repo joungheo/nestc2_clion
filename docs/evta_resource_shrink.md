@@ -508,3 +508,154 @@ vtalib-zcu102-systolic/tests/run_wcut_sim.sh
 
 - DPU와의 차이는 `_tcf` 기준 5.9k다. **첫째 길만이 그 차이를 메울 크기다.**
 - 단계로 나누면: ① RTL ALU의 lane 하나를 만들어 합성 크기를 본다(lane당 500 LUT 아래면 8k 아래) → ② 16 lane과 제어 → ③ 시뮬레이션(`sim/run_cosim.sh`의 임의 명령을 기준 모델과 비교) → ④ 보드.
+
+## 9. RTL ALU의 lane 하나: 합성 크기 (통째로 만들기 전의 시험)
+
+**무엇.** compute의 ALU를 RTL로 옮기기 전에 lane 하나(`rtl/alu_lane.v`)를 써서 혼자 합성해 본 것이다. 아직 설계에 넣지 않았고 시뮬레이션도 하지 않았다. 크기만 본다.
+
+- **lane이 하는 일(`vta.cc`의 `alu_lane()` + MUL immediate + `requant()` + `rq_acc`와 같은 산술):** MIN / MAX / ADD / SHR(음수면 왼쪽 shift) / x × imm, 그 결과의 requantize(반올림, shift, clip), requantize 결과를 acc로.
+- **합성:** Vivado 2020.1 `synth_design -mode out_of_context` + `opt_design`, xczu9eg, 클럭 2.481 ns(403 MHz). 레지스터 4단.
+
+| 대상 | shift 회로 | LUT | FF | DSP | 합성 뒤 여유<br>(ns) |
+|---|---|---|---|---|---|
+| lane 1개 | SHR과 requantize 따로 | 694 | 222 | 2 | −0.035 |
+| lane 1개 | 하나를 같이 씀 | 568 | 228 | 2 | −0.293 |
+| 16 lane | 따로 | 10,764 | 3,498 | 32 | −0.060 |
+| 16 lane | 같이 씀 | 8,263 | 3,648 | 32 | −0.293 |
+
+- **lane은 어림(400 – 500)보다 크다:** 568 – 694 LUT다. 32 bit 양방향 shift, 반올림 덧셈, clip, 연산 고르기가 lane마다 있다.
+- **HLS의 lane과 비슷한 크기다.** 지금 compute의 lane 경로는 두 벌에 약 17.8k, 한 벌에 9k쯤이다. RTL로 써서 줄어드는 것이 아니라 **두 벌을 한 벌로 합쳐서** 줄어든다.
+- **shift 하나를 같이 쓰면 16 lane에서 2.5k가 준다.** 조건은 SHR 명령이 자기 requantize shift를 갖지 않는 것이다(clip은 된다). vtalib이 내는 명령이 이 조건을 지키는지 확인해야 쓸 수 있다.
+- **타이밍:** 합성 뒤 여유가 조금 모자란다. 레지스터 한 단을 더 넣어야 한다(FF가 늘고 LUT는 거의 그대로).
+
+**RTL compute 전체의 크기 어림.**
+
+| 부분 | LUT (어림) |
+|---|---|
+| 16 lane (위 표) | 8.3 – 10.8k |
+| 명령 해석, loop 제어, uop / acc 주소 | 1.0 – 1.5k |
+| uop / acc LOAD, acc 메모리 쓰기 모으기 | 1.0 – 1.5k |
+| 합 | 10.3 – 13.8k |
+
+- 지금 20.1k에서 **6.3 – 9.8k가 줄어든다**는 어림이다. DPU와의 차이는 5.8k이므로, shift를 같이 쓰는 쪽이면 메워지고 따로 두는 쪽이면 빠듯하다.
+- lane을 더 줄일 곳: 왼쪽 shift를 SHR에서 뺄 수 있는지(음수 shift를 쓰는 모델이 있는지), MIN / MAX를 clip과 합칠 수 있는지. 아직 보지 않았다.
+
+### 9.1 runtime이 실제로 내는 ALU 명령과, 그에 맞춰 줄인 lane
+
+**낱말.** "lane"은 한 명령이 한꺼번에 계산하는 16개 값 가운데 하나의 계산 회로다(acc entry 하나 = 16 채널 × 32 bit). "한 벌"은 그 lane 16개다. §9의 10.76k는 lane 하나가 아니라 **16 lane 한 벌**이다. 지금 HLS compute에는 그 한 벌이 immediate loop와 vector loop에 하나씩, 두 벌 있다. 두 loop는 같은 때에 돌지 않으므로(ALU 명령은 하나씩 실행된다) RTL에서는 한 벌을 두 종류의 명령이 쓴다. 번갈아 쓰는 데 드는 시간은 없다.
+
+**잰 법.** vtalib의 `EVTA_REPLAY_DUMP=<dir>`은 기록된 run마다 EVTA로 보낸 명령을 텍스트로 쓴다(`rec_<id>_<seg>.txt`, 명령 한 줄에 종류와 필드). 기본 판 `_tcf`에서 12개 모델을 돌려 ALU 명령 줄을 연산, immediate 여부, requantize로 묶어 셌다.
+
+| 모델 | MAX<br>(vector) | ADD<br>(vector) | SHR<br>(vector, rq shift 0) | MUL<br>(imm, rq shift > 0) | 그 밖 |
+|---|---|---|---|---|---|
+| Resnet50Tv / Resnet50 | 0 | 7 | 0 | 7 | 0 |
+| Resnet18 | 0 | 1 | 0 | 1 | 0 |
+| MobileNetV2Tf / MobileNetV2 | 0 | 4 | 556 / 544 | 4 | 0 |
+| ResNet101 / 152 (TF-slim) | 844 | 7 | 0 | 7 | 0 |
+| Inception v1 (TF) | 3,799 | 196 | 0 | 4 | 0 |
+| GoogLeNet | 3,421 | 3 | 0 | 3 | 0 |
+| SqueezeNet 1.1 | 1,116 | 1,859 | 0 | 11 | 0 |
+| VGG16 CIFAR-10, DeiT-tiny | 0 | 0 | 0 | 0 | 0 |
+
+- **쓰는 명령은 네 가지뿐이다:** vector MAX(max pool), vector ADD(global average pool의 합 등), vector SHR(depthwise의 채널별 shift), immediate MUL(average pool의 나눗셈).
+- **쓰지 않는 것:** MIN, immediate ADD / MAX / SHR, ALU의 `rq_acc`. conv의 requantize와 clip, residual add, 3 × 3 max pool은 이 판에서 GEMM과 store가 한다.
+- **shift를 같이 쓰는 조건은 지켜진다:** SHR 명령은 모두 requantize shift가 0이다(clip만). requantize의 shift를 쓰는 것은 MUL뿐이다.
+- **왼쪽 shift는 쓰지 않는다:** SHR의 피연산자는 depthwise의 채널별 shift이고 vtalib의 정의가 0 이상이다(`dw_convolution_evta`: "shift int32 per channel (0..31)"). immediate SHR은 없다.
+- 이 표는 single 기본 판에서의 것이다. GEMM requantize나 store의 pool이 없는 판(multi4)에서는 ALU가 더 많은 명령을 받는다. RTL ALU는 single 판에만 넣는다.
+
+**줄인 lane의 합성(`rtl/alu_lane.v`, `SHARE=1 NOLEFT=1`).**
+
+| 16 lane | LUT | DSP | 합성 뒤 여유<br>(ns) |
+|---|---|---|---|
+| shift 따로, 양방향 (§9) | 10,764 | 32 | −0.060 |
+| shift 같이, 양방향 (§9) | 8,263 | 32 | −0.293 |
+| shift 따로, 오른쪽만 | 9,638 | 32 | −0.456 |
+| **shift 같이, 오른쪽만** | **7,057** | 32 | −0.121 |
+
+- lane 하나는 473 LUT다.
+- **RTL compute 어림: 16 lane 7.1k + 제어와 LOAD 2 – 3k = 9 – 10k.** 지금 20.1k에서 약 10k가 준다. `_tcf` 59,354에서 49k쯤이 되어 DPU(53,540) 아래가 된다.
+- 여유가 모자란 것은 레지스터 한 단으로 푼다.
+- 더 줄일 수 있는 것(아직 안 봄): MIN을 빼기, MUL을 immediate 8 bit로(지금 16 bit, DSP 2개씩), requantize의 반올림 방식을 쓰는 것만 남기기.
+- **위험:** 왼쪽 shift와 immediate 연산을 빼면 명령어 형식은 같아도 하는 일이 줄어든다. vtalib이 그런 명령을 내는 경로(예: EVTA fc의 반올림, requantize가 없는 판의 conv)를 이 판에서 타지 않는다는 것을 vtalib에서 막아야 한다(판 이름으로 검사).
+
+## 10. RTL compute: 쓰고, 임의 명령 비교 시험으로 확인 (bitstream은 아직)
+
+**무엇을:** HLS compute(20,142 LUT)를 같은 핀, 같은 동작의 RTL(`rtl/compute_rtl.v` + `rtl/alu_lane.v`)로 다시 썼다. 합성 크기는 7,765 LUT다. block design에 넣는 것과 배치 배선, 보드 확인은 다음 단계다.
+
+**설정:** single 기본 판의 구성(`SYSTOLIC=1 ALUMUL=1 RQACC=1 DWU=1 GEMM=2clka OPG=1 BFOLD=1`) 한 가지만 한다. GEMM은 `gemm_2clka`가 하고 compute는 명령을 넘기기만 한다.
+
+### 10.1 하는 일 (HLS `vta.cc compute()`와 같다)
+
+| 명령 | RTL compute가 하는 일 |
+|---|---|
+| 공통 | 명령이 요구하는 token(l2g / s2g)을 꺼낸다.<br>끝나면 자기 token(g2l / g2s)을 넣는다. |
+| GEMM | 168 bit 낱말로 묶어 `gemm_2clka`에 보낸다.<br>보낸 수(`sa_out`)와 쓰는 uop 범위를 센다. |
+| uop LOAD | DRAM의 uop을 ALU용 메모리(아래 24 bit)와<br>`gemm_2clka`의 uop 메모리(64 bit)에 쓴다. |
+| acc LOAD | pad는 0 entry, 자료는 128 bit beat 넷이 한 entry<br>(`load_pad_2d()`와 같은 순서). |
+| ALU | MIN / MAX / ADD / SHR(두 entry 또는 즉시값),<br>즉시값 MUL, out의 requantize, `rq_acc`. |
+| FINISH | done 레지스터 = 1. |
+
+- GEMM과 "token이 없고 쓰는 uop 범위 밖인 uop LOAD"를 뺀 모든 명령은 보낸 GEMM이 다 끝날 때까지 기다린다. HLS와 같은 규칙이다.
+- acc / out은 HLS 때와 같은 다리(`gemm_2clka`의 요청 / 응답 ring)를 그대로 쓴다. 다리와 GEMM 쪽 RTL은 고치지 않았다.
+- **ALU 자료 경로는 16 lane 한 벌이다.** HLS는 loop마다 한 벌씩 두 벌이었다. 즉시값 명령은 한 clock에 한 step, vector 명령은 두 clock에 한 step(src를 읽어 잡아 두고 다음 clock에 dst를 읽는다)으로 HLS와 같은 속도다.
+- **shift는 양방향 그대로다**(명령 형식의 뜻이 바뀌지 않는다). shifter는 lane에 하나로, SHR과 requantize가 같이 쓴다(`SHARE=1`).
+- AXI 읽기는 16 beat 이하이고 4 KB 경계를 넘지 않는 burst다(`axi_thin`이 전제하는 것과 같다).
+
+**HLS와 다른 점 (쓰는 쪽이 지켜야 하는 것).**
+
+| 항목 | RTL compute | HLS compute |
+|---|---|---|
+| SHR 명령의 requantize shift | 0이어야 한다 (`SHARE=1`).<br>clip은 된다. | 아무 값 |
+| 한 명령 안에서 앞 step이 쓴<br>entry를 다시 읽기 | 16 step 안에서는 안 된다<br>(쓰기가 읽기보다 14 clock,<br>MUL은 16 clock 뒤) | ALU 확장의<br>"17 step 규칙"과<br>같은 종류 |
+| acc port B의 쓰기 | acc LOAD의 자료(128 bit)만 | 같다 |
+
+- 12개 모델이 내는 SHR은 모두 requantize shift 0이다(§9.1). vtalib에 이 조건의 검사를 넣는 것은 block design에 넣을 때 같이 한다.
+- `SHARE=0`(shifter 따로)으로 만들면 첫 줄의 제약이 없다. LUT가 약 1.2k 더 든다(처음 쓴 판에서 cell 수로 11,382 → 12,567).
+
+### 10.2 임의 명령 비교 시험
+
+**방법:** 기존 시험대 `rtl/tb/tb_g2sys.sv`(compute + `gemm_2clk_bd` + BRAM / AXI 모델)에 HLS compute 대신 RTL compute를 넣고(`RTLC=1`), 같은 임의 프로그램을 C 모델(`vta.cc compute()`)과 돌려 acc 4,096 entry, out 8,192 entry(store port로도 한 번 더), token 수를 비교한다. 생성기 `sim/g2sys_gen.cc`에 이번에 넣은 것:
+
+- `ALU=1`: ALU 명령(MIN / MAX / ADD / SHR / MUL, 즉시값과 vector, 임의의 `rq_*`와 `rq_acc`, loop 2 – 3겹). 앞 `HZ` step이 쓴 entry를 읽지 않는 것만 낸다.
+- `PADS=1`: 여러 줄과 pad가 있는 acc LOAD.
+- `POP=1`: token을 꺼내는 명령(시험대가 token을 띄엄띄엄 준다).
+- `PAR=1`: seed를 동시에 돌린다. `WTAG=`: 작업 폴더를 따로.
+
+**결과 (두 clock 비동기, K2 + O2 + PK + OPG + BF, 명령 80 – 120 GEMM + 그 사이의 LOAD / ALU).**
+
+| 시험 | compute | seed | 결과 |
+|---|---|---|---|
+| ALU + pad + pop, `HZ=16` | RTL, shifter 같이 | 4 – 15 | 12 / 12 통과 |
+| ALU + pad + pop | RTL, shifter 따로 | 1 – 6 | 6 / 6 통과 |
+| uop LOAD를 GEMM 옆에서 (`UHALF=1`) | RTL | 21 – 23 | 3 / 3 통과 |
+| 다른 clock (1.724 / 2.481 ns) | RTL | 24 – 26 | 3 / 3 통과 |
+| GEMM / LOAD만 (전의 시험 그대로) | RTL | 1 – 3 | 3 / 3 통과 |
+| ALU + pad, HLS와 같은 프로그램 | RTL | 1 – 3 | 3 / 3 통과 |
+| 같은 프로그램 | HLS | 1 – 3 | 3 / 3 통과 |
+| **틀려야 하는 경우:** 재사용 거리 3 (`HZ=3`) | RTL | 1 – 3 | 2개 실패 (3, 4 entry),<br>1개는 가까운 재사용이 없었다 |
+
+- 다리의 오류 표시(ring 넘침, port B 쓰기 형식, 응답을 너무 일찍 읽음)는 모든 실행에서 0이다.
+- **걸린 clock 수(같은 프로그램, EVTA clock):** HLS 72,764 / 50,822 / 67,707 → RTL 70,298 / 49,032 / 65,715. 2.5 – 3.5 % 적다(명령 하나의 앞뒤 처리가 짧다). ALU가 없는 프로그램은 2 % 적다.
+- **아직 안 본 것:** 실제 모델의 재생 dump(생성기의 dump 읽기는 LOAD와 GEMM만 안다), 보드.
+
+### 10.3 합성 크기 (compute만 따로, xczu9eg, 2.481 ns)
+
+| compute | LUT | 그 중 16 lane | FF | BRAM36 | DSP | 합성 뒤 여유<br>(ns) |
+|---|---|---|---|---|---|---|
+| HLS (지금, 배치 배선 뒤) | 20,142 | 두 벌 ≈ 17.7k | — | — | 32 | — |
+| **RTL, shifter 같이, 양방향** | **7,765** | 6,716 | 6,302 | 5.5 | 32 | +0.438 |
+
+- LUT는 Vivado의 utilization 보고서 값이다. §9의 lane 표는 LUT cell을 직접 센 값(carry 앞의 LUT1 등 포함)이라 이 표보다 크게 나왔다. 같은 방법으로 세면 이 판은 9,484다.
+- lane 밖(명령 해석, loop, LOAD, 레지스터 버스)은 822 LUT다.
+- 처음 쓴 판은 9,086 LUT였다. acc LOAD의 자료를 lane의 출력 레지스터로 넣는 512 bit 선택을 없애고(자료는 port B의 128 bit 쓰기로, 0 entry는 레지스터의 reset으로) 7,765가 됐다.
+- **어림:** `_tcf` 59,354 − (20,142 − 7,765) = **약 47.0k LUT (DPU B4096 53,540의 88 %)**. 배치 배선 뒤의 값은 조금 다를 수 있다.
+- ALU용 uop 메모리는 24 bit × 8,192(BRAM36 5.5개)다. HLS는 64 bit를 다 두었다.
+- 속도 쪽 변화는 없게 만들었다(위 clock 수). 실제 모델의 시간은 보드에서 잰다.
+
+### 10.4 다음
+
+1. block design에 넣기: `vivado.tcl`에 build 선택지(HLS compute 대신 RTL 모듈), `gemm_2clka.xdc`의 경로 이름 확인.
+2. vtalib: 이 판의 이름이면 "SHR + requantize shift" 명령을 내지 않는지 검사.
+3. 배치 배선(증분), 보드에서 12개 모델의 conv dump와 시간.
+4. 그 뒤의 선택지: src가 한 줄 내내 같은 vector 명령(depthwise의 채널별 shift)을 한 clock에 한 step으로(LUT 거의 0), 32 lane(약 +7k LUT, ALU 구간 최대 2배).
+
