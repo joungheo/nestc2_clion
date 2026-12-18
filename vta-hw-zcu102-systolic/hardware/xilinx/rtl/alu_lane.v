@@ -13,17 +13,34 @@
 `timescale 1ns / 1ps
 module alu_lane #(parameter SHARE = 0, parameter NOLEFT = 0) (
   input  wire        clk,
-  input  wire [2:0]  op,            // 0 MIN, 1 MAX, 2 ADD, 3 SHR, 4 MUL (imm)
-  input  wire [31:0] x, y,          // dst entry, src entry or the sign-extended immediate
-  input  wire [15:0] imm,
-  input  wire        rq_en, rq_acc,
-  input  wire [1:0]  rq_round,
-  input  wire [4:0]  rq_shift,
-  input  wire [7:0]  rq_lo, rq_hi,
-  input  wire        clr,
+  //#### JO changed (2026-12-19, docs/evta_resource_shrink.md 10.5): the instruction's fields and clr arrive as *_i and are
+  //#### registered here, one copy per lane (they fanned out from compute's ins register to 16 lanes: -0.46 ns in the first
+  //#### placement). They are constant over an instruction and set cycles before its first entry, so the stage changes
+  //#### nothing but clr (d = 0 one cycle later than before; compute delays its write strobe).
+  input  wire [2:0]  op_i,          // 0 MIN, 1 MAX, 2 ADD, 3 SHR, 4 MUL (imm)
+  input  wire [31:0] x, y_i,        // dst entry, src entry
+  input  wire        use_imm_i,
+  input  wire [15:0] imm_i,
+  input  wire        rq_en_i, rq_acc_i,
+  input  wire [1:0]  rq_round_i,
+  input  wire [4:0]  rq_shift_i,
+  input  wire [7:0]  rq_lo_i, rq_hi_i,
+  input  wire        clr_i,
   output reg  [31:0] d,
   output reg  [7:0]  o
 );
+  (* dont_touch = "true" *) reg [2:0] op; (* dont_touch = "true" *) reg use_imm; (* dont_touch = "true" *) reg [15:0] imm;
+  (* dont_touch = "true" *) reg rq_en, rq_acc, clr, rnd_on, rnd2;
+  (* dont_touch = "true" *) reg [4:0] rq_shift; (* dont_touch = "true" *) reg [7:0] rq_lo, rq_hi; (* dont_touch = "true" *) reg [31:0] hm1;
+  wire shr_sh_i = SHARE != 0 && op_i == 3'd3;
+  wire rnd_on_i = !shr_sh_i && rq_round_i != 0 && rq_shift_i != 0;
+  always @(posedge clk) begin
+    op <= op_i; use_imm <= use_imm_i; imm <= imm_i; rq_en <= rq_en_i; rq_acc <= rq_acc_i; rq_shift <= rq_shift_i;
+    rq_lo <= rq_lo_i; rq_hi <= rq_hi_i; clr <= clr_i;
+    rnd_on <= rnd_on_i; rnd2 <= rq_round_i == 2'd2;
+    hm1 <= rnd_on_i ? (32'd1 << (rq_shift_i - 1'b1)) - 32'd1 : 32'd0;      // half - 1; the + 1 is the adder's carry in
+  end
+  wire [31:0] y = use_imm ? {{16{imm[15]}}, imm} : y_i;
   // ---- stage 1: inputs ----
   reg [31:0] x1, y1; reg [15:0] m1;
   always @(posedge clk) begin x1 <= x; y1 <= y; m1 <= imm; end
@@ -50,12 +67,14 @@ module alu_lane #(parameter SHARE = 0, parameter NOLEFT = 0) (
   // ---- stage 3: the product joins, round add ----
   wire [31:0] r3i = op == 3'd4 ? p3 : r2;
   wire shr_sh = SHARE != 0 && op == 3'd3;
-  wire rnd_on = !shr_sh && rq_round != 0 && rq_shift != 0;
-  wire [31:0] half = rnd_on ? ((32'd1 << (rq_shift - 1'b1)) - ((rq_round == 2'd2 && r3i[31]) ? 32'd1 : 32'd0)) : 32'd0;
+  //wire rnd_on = !shr_sh && rq_round != 0 && rq_shift != 0;
+  //wire [31:0] half = rnd_on ? ((32'd1 << (rq_shift - 1'b1)) - ((rq_round == 2'd2 && r3i[31]) ? 32'd1 : 32'd0)) : 32'd0;
+  //#### JO changed (2026-12-19): half = hm1 + 1 - (round mode 2 && negative), hm1 registered with the fields
+  wire cin = rnd_on && !(rnd2 && r3i[31]);
   wire s_left = NOLEFT == 0 && shr_sh && s2[4];
   wire [4:0] ns2 = -s2;
   reg [31:0] r3, t3; reg [4:0] a3; reg left3;
-  always @(posedge clk) begin r3 <= r3i; t3 <= r3i + half; a3 <= s_left ? ns2 : (shr_sh ? s2 : rq_shift); left3 <= s_left; end
+  always @(posedge clk) begin r3 <= r3i; t3 <= r3i + hm1 + {31'd0, cin}; a3 <= s_left ? ns2 : (shr_sh ? s2 : rq_shift); left3 <= s_left; end
   // ---- stage 4: shift ----
   reg [31:0] q4, r4;
   wire signed [31:0] t3s = t3;
@@ -88,8 +107,8 @@ module alu_lanes16 #(parameter SHARE = 0, parameter NOLEFT = 0) (
 );
   genvar g;
   generate for (g = 0; g < 16; g = g + 1) begin : L
-    alu_lane #(.SHARE(SHARE), .NOLEFT(NOLEFT)) u (.clk(clk), .op(op), .x(x[32*g +: 32]),
-      .y(use_imm ? {{16{imm[15]}}, imm} : y[32*g +: 32]), .imm(imm), .rq_en(rq_en), .rq_acc(rq_acc), .rq_round(rq_round),
-      .rq_shift(rq_shift), .rq_lo(rq_lo), .rq_hi(rq_hi), .clr(clr), .d(d[32*g +: 32]), .o(o[8*g +: 8]));
+    alu_lane #(.SHARE(SHARE), .NOLEFT(NOLEFT)) u (.clk(clk), .op_i(op), .x(x[32*g +: 32]), .y_i(y[32*g +: 32]),
+      .use_imm_i(use_imm), .imm_i(imm), .rq_en_i(rq_en), .rq_acc_i(rq_acc), .rq_round_i(rq_round),
+      .rq_shift_i(rq_shift), .rq_lo_i(rq_lo), .rq_hi_i(rq_hi), .clr_i(clr), .d(d[32*g +: 32]), .o(o[8*g +: 8]));
   end endgenerate
 endmodule

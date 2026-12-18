@@ -578,7 +578,7 @@ vtalib-zcu102-systolic/tests/run_wcut_sim.sh
 - 더 줄일 수 있는 것(아직 안 봄): MIN을 빼기, MUL을 immediate 8 bit로(지금 16 bit, DSP 2개씩), requantize의 반올림 방식을 쓰는 것만 남기기.
 - **위험:** 왼쪽 shift와 immediate 연산을 빼면 명령어 형식은 같아도 하는 일이 줄어든다. vtalib이 그런 명령을 내는 경로(예: EVTA fc의 반올림, requantize가 없는 판의 conv)를 이 판에서 타지 않는다는 것을 vtalib에서 막아야 한다(판 이름으로 검사).
 
-## 10. RTL compute: 쓰고, 임의 명령 비교 시험으로 확인 (bitstream은 아직)
+## 10. RTL compute: 쓰고, 임의 명령 비교 시험으로 확인 (bitstream은 §10.5)
 
 **무엇을:** HLS compute(20,142 LUT)를 같은 핀, 같은 동작의 RTL(`rtl/compute_rtl.v` + `rtl/alu_lane.v`)로 다시 썼다. 합성 크기는 7,765 LUT다. block design에 넣는 것과 배치 배선, 보드 확인은 다음 단계다.
 
@@ -659,3 +659,82 @@ vtalib-zcu102-systolic/tests/run_wcut_sim.sh
 3. 배치 배선(증분), 보드에서 12개 모델의 conv dump와 시간.
 4. 그 뒤의 선택지: src가 한 줄 내내 같은 vector 명령(depthwise의 채널별 shift)을 한 clock에 한 step으로(LUT 거의 0), 32 lane(약 +7k LUT, ALU 구간 최대 2배).
 
+### 10.5 bitstream (`CRTL=1`, `_cr`)과 보드 결과
+
+**무엇.** `_wc512_tcf` 판의 HLS compute를 RTL compute로 바꾼 bitstream이다. LUT가 59,354 → 48,473개(−10,881)가 됐고 LUT / BRAM / DSP 모두 DPU B4096 아래다. 15개 모델의 출력이 byte 단위로 같고 시간도 같다.
+
+**RTL에서 바꾼 것 (§10.1 – 10.3의 판에서).** 처음 판은 403 MHz에서 0.46 ns 모자랐고, 쓰는 쪽이 지켜야 하는 조건이 둘 있었다. 셋을 고쳤다.
+
+- **lane마다 제어 레지스터.** 명령의 필드(연산, immediate, requantize 값)와 clear 신호를 lane 안에서 한 번 더 register한다. 처음 판에서는 compute의 명령 레지스터 하나가 16 lane 전체로 퍼지는 경로가 타이밍을 못 맞췄다(배치 뒤 WNS −0.480 → −0.253 ns). src를 잡는 register의 enable도 lane마다 따로 두었다.
+- **가까운 재사용은 하드웨어가 기다린다.** 어떤 step이 16 clock 안에 쓰일 entry를 읽으려 하면 그 step과 뒤따르는 step을 쓰기가 도착할 때까지 세운다(`compute_rtl.v`의 `m4` / `stall4`). "16 step 안에 쓴 entry를 다시 읽지 말 것"이라는 조건이 없어졌다. 그런 재사용이 없는 프로그램은 속도가 그대로다.
+- **SHR용 shifter를 따로**(`SHARE=0`이 기본). SHR 명령이 requantize shift도 함께 쓸 수 있다(ISA의 모든 조합). lane 16개에 LUT 약 1.2k.
+
+**임의 명령 비교 시험 (고친 RTL, `SHARE=0`).**
+
+| 시험 | seed | 결과 |
+|---|---|---|
+| ALU + pad + pop, 재사용 거리 16 step 이상 | 1 – 4 | 4 / 4 통과 |
+| 같은 것, 재사용 거리 제한 없음(`HZ=0`) | 1 – 6 | 6 / 6 통과 |
+| 같은 것, 재사용 거리 3 step 이상(`HZ=3`, 처음 판은 3개 중 2개 실패) | 1 – 3 | 3 / 3 통과 |
+| GEMM / LOAD만 | 1, 2 | 2 / 2 통과 |
+
+**bitstream.**
+
+| 항목 | `_wc512_tcf` (HLS compute) | `_wc512_tcf_cr` (RTL compute) | DPU B4096 |
+|---|---|---|---|
+| LUT | 59,354 | 48,473 | 53,540 |
+| FF | 81,627 | 70,772 | – |
+| BRAM36 | 243 | 229.5 | 257 |
+| DSP | 605 | 593 | 562 |
+| compute의 LUT | 20,142 | 9,250 | – |
+| EVTA / GEMM clock (MHz) | 403.1 / 579.4 | 398.1 / 572.3 | – |
+
+- DSP는 아직 DPU보다 31개 많다. LUT와 BRAM은 DPU 아래다.
+- `_tcf`의 배선 결과(`f_incr.dcp`)를 기준으로 증분 배치 배선했다(cell 재사용 88 %). `CHK Y219 cells 0 nets 0`.
+- 403.1 / 579.4 MHz에서는 WNS −0.026 / −0.009 ns로 모자라서 MMCM 배수를 81.125 → 80.125로 낮췄다(398.1 / 572.3 MHz, WNS +0.003 / +0.011 ns, WHS +0.001 ns). 클럭이 1.2 % 낮다.
+- 모자란 경로는 compute가 아니라 load / store / 얇은 연결 / GEMM에 흩어져 있다(compute는 lane 안 1개, −0.005 ns). 배치를 다시 찾으면 403 MHz가 될 수 있다(하지 않았다).
+
+**보드 (single EVTA, uint8 입력, 30회, OMP 1).** 같은 실행 파일을 두 bitstream에서 번갈아 쟀다.
+
+| 모델 | `_tcf` 403 MHz (ms) | `_tcf_cr` 398 MHz (ms) | 차이 (%) | conv 출력 dump |
+|---|---|---|---|---|
+| Resnet50Tv | 10.104 | 10.078 | −0.3 | 같음 |
+| Resnet18 | 4.122 | 4.114 | −0.2 | 같음 |
+| MobileNetV2Tf | 4.479 | 4.447 | −0.7 | 같음 |
+| Resnet50 | 10.061 | 10.033 | −0.3 | 같음 |
+| MobileNetV2 | 4.486 | 4.450 | −0.8 | 같음 |
+| VGG16 CIFAR-10 | 1.878 | 1.853 | −1.3 | 같음 |
+| DeiT-tiny | 67.380 | 66.864 | −0.8 | 같음 |
+| TF ResNet101 | 18.860 | 18.764 | −0.5 | 같음 |
+| TF ResNet152 | 26.403 | 26.287 | −0.4 | 같음 |
+| TF Inception v1 | 12.236 | 12.177 | −0.5 | 같음 |
+| GoogLeNet | 11.261 | 11.270 | +0.1 | 같음 |
+| torchvision ResNet101 | 17.920 | 17.833 | −0.5 | 같음 |
+| torchvision ResNet152 | 25.907 | 25.744 | −0.6 | 같음 |
+| SqueezeNet 1.1 | 6.800 | 6.726 | −1.1 | 같음 |
+| torchvision VGG16 | 184.227 | 184.661 | +0.2 | 같음 |
+
+- 15개 모두 rc 0, 분류와 신뢰도가 같고, `EVTA_DUMP_CONV` 파일 전체의 md5가 같다. 정확도는 `_tcf`의 값 그대로다.
+- 클럭이 1.2 % 낮은데도 시간이 같거나 조금 짧다. RTL compute가 명령 사이에서 쓰는 clock 수가 HLS보다 적어서다(§10.2의 2 – 3.5 %).
+- Resnet50Tv 10.078 ms = 99.2 fps = DPU S(79.92 fps)의 124 %.
+
+**만드는 법.**
+
+```bash
+# 1) 합성 + opt_design (vivado2020-build 안, 약 20분)
+export VTA_IMPL_TO_STEP=opt_design
+make bin SYSTOLIC=1 ALUMUL=1 DWU=1 RQACC=1 GEMM=2clka FREQ=403 GFREQ=580 ACCLAT=9 G2ABN=1 DMA=2 LOAD2P=1 INP2P=1 STALT=2 \
+    STRES=1 SPOOL=1 K2=1 O2=1 PK=1 GRQA=1 OPG=1 BFOLD=1 WCUT=1 THINC=2 CRTL=1 IMPL_STRATEGY=Performance_ExtraTimingOpt
+# 2) _tcf의 f_incr.dcp를 기준으로 증분 배치 배선 (약 55분)
+vivado -mode batch -source scripts/incr_impl.tcl -tclargs <_cr dir>/vta.runs/impl_1/vta_wrapper_opt.dcp <_tcf dir>/f_incr.dcp c2_incr TimingClosure
+# 3) 두 클럭을 함께 낮춰 bitstream (<_cr dir>/mclk.tcl: MMCM CLKFBOUT_MULT_F), .bin으로
+vivado -mode batch -source mclk.tcl -tclargs c2_incr.dcp c2_398 80.125
+python3 vtabundles_xcmpl/hwtest/bit2bin.py c2_398.bit vtahw_..._wc512_tcf_cr_398mhz_g572_bn_k2_o2pkh_grqa_rq.bin
+# 보드: 지금 실행 파일 그대로
+sudo sh -c "env BIN=vtahw_..._wc512_tcf_cr_398mhz_g572_bn_k2_o2pkh_grqa_rq.bin hw/script/run_prof.sh -s _pcsys -n 30 Resnet50TvTest"
+```
+
+- `CRTL=1`은 `THINC`, `GEMM=2clka`, `OPG=1`, `BFOLD=1`과 함께만 된다(`vivado.tcl`이 검사). block design의 cell 이름은 `compute_0` 그대로이고 모듈은 `rtl/compute_rtl_bd.v`다.
+- vtalib과 실행 파일은 바꾸지 않았다.
+
+**남은 것.** single `SYS_BIN` 기본은 아직 `_tcf`다. 403 MHz로 닫기(배치 directive), 보드 보관 dir과 README, DSP 31개.

@@ -193,7 +193,7 @@ BUILD_TAG ?=
 #### JO changed (2026-12-16): + _st03 (STALT)
 #BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2$(if $(filter 1,$(INP2P)),i))$(if $(filter 1,$(STHP1)),_st1)$(if $(filter 1,$(STALT)),_st03)$(if $(filter 2,$(STALT)),_st03j)$(if $(filter 1,$(STRES)),_sr)$(if $(filter 1,$(SPOOL)),_sp)$(if $(filter 1,$(ST2)),_s2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(filter 1,$(GRQA)),_grqa)$(if $(BUILD_TAG),_$(BUILD_TAG))
 #### JO changed (2026-12-18): + _wc512 (WCUT), + _tc (THINC)
-BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2$(if $(filter 1,$(INP2P)),i))$(if $(filter 1,$(STHP1)),_st1)$(if $(filter 1,$(STALT)),_st03)$(if $(filter 2,$(STALT)),_st03j)$(if $(filter 1,$(STRES)),_sr)$(if $(filter 1,$(SPOOL)),_sp)$(if $(filter 1,$(ST2)),_s2)$(if $(filter 1,$(WCUT)),_wc512)$(if $(filter 1,$(THINC)),_tc)$(if $(filter 2,$(THINC)),_tcf)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(filter 1,$(GRQA)),_grqa)$(if $(BUILD_TAG),_$(BUILD_TAG))
+BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2$(if $(filter 1,$(INP2P)),i))$(if $(filter 1,$(STHP1)),_st1)$(if $(filter 1,$(STALT)),_st03)$(if $(filter 2,$(STALT)),_st03j)$(if $(filter 1,$(STRES)),_sr)$(if $(filter 1,$(SPOOL)),_sp)$(if $(filter 1,$(ST2)),_s2)$(if $(filter 1,$(WCUT)),_wc512)$(if $(filter 1,$(THINC)),_tc)$(if $(filter 2,$(THINC)),_tcf)$(if $(filter 1,$(CRTL)),_cr)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(filter 1,$(GRQA)),_grqa)$(if $(BUILD_TAG),_$(BUILD_TAG))
 export VTA_IMPL_STRATEGY := $(IMPL_STRATEGY)
 IP_BUILD_PATH := $(BUILD_DIR)/hls/$(IP_NAME)
 export VTA_MEM_OREG := $(MEM_OREG)
@@ -312,6 +312,10 @@ endif
 #export VTA_THINC := $(if $(filter 1,$(THINC)),1,0)
 #### JO changed (2026-12-18): THINC=2 ("_tcf") = THINC=1 + a 512-beat read FIFO per HP port (2 BRAM36 each)
 export VTA_THINC := $(if $(filter 1 2,$(THINC)),$(THINC),0)
+#### JO added (2026-12-18, docs/evta_resource_shrink.md 10): CRTL=1 -> compute in RTL (rtl/compute_rtl.v, vivado.tcl VTA_CRTL), "_cr"
+#### after "_tcf". Needs THINC, GEMM=2clka, OPG=1, BFOLD=1 (checked in vivado.tcl).
+CRTL ?= 0
+export VTA_CRTL := $(if $(filter 1,$(CRTL)),1,0)
 export VTA_SA_MX := $(if $(filter p2c2,$(GEMM)),1,0)
 export VTA_GEMM_2CLK := $(if $(filter 2clk 2clka,$(GEMM)),1,0)
 export VTA_GEMM_ASYNC := $(if $(filter 2clka,$(GEMM)),1,0)

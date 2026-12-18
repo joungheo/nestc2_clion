@@ -200,6 +200,9 @@ module compute_rtl #(
   assign g2l_tvalid = st == S_PUSHL && push_prev;
   assign g2s_tvalid = st == S_PUSHS && push_next;
 
+  reg  [11:0] idx4; reg v4 = 1'b0, s4; reg [15:0] m4 = 16'd0; reg stall4 = 1'b0;
+  wire        adv = !stall4;
+  wire [15:0] hz3;
   // ---------------- uop LOAD ----------------
   reg         ul_start = 1'b0; reg [15:0] ul_cnt; reg [12:0] ul_idx;
   (* ram_style = "block" *) reg [23:0] umem [0:8191];
@@ -211,7 +214,7 @@ module compute_rtl #(
                          .araddr(u_araddr), .arlen(u_arlen), .arvalid(u_arvalid), .arready(u_arready));
   always @(posedge clk) begin
     if (ul_beat) umem[ul_idx] <= u_rdata[23:0];
-    um_q1 <= umem[um_ra]; um_q <= um_q1;
+    if (adv) begin um_q1 <= umem[um_ra]; um_q <= um_q1; end   //#### JO (2026-12-19): held with the slots
     uop_en <= ul_beat; uop_addr <= {16'd0, ul_idx, 3'd0}; uop_din <= u_rdata;
   end
 
@@ -226,6 +229,7 @@ module compute_rtl #(
   wire        l_zero = al_act && (lst == L_Z0 || lst == L_P0 || lst == L_P1 || lst == L_Z1) && l_zc != 0;
   wire        l_ent  = l_beat && l_bc == 2'd3;
   reg         ld_v = 1'b0; reg [11:0] ld_a;         // a zero entry on port A (through the lanes' cleared register)
+  reg         ld_v0 = 1'b0; reg [11:0] ld_a0;       //#### JO (2026-12-19): the lanes register clr: one cycle more
   crtl_rd #(.LB(4)) rdd (.clk(clk), .rst(rst), .start(al_start), .addr(bias_base + {l_didx[25:0], 6'd0}), .beats({m_xsize, 2'd0}),
                          .araddr(d_araddr), .arlen(d_arlen), .arvalid(d_arvalid), .arready(d_arready));
 
@@ -236,6 +240,11 @@ module compute_rtl #(
   reg [12:0]  g_ulast; reg [13:0] g_iilast, g_iolast;
   reg         v1 = 1'b0, v2 = 1'b0, s1, s2; reg [11:0] o1, o2;
   reg  [11:0] idx3;
+  //#### JO added (2026-12-19, docs/evta_resource_shrink.md 10.5): a slot must not read an entry that a dst slot presented in the
+  //#### 16 cycles before it writes (the write is on the way). Stage 4 (idx4 / v4 / s4 = the slot on port B) holds such a
+  //#### slot and everything behind it until the writer is 17 cycles back; the chain gets a bubble. m4[j]: the entry of the
+  //#### slot in stage 4 is written by the slot in ch[j]; stall4 = |m4, both registered (found one stage ahead, on idx3).
+  // (idx4 / v4 / s4 / m4 / stall4 / adv / hz3 are declared before the uop LOAD, which holds um_q with adv)
   reg  [NCH:0] ch_v = 0, ch_s = 0;                 // [k]: the slot whose read was presented k cycles ago (v: dst slot, s: src slot)
   reg  [11:0] ch_a [0:NCH];
   reg  [5:0]  tail;
@@ -244,13 +253,15 @@ module compute_rtl #(
   integer k;
   always @(posedge clk) begin
     // slot generator
+    if (adv) begin   //#### JO (2026-12-19)
     um_ra <= g_upc;
     v1 <= g_act; s1 <= g_src; o1 <= g_src ? g_si[11:0] : g_di[11:0];
     v2 <= v1; s2 <= s1; o2 <= o1;                  // um_q1 / um_q: the uop two cycles after um_ra... (um_ra is a register: three)
+    end
     if (alu_start) begin
       g_act <= 1'b1; g_ph <= 1'b0; g_upc <= i_ubgn; g_ii <= 0; g_io <= 0; g_do <= 0; g_di <= 0; g_so <= 0; g_si <= 0;
       g_ulast <= i_uend[12:0] - 1'b1; g_iilast <= i_iin - 1'b1; g_iolast <= i_iout - 1'b1;
-    end else if (g_act) begin
+    end else if (g_act && adv) begin
       if (g_src) g_ph <= 1'b1;
       else begin
         g_ph <= 1'b0;
@@ -269,17 +280,43 @@ module compute_rtl #(
   reg v2b = 1'b0, s2b; reg [11:0] o2b;
   reg v3 = 1'b0, s3;
   always @(posedge clk) begin
-    v2b <= v2 && !rst; s2b <= s2; o2b <= o2;
-    v3 <= v2b && !rst; s3 <= s2b;
-    idx3 <= (s2b ? um_q[23:12] : um_q[11:0]) + o2b;
-    ch_v <= {ch_v[NCH-1:0], v3 && !s3} & {(NCH+1){!rst}};
-    ch_s <= {ch_s[NCH-1:0], v3 && s3} & {(NCH+1){!rst}};
-    ch_a[0] <= idx3;
+    //v2b <= v2 && !rst; s2b <= s2; o2b <= o2;
+    //v3 <= v2b && !rst; s3 <= s2b;
+    //idx3 <= (s2b ? um_q[23:12] : um_q[11:0]) + o2b;
+    //ch_v <= {ch_v[NCH-1:0], v3 && !s3} & {(NCH+1){!rst}};
+    //ch_s <= {ch_s[NCH-1:0], v3 && s3} & {(NCH+1){!rst}};
+    //ch_a[0] <= idx3;
+    if (adv) begin
+      v2b <= v2; s2b <= s2; o2b <= o2;
+      v3 <= v2b; s3 <= s2b;
+      idx3 <= (s2b ? um_q[23:12] : um_q[11:0]) + o2b;
+      idx4 <= idx3; v4 <= v3; s4 <= s3;
+      m4 <= {16{v3}} & hz3; stall4 <= v3 && hz3 != 16'd0;
+    end else begin
+      m4 <= {m4[14:0], 1'b0}; stall4 <= m4[14:0] != 15'd0;
+    end
+    if (rst) begin v2b <= 1'b0; v3 <= 1'b0; v4 <= 1'b0; m4 <= 16'd0; stall4 <= 1'b0; end
+    ch_v <= {ch_v[NCH-1:0], v4 && !s4 && adv} & {(NCH+1){!rst}};
+    ch_s <= {ch_s[NCH-1:0], v4 && s4 && adv} & {(NCH+1){!rst}};
+    ch_a[0] <= idx4;
     for (k = 1; k <= NCH; k = k + 1) ch_a[k] <= ch_a[k-1];
   end
-  // ch_*[0] is the slot whose address idx3 is on port B now... one cycle later: ch_*[k] = presented k + 1 cycles ago
+  // ch_*[0] is the slot whose address idx4 is on port B now... one cycle later: ch_*[k] = presented k + 1 cycles ago
+  // hz3: where the writers of idx3's entry will be when the slot in stage 3 is in stage 4 (the next cycle, when adv)
+  assign hz3[0] = v4 && !s4 && idx4 == idx3;
+  genvar gh;
+  generate for (gh = 1; gh < 16; gh = gh + 1) begin : HZ
+    assign hz3[gh] = ch_v[gh-1] && ch_a[gh-1] == idx3;
+  end endgenerate
   reg  [511:0] s_reg;
-  always @(posedge clk) if (ch_s[LH-1]) s_reg <= acc_b_dout;
+  //always @(posedge clk) if (ch_s[LH-1]) s_reg <= acc_b_dout;
+  //#### JO changed (2026-12-19): one enable register per lane (one register drove 512 CE pins)
+  (* dont_touch = "true" *) reg [15:0] s_ce = 16'd0;
+  always @(posedge clk) s_ce <= {16{ch_s[LH-2]}};
+  genvar gs;
+  generate for (gs = 0; gs < 16; gs = gs + 1) begin : SR
+    always @(posedge clk) if (s_ce[gs]) s_reg[32*gs +: 32] <= acc_b_dout[32*gs +: 32];
+  end endgenerate
   wire [511:0] ln_d; wire [127:0] ln_o;
   alu_lanes16 #(.SHARE(SHARE), .NOLEFT(NOLEFT)) lanes (
     .clk(clk), .op(a_mul ? 3'd4 : {1'b0, a_opc}), .x(acc_b_dout), .y(s_reg), .use_imm(a_imm_en), .imm(a_imm),
@@ -290,7 +327,7 @@ module compute_rtl #(
   wire [11:0] wr_a = a_mul ? ch_a[LH+LL+1] : ch_a[LH+LL-1];
   assign acc_b_en = alu_on || l_beat;
   assign acc_b_we = l_beat ? (64'hFFFF << {l_bc, 4'd0}) : 64'd0;
-  assign acc_b_addr = {14'd0, (l_beat ? l_sidx[11:0] : idx3), 6'd0};
+  assign acc_b_addr = {14'd0, (l_beat ? l_sidx[11:0] : idx4), 6'd0};
   assign acc_b_din = {4{d_rdata}};
   assign acc_a_en = aw_v || ld_v;
   assign acc_a_we = {64{1'b1}};
@@ -304,7 +341,8 @@ module compute_rtl #(
   // ---------------- the instruction FSM ----------------
   always @(posedge clk) begin
     ul_start <= 1'b0; al_start <= 1'b0; set_done_v <= 1'b0; alu_start <= 1'b0;
-    ld_v <= l_zero; ld_a <= l_sidx[11:0];
+    //ld_v <= l_zero; ld_a <= l_sidx[11:0];
+    ld_v0 <= l_zero; ld_a0 <= l_sidx[11:0]; ld_v <= ld_v0; ld_a <= ld_a0;
     l_xw <= {12'd0, m_xpad0} + m_xsize + {12'd0, m_xpad1};
     l_yo0 <= l_xw * m_ypad0; l_yo1 <= l_xw * m_ypad1;
     if (ul_beat) begin ul_idx <= ul_idx + 1'b1; ul_cnt <= ul_cnt - 1'b1; end
@@ -349,12 +387,12 @@ module compute_rtl #(
                   if (l_row == m_ysize) begin l_zc <= l_yo1; lst <= L_Z1; end else begin l_zc <= {12'd0, m_xpad0}; lst <= L_P0; end
                 end
           L_Z1: if (l_zc == 0) lst <= L_END;
-          default: st <= S_PUSHL;                   // L_END: the last write (ld_v) is out
+          default: if (!ld_v0) st <= S_PUSHL;       // L_END: the last write (ld_v) is out
         endcase
       end
-      S_ALU: if (!g_act && !alu_start) begin                      // until the last slot's write is out
+      S_ALU: if (!g_act && !alu_start && !(v1 || v2 || v2b || v3 || v4)) begin   // until the last slot's write is out
                tail <= tail + 1'b1;
-               if (tail == NCH + 6) st <= S_PUSHL;
+               if (tail == NCH + 8) st <= S_PUSHL;
              end
       S_PUSHL: if (!push_prev || g2l_tready) st <= S_PUSHS;
       S_PUSHS: if (!push_next || g2s_tready) st <= S_IDLE;

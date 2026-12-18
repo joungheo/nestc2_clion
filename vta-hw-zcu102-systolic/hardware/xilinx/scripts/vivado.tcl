@@ -106,6 +106,9 @@ puts "RTL store alternating over HP0 / HP3 (store_dma_alt) $st_alt, joined with 
 #### bursts that alternate over HP0 / HP3 (INP2P) no longer overlap (drambench i:512: +20 %).
 set thinc [expr {[info exists ::env(VTA_THINC)] && ($::env(VTA_THINC) eq "1" || $::env(VTA_THINC) eq "2") ? 1 : 0}]
 set thinc_rf [expr {$thinc && $::env(VTA_THINC) eq "2"}]
+#### JO added (2026-12-18, docs/evta_resource_shrink.md 10): VTA_CRTL=1 (Makefile CRTL=1, "_cr"): compute_0 is rtl/compute_rtl.v
+#### (module compute_rtl_bd, the HLS compute's interface names) in place of the HLS compute. Needs THINC, GEMM=2clka, OPG, BFOLD.
+set crtl [expr {[info exists ::env(VTA_CRTL)] && $::env(VTA_CRTL) eq "1" ? 1 : 0}]
 puts "thin connection instead of the SmartConnects (THINC) $thinc"
 set grqa [expr {[info exists ::env(VTA_GRQA)] && $::env(VTA_GRQA) eq "1" ? 1 : 0}]
 #### JO added (2026-12-11): Makefile INP2P=1 -> load_dma2p_bd IP2: the inp LOAD bursts alternate over m_axi_data_port (HP0) and
@@ -241,6 +244,7 @@ if {$systolic} {
   if {$st_2l} { add_files -norecurse [list $rtl_dir/store_dma2.v $rtl_dir/store_dma2_bd.v] }   ;#### JO added (2026-12-15)
   if {$st_alt} { add_files -norecurse [list $rtl_dir/store_dma_alt.v [expr {$st_join ? "$rtl_dir/store_dma_altj_bd.v" : "$rtl_dir/store_dma_alt_bd.v"}]] }   ;#### JO added (2026-12-16)
   if {$thinc} { add_files -norecurse [list $rtl_dir/axi_thin.v] }   ;#### JO added (2026-12-18)
+  if {$crtl} { add_files -norecurse [list $rtl_dir/compute_rtl.v $rtl_dir/alu_lane.v $rtl_dir/compute_rtl_bd.v] }   ;#### JO added (2026-12-18)
   if {$sa_mx} { add_files -norecurse [list $rtl_dir/sa_pe_px.v $rtl_dir/sa_array_px.v $rtl_dir/sa_ctrl_px.v $rtl_dir/gemm_sa_mx.v \
                                            $rtl_dir/sa_mem_mx.v $rtl_dir/gemm_sa_mx_bd.v] }
   update_compile_order -fileset sources_1
@@ -392,6 +396,11 @@ set_property -dict [ list \
 }
 
 # Create instance: compute_0, and set properties
+#### JO changed (2026-12-18): CRTL: the RTL compute
+if {$crtl} {
+  if {!$thinc || !$opg || !$bfold || !$g2clk} { puts "ERROR: CRTL=1 needs THINC, GEMM=2clka, OPG=1, BFOLD=1"; exit 1 }
+  set compute_0 [ create_bd_cell -type module -reference compute_rtl_bd compute_0 ]
+} else {
 set compute_0 [ create_bd_cell -type ip -vlnv xilinx.com:hls:compute:1.0 compute_0 ]
 set_property -dict [ list \
   CONFIG.C_M_AXI_DATA_PORT_CACHE_VALUE $axi_cache \
@@ -399,6 +408,7 @@ set_property -dict [ list \
   CONFIG.C_M_AXI_UOP_PORT_CACHE_VALUE $axi_cache \
   CONFIG.C_M_AXI_UOP_PORT_PROT_VALUE $axi_prot \
 ] $compute_0
+}
 
 # Create instance: store_0, and set properties
 #### JO changed (2026-12-01, docs/evta_dma.md): Makefile DMA=2 (env VTA_RTL_STORE) -> the RTL store (rtl/store_dma_bd.v), which
@@ -734,8 +744,10 @@ if {$st_join} {
 } else {
 connect_bd_intf_net -intf_net load_0_m_axi_data_port [get_bd_intf_pins axi_smc0/S01_AXI] [get_bd_intf_pins load_0/m_axi_data_port]
 }
+if {!$crtl} {   #### JO (2026-12-18): the RTL compute's read masters are plain pins (to axi_thin_0 below)
 connect_bd_intf_net -intf_net compute_0_m_axi_uop_port [get_bd_intf_pins axi_smc0/S02_AXI] [get_bd_intf_pins compute_0/m_axi_uop_port]
 connect_bd_intf_net -intf_net compute_0_m_axi_data_port [get_bd_intf_pins axi_smc0/S03_AXI] [get_bd_intf_pins compute_0/m_axi_data_port]
+}
 if {$st_hp1} {   #### JO added (2026-12-11)
   connect_bd_intf_net -intf_net store_0_m_axi_data_port [get_bd_intf_pins axi_smc2/S00_AXI] [get_bd_intf_pins store_0/m_axi_data_port]
   connect_bd_intf_net -intf_net axi_smc2_M00_AXI [get_bd_intf_pins axi_smc2/M00_AXI] [get_bd_intf_pins processing_system/S_AXI_HP1_FPD]
@@ -924,13 +936,17 @@ if {$profile} {
 if {$thinc} {
   if {!$st_join || !$hp_split || $profile} { puts "ERROR: THINC=1 needs STALT=2, a clock above the HP clock, and no PROFILE"; exit 1 }
   delete_bd_objs [get_bd_intf_nets fetch_0_m_axi_ins_port] [get_bd_intf_nets store_0_m_axi_data_port] \
-    [get_bd_intf_nets compute_0_m_axi_uop_port] [get_bd_intf_nets compute_0_m_axi_data_port] [get_bd_intf_nets axi_smc0_M00_AXI] \
-    [get_bd_intf_nets store_0_m_axi_d1] [get_bd_intf_nets axi_smc1_M00_AXI]
+    [get_bd_intf_nets axi_smc0_M00_AXI] [get_bd_intf_nets store_0_m_axi_d1] [get_bd_intf_nets axi_smc1_M00_AXI]
+  if {!$crtl} { delete_bd_objs [get_bd_intf_nets compute_0_m_axi_uop_port] [get_bd_intf_nets compute_0_m_axi_data_port] }
   delete_bd_objs [get_bd_cells axi_smc0] [get_bd_cells axi_smc1]
   create_bd_cell -type module -reference axi_thin_bd axi_thin_0
   foreach {k cell port} {f fetch_0 m_axi_ins_port u compute_0 m_axi_uop_port c compute_0 m_axi_data_port d store_0 m_axi_data_port} {
     foreach sig {araddr arlen arvalid arready rdata rlast rvalid rready} {
+      #### JO changed (2026-12-18): the RTL compute's pins are u_<sig> / c_<sig>
+      if {$crtl && $cell eq "compute_0"} { connect_bd_net [get_bd_pins $cell/${k}_$sig] [get_bd_pins axi_thin_0/${k}_$sig]
+      } else {
       connect_bd_net [get_bd_pins $cell/${port}_[string toupper $sig]] [get_bd_pins axi_thin_0/${k}_$sig]
+      }
     }
   }
   foreach sig {awaddr awlen awvalid awready wdata wstrb wlast wvalid wready bvalid bready} {
@@ -970,7 +986,7 @@ if {$thinc} {
 # Create address segments
 create_bd_addr_seg -range $ip_reg_map_range -offset $fetch_base_addr [get_bd_addr_spaces processing_system/Data] [get_bd_addr_segs fetch_0/s_axi_CONTROL_BUS/Reg] SEG_fetch_0_Reg
 create_bd_addr_seg -range $ip_reg_map_range -offset $load_base_addr [get_bd_addr_spaces processing_system/Data] [lindex [get_bd_addr_segs load_0/s_axi_CONTROL_BUS/*] 0] SEG_load_0_Reg
-create_bd_addr_seg -range $ip_reg_map_range -offset $compute_base_addr [get_bd_addr_spaces processing_system/Data] [get_bd_addr_segs compute_0/s_axi_CONTROL_BUS/Reg] SEG_compute_0_Reg
+create_bd_addr_seg -range $ip_reg_map_range -offset $compute_base_addr [get_bd_addr_spaces processing_system/Data] [lindex [get_bd_addr_segs compute_0/s_axi_CONTROL_BUS/*] 0] SEG_compute_0_Reg
 create_bd_addr_seg -range $ip_reg_map_range -offset $store_base_addr [get_bd_addr_spaces processing_system/Data] [lindex [get_bd_addr_segs store_0/s_axi_CONTROL_BUS/*] 0] SEG_store_0_Reg
 #### JO added
 if {$profile} {
