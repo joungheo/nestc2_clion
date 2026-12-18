@@ -39,6 +39,7 @@ L.append('''// #### JO added (2026-12-03, docs/evta_gemm_2clk.md §6): block-des
 module gemm_2clk_bd #(
   parameter DW = 12, SW = 12, WW = 11,
   parameter UA = 13, IT = 14,
+  parameter WCUT = 0,                    // 1: wgt banks half as deep: entry address {bit WW-1, bits WW-3..0} (2026-12-18, Makefile WCUT=1)
   parameter UB = 160,                    // instruction TDATA width of the HLS stream (bits, whole bytes)
   parameter DWU = 1,
   parameter ASYNC = 0,                   // 1: gemm_2clka (rtl/gemm_2clka.v)
@@ -269,7 +270,8 @@ body = '''
 for j in range(N):
     body += f'''  assign mem_wgt{j}_clk  = clk_f;
   assign mem_wgt{j}_rst  = 1'b0;
-  assign mem_wgt{j}_addr = {{{{(28-WW){{1'b0}}}}, wgt_addr[WW*{j} +: WW], 4'd0}};
+  wire [WW-1:0] wga{j} = wgt_addr[WW*{j} +: WW];
+  assign mem_wgt{j}_addr = {{{{(28-WW){{1'b0}}}}, WCUT ? {{1'b0, wga{j}[WW-1], wga{j}[WW-3:0]}} : wga{j}, 4'd0}};
   assign mem_wgt{j}_en   = 1'b1;
   assign mem_wgt{j}_we   = 16'd0;
   assign mem_wgt{j}_din  = 128'd0;

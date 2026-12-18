@@ -27,6 +27,8 @@ def gen(wp2):
     p('  parameter integer BANK_REG = 0,     // 1: a register stage per SRAM bank (addr / din / we), placed near its bank')
     p("  parameter integer AXI_CACHE = 3,   // ARCACHE value (vivado.tcl: AXI_CACHE_BITS)")
     p("  parameter integer AXI_PROT = 2,    // ARPROT value (AXI_PROT_BITS)")
+    # #### JO added (2026-12-18, docs/evta_resource_shrink.md 6): WCUT (Makefile WCUT=1, "_wc512")
+    p("  parameter integer WCUT = 0,        // 1: wgt banks half as deep: entry address {bit 10, bits 8..0} (bit 9 dropped; 2 x 512 entries)")
     if wp2:   # #### JO added (2026-12-11): IP2 (load_dma: the inp bursts over both ports too; vivado.tcl with Makefile INP2P=1)
         p("  parameter integer WCLIP = 0,       // 1: weight bytes -128 written as -127 (load_dma WCLIP, 2026-12-08; vivado.tcl with PK)")
         p("  parameter integer IP2 = 0          // 1: the inp LOAD bursts alternate over both read ports (load_dma IP2, 2026-12-11)")
@@ -143,7 +145,10 @@ def gen(wp2):
         else:
             p("  wire [15:0] ba%d = wgt_a; wire [127:0] bd%d = wgt_d; wire bw%d = wgt_we[%d];" % (i, i, i, i))
         p("  always @(posedge ap_clk) begin r_wa%d <= ba%d; r_wd%d <= bd%d; r_ww%d <= bw%d; end" % (i, i, i, i, i, i))
-        p("  assign %s_addr = {12'd0, BANK_REG ? r_wa%d : ba%d, 4'd0}; assign %s_clk = ap_clk; assign %s_din = BANK_REG ? r_wd%d : bd%d;" % (w, i, i, w, w, i, i))
+        # #### JO changed (2026-12-18): WCUT: the bank's entry address without bit 9
+        #p("  assign %s_addr = {12'd0, BANK_REG ? r_wa%d : ba%d, 4'd0}; assign %s_clk = ap_clk; assign %s_din = BANK_REG ? r_wd%d : bd%d;" % (w, i, i, w, w, i, i))
+        p("  wire [15:0] bx%d = BANK_REG ? r_wa%d : ba%d; wire [15:0] by%d = WCUT ? {6'd0, bx%d[10], bx%d[8:0]} : bx%d;" % (i, i, i, i, i, i, i))
+        p("  assign %s_addr = {12'd0, by%d, 4'd0}; assign %s_clk = ap_clk; assign %s_din = BANK_REG ? r_wd%d : bd%d;" % (w, i, w, w, i, i))
         p("  assign %s_en = BANK_REG ? r_ww%d : bw%d; assign %s_we = {16{BANK_REG ? r_ww%d : bw%d}}; assign %s_rst = 1'b0;" % (w, i, i, w, i, i, w))
     p('endmodule')
     return '\n'.join(L) + '\n'

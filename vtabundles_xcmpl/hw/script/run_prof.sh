@@ -202,6 +202,14 @@ for D in "$@"; do
   BH="cd ${BLD}${SUFFIX} && make $3"; case $SUFFIX in _pcsys*) BH="cross-build $3 on the PC with BUNDLE_EXE_SUFFIX=$SUFFIX, scp it to $D/";; esac
   [ -x $D/$EXE ] || { echo "$D/$EXE not built ($BH)"
                       printf "%-30s %-34s NOT BUILT\n" $D $EXE >> $SUM; continue; }
+  #### JO added (2026-12-18, docs/evta_resource_shrink.md 6): a "_wc<N>" bitstream (half-depth weight buffer) needs a vtalib-systolic
+  #### that reads the size from the name (its mark: the string EVTA_WGT_CUT_LOG); an older executable would use all 1024 entries
+  #### of a half and return wrong results with rc 0, so it is not run. EVTA_NO_WC_CHECK=1 runs it anyway.
+  case $BIN in *_wc[0-9]*)
+    if [ -z "${EVTA_NO_WC_CHECK:-}" ] && ! grep -a -q EVTA_WGT_CUT_LOG $D/$EXE; then
+      echo "$D/$EXE: built with a vtalib older than the _wc bitstreams (2026-12-18): rebuild it, or run it with BIN=<a bitstream without _wc>"
+      printf "%-30s %-34s OLD VTALIB (rebuild for a _wc bitstream)\n" $D $EXE >> $SUM; continue
+    fi;; esac
   #### JO added (2026-11-24): who built the executable and its bundle, from which commits (../bininfo.sh exe_info), also in the summary
   XI=$(exe_info $D/$EXE $BIN); echo "$XI"
   #### JO changed (2026-11-01): record the loaded bitstream in /tmp/evta_bitstream (vtalib's pynq_driver.cc checks the

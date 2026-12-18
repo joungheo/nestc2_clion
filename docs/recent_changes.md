@@ -25,6 +25,15 @@
 
 ---
 
+### 2026-12-18 ubuntu2 — single 기본 판을 weight 버퍼 512 entry 판 `_wc512`로(`WCUT=1`): BRAM 303 → 239, 실행 파일 다시 빌드
+- **바뀐 것:**
+  - 하드웨어(`vta-hw-zcu102-systolic`): `make ... WCUT=1`은 weight BRAM 깊이를 절반으로 한다(`gen_load_dma_bd.py`, `gen_gemm_2clk_bd.py`의 wrapper가 entry 주소 bit 9를 뺌, `vivado.tcl`, `Makefile`). 명령어 형식과 HLS IP는 그대로다. `WCUT=0`(기본)의 회로는 전과 같다.
+  - vtalib-systolic: `evtaWgtCap()`이 bitstream 이름의 `_wc<N>`을 읽는다. EVTA fc와 예전 conv 함수 셋이 그 값을 따른다. 시뮬레이터에 `EVTA_SIM_WGT_CUT=1`, 검증 스크립트 `tests/run_wcut_sim.sh`.
+  - 결과: 클럭 403.07 / 579.4 MHz 그대로, Resnet50Tv 9.88 → 10.08 ms(DPU S의 124 %), 일곱 모델 conv 출력이 `_st03j`와 같다.
+- **single `SYS_BIN` 기본이 `_wc512`로 바뀌었다**(`run_all.sh`, `collect_hw_bundles.py`). 가장 빠른 판은 `BIN=..._st03j_sr_sp_403mhz_...`로 준다.
+- **다른 쪽이 할 일:** single의 systolic 실행 파일(`_sys*`, `_pcsys*`)을 **모두 다시 빌드**한다. 그 전 실행 파일은 `_wc512`에서 오류 없이 틀린 결과를 내므로 `run_prof.sh`가 돌리지 않는다("built with a vtalib older than the _wc bitstreams"). ubuntu2의 `build_pcsys`, `build_pcsysQ8`은 다시 빌드해 보드에 올렸다. 보드의 `build_sys*`와 ubun의 빌드는 아직이다.
+- 자세히: [evta_resource_shrink.md](evta_resource_shrink.md) §6.
+
 ### 2026-12-18 ubuntu2 — 다른 모델(ResNet101 / 152, Inception v1, SqueezeNet)을 EVTA 1개에서: 컴파일러 규칙 다섯 개, vtalib `maxpool_evta2`
 - **바뀐 것:**
   - 컴파일러(`VTASave.cpp`, `VTA.cpp`, `GraphOptimizer.cpp`): residual 합치기 조건, shortcut max pool 옮기기, 채널 concat을 EVTA layout으로, 네 방향 pad가 다른 max pool을 EVTA로, 16의 배수가 아닌 출력 채널 채우기. `-sink-relu-below-concat`의 기본이 꺼짐으로 바뀌었다.

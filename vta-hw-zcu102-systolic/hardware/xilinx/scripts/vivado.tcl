@@ -167,6 +167,13 @@ set inp_mem_depth     $INP_MEM_DEPTH
 set wgt_part          $WGT_MEM_BANKS
 set wgt_mem_width     $WGT_MEM_WIDTH
 set wgt_mem_depth     $WGT_MEM_DEPTH
+#### JO added (2026-12-18, docs/evta_resource_shrink.md 6): Makefile WCUT=1 (env VTA_WGT_CUT) -> the wgt banks half as deep
+#### (2 x 512 entries: BRAM36 128 -> 64). The ISA and the address widths stay: load_dma*_bd / gemm_2clk_bd WCUT drop entry address
+#### bit 9, so entry e of a half is BRAM word e % 512 (the identity entry 1023 = word 511). vtalib-systolic uses 512 entries per
+#### half on a "_wc512" bitstream (evtaWgtCap).
+set wgt_cut [expr {[info exists ::env(VTA_WGT_CUT)] && $::env(VTA_WGT_CUT) eq "1" ? 1 : 0}]
+set wgt_bram_depth [expr {$wgt_cut ? $wgt_mem_depth / 2 : $wgt_mem_depth}]
+puts "wgt banks: WCUT $wgt_cut, BRAM depth $wgt_bram_depth"
 set out_part          $OUT_MEM_BANKS
 set out_mem_width     $OUT_MEM_WIDTH
 set out_mem_depth     $OUT_MEM_DEPTH
@@ -363,6 +370,7 @@ if {$rtl_load} {
   #### JO added (2026-12-08, docs/evta_gemm_2clk.md §10.10): PK -> the load writes weight bytes -128 as -127 (load_dma WCLIP)
   if {$o2pk} { set_property CONFIG.WCLIP 1 $load_0; puts "load_dma WCLIP 1" }
   if {$inp_2p} { set_property CONFIG.IP2 1 $load_0; puts "load_dma IP2 1" }   ;#### JO added (2026-12-11)
+  if {$wgt_cut} { set_property CONFIG.WCUT 1 $load_0; puts "load_dma WCUT 1" }   ;#### JO added (2026-12-18)
 } else {
 set load_0 [ create_bd_cell -type ip -vlnv xilinx.com:hls:load:1.0 load_0 ]
 set_property -dict [ list \
@@ -432,6 +440,7 @@ if {$systolic} {
     connect_bd_intf_net [get_bd_intf_pins load_0/inp_mem_V_PORTA] [get_bd_intf_pins gemm_sa_0/ld_inp]
   }
   set gemm_sa_0 [get_bd_cells gemm_sa_0]
+  if {$wgt_cut} { set_property CONFIG.WCUT 1 $gemm_sa_0; puts "gemm_2clk_bd WCUT 1" }   ;#### JO added (2026-12-18)
   if {$o2} {
     #### JO added (2026-12-07): acc / out inside gemm_2clk_bd; the store reads out through st_out (latency 2)
     set_property CONFIG.O2 1 $gemm_sa_0
@@ -537,7 +546,8 @@ for {set i 0} {$i < ($sa_mx || $k2 ? 0 : $inp_part)} {incr i} {
 for {set i 0} {$i < $wgt_part} {incr i} {
   # Create instance: wgt_mem, and set properties
   set wgt_mem [ create_bd_cell -type ip -vlnv xilinx.com:ip:blk_mem_gen:8.4 wgt_mem_${i} ]
-  [ init_bram_property $wgt_mem $wgt_mem_width $wgt_mem_depth [expr {$mem_oreg ? "true" : "false"}] ]
+  #### JO changed (2026-12-18): $wgt_bram_depth (WCUT), was $wgt_mem_depth
+  [ init_bram_property $wgt_mem $wgt_mem_width $wgt_bram_depth [expr {$mem_oreg ? "true" : "false"}] ]
   #### JO added (2026-12-03, board): GEMM=2clk -> the two ports of wgt_mem are on different clocks: blk_mem_gen must not assume
   #### synchronous clocks (Assume_Synchronous_Clk true = RAMB CLOCK_DOMAINS COMMON; the first 2clk bitstreams computed wrong
   #### GEMM results, different from run to run)

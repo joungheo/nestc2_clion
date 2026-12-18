@@ -16,6 +16,7 @@ ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet50 1장을 줄인 과정
 - **conv0 입력 미리 묶기, 0인 탭 건너뛰기, fc 짝 step(12-15, §5.28–5.30):** vtalib만 고쳐 같은 `_sp` 판에서 Resnet50Tv **9.84 ms(101.6 fps, 832 GOPS)**, DPU S의 127 %다. 하드웨어 자원은 그대로다.
 - **STORE를 load의 두 HP 포트로(12-16, §5.34):** store가 load의 SmartConnect 입력을 같이 쓰게 해(`_st03j`) HP 포트 3 → 2개, LUT 70,290 → 69,694다. 클럭은 그대로 403 / 580 MHz, Resnet50Tv **9.73 ms(102.8 fps, 841 GOPS)**, DPU S의 129 %다. 클럭과 포트로 더 얻을 것은 거의 없다(§5.35–5.36).
 - **DPU와 같은 범위로 재기(12-16, [evta_dpu_compare.md](evta_dpu_compare.md) §6.13):** 위 값들은 미리 만든 int8 입력으로 잰 것이다(지금은 `INPUT_UINT8=0`). DPU 벤치마크처럼 uint8 화소 → int8 변환을 시간에 넣으면(12-17부터 공통 main의 기본) Resnet50Tv **9.88 ms(101.2 fps, 828 GOPS)**, DPU S의 **127 %**다. 목표와의 비교는 이 값으로 한다.
+- **weight 버퍼를 반으로(12-18, §5.37):** 자원을 DPU 수준으로 줄이는 첫 판이다(`WCUT=1`, `_wc512`). BRAM 303 → 239개로 DPU B4096(257개) 아래가 됐고, 클럭은 그대로다. Resnet50Tv는 9.88 → **10.08 ms(99.2 fps, 812 GOPS)**, DPU S의 124 %다. single 기본 판을 이 판으로 바꿨다. 가장 빠른 판은 `_st03j` 그대로다.
 
 단계마다 왜 바꿨는지, 어떻게 바꿨는지, 얼마나 줄었는지, 어떻게 검증했는지를 적었다.
 
@@ -29,7 +30,7 @@ ZCU102 위 EVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet50 1장을 줄인 과정
    - Resnet18(MXNet 모델)은 표에 같은 모델이 없어 DPU S와 견주지 않는다. 표의 MobileNetV2는 163 GOPS라 600 GOPS 아래이고, VGG16 CIFAR-10 / DeiT-tiny도 표에 없다.
 2. **속도: 그 모델에서 같은 ZCU102의 DPU S보다 5 % 넘게.** 견주는 모델은 목표 1의 ResNet50 / 101 / 152 세 개다. 셋 모두 넘었다(127 / 114 / 119 %, 아래 "모델별 속도" 표). 아래 설명과 첫 표는 ResNet50의 값이다. DPU S는 79.92 fps이고, 그 105 %는 **84.0 fps**(1장 11.90 ms)다. 연산 속도로는 양쪽 모두 1장 연산량을 우리 bundle 값 **8.178 GOP**로 세어 DPU S 653.6 GOPS, 목표 **687 GOPS**다(같은 모델이라 fps의 비와 GOPS의 비가 같다). 지금 EVTA 1개 **101.2 fps(828 GOPS)**로 **이뤘다**(DPU S의 127 %). DPU의 벤치마크와 같은 범위(uint8 화소 입력 → int8 변환부터 softmax까지)로 잰 값이다.
 
-**DPU S와의 비교는 EVTA 1개로 한다.** DPU S가 B4096 core 1개이므로 우리도 EVTA 1개(single 기본 판 `_st03j`, §5.34)를 놓는다. MAC 수도 2,048로 같다.
+**DPU S와의 비교는 EVTA 1개로 한다.** DPU S가 B4096 core 1개이므로 우리도 EVTA 1개(가장 빠른 판 `_st03j`, §5.34)를 놓는다. 지금의 기본 판 `_wc512`(BRAM을 DPU 아래로 줄인 판, §5.37)에서는 ResNet50 / 101 / 152가 DPU S의 124 / 113 / 119 %다. MAC 수도 2,048로 같다.
 
 | 항목 | DPU S<br>(B4096 1개) | EVTA 1개<br>(`_st03j`) | DPU S 대비<br>(%) |
 |---|---|---|---|
@@ -2265,7 +2266,8 @@ MMCM은 VCO 하나를 EVTA는 ÷ O0, GEMM은 ÷ 2로 나눈다. O0은 0.125씩 �
 | `_bf` | bias를 첫 GEMM에 | 392.5 / 564.3 | – | 303 | – | 3 | 11.10 | 90.1 | 737 | 같음 |
 | `_sp` | max pool을 STORE에서 | 403.1 / 579.4 | 70,290 | 303 | 605 | 3 | 10.45 | 95.7 | 783 | 같음 |
 | `_sp`<br>(vtalib만) | – | 403.1 / 579.4 | 70,290 | 303 | 605 | 3 | 9.78 | 102.3 | 836 | 같음 |
-| **`_st03j`**<br>**(지금 기본)** | STORE를 load의<br>두 포트로 | 403.1 / 579.4 | **69,694** | 303 | 605 | **2** | **9.73** | **102.8** | **841** | 같음 |
+| **`_st03j`**<br>**(가장 빠른 판)** | STORE를 load의<br>두 포트로 | 403.1 / 579.4 | **69,694** | 303 | 605 | **2** | **9.73** | **102.8** | **841** | 같음 |
+| `_wc512`<br>(지금 기본, §5.37) | weight 버퍼 반으로<br>(자원 줄이기) | 403.1 / 579.4 | 69,535 | **239** | 605 | 2 | uint8 입력<br>10.08<br>(`_st03j` 9.88) | 99.2 | 812 | 같음 |
 
 - **열:** 1장 ms는 `_sr`부터 처리량(`THROUGHPUT 1`: 첫 장을 뺀 장당 시간, 장끼리 겹치지 않아 1장 지연과 같음)이다. 그 앞 두 줄은 그 전 재는 법이라 1 – 2 ms 크다(§5.11). 줄마다 그 판을 만든 때의 vtalib으로 잰 값이다(그 뒤 vtalib으로 다시 재지 않음). GOPS = 8.178 GOP × fps. BRAM36은 18 Kb 둘을 하나로 셈했다. "–"는 그 판의 보고서를 이 표에 옮기지 않은 칸이다.
 - **top-1:** ImageNet val 앞 10,000장에서 K2 판(weight를 자르지 않음)과 2b를 견준 값이다. 그 뒤 판은 모두 출력 byte가 2b와 같다. 50,000장의 float → int8은 76.15 → 75.29 %(−0.86 %p)다.
@@ -2289,6 +2291,58 @@ MMCM은 VCO 하나를 EVTA는 ÷ O0, GEMM은 ÷ 2로 나눈다. O0은 0.125씩 �
 | 3 × 3에 Winograd | −1.5까지 | 큼, 정확도 검토 |
 
 - 속도보다 **자원을 DPU 수준으로 줄이는 것**이 남은 하드웨어 일의 중심이다. `axi_smc0`만 LUT 9.4k다. 블록별 자원과 줄일 후보, 줄인 판의 기록은 [evta_resource_shrink.md](evta_resource_shrink.md)에 있다.
+
+### 5.37 weight 버퍼를 반으로: BRAM을 DPU 이하로 (`WCUT=1`, `_wc512`, 12-18)
+
+**구성.** ZCU102, EVTA 1개, 32 × 32 GEMM(클럭당 2,048 MAC, DPU S와 같음), 클럭 EVTA 403.07 / GEMM 579.4 MHz, 1코어, uint8 입력.
+
+**왜.** 속도는 DPU S의 127 %인데 자원이 DPU B4096 1개보다 많다(LUT 130 %, BRAM 118 %, DSP 108 %, §5.36). 여유(1장 2.0 ms)를 자원과 바꾸는 일의 첫 판이다.
+- BRAM 303개 가운데 weight 버퍼가 128개로 가장 크다([evta_resource_shrink.md](evta_resource_shrink.md) §2.1). 반으로 줄이면 이것만으로 239개가 되어 DPU(257개) 아래다.
+- 만들기 전에 값을 쟀다. vtalib이 weight 버퍼를 절반만 쓰게 하면(`EVTA_WGT_CAP=512`) Resnet50Tv가 1.9 % 느려지고 Resnet18 / MobileNetV2Tf는 그대로였다(같은 문서 §5). out page를 끄는 쪽(BRAM −16에 5.8 %)보다 훨씬 싸다.
+
+**어떻게.**
+- **하드웨어(`make ... WCUT=1`):** weight 버퍼는 bank 16개 × 깊이 2,048(반쪽 둘 × 1,024 entry)이다. 깊이를 1,024로 하고, 쓰는 쪽(`load_dma2p_bd.v`)과 읽는 쪽(`gemm_2clk_bd.v`)의 wrapper가 entry 주소의 bit 9를 뺀다. 반쪽 안의 entry e는 word e % 512에 놓인다.
+  - 명령어 형식, uop, `hw_spec.h`, HLS IP는 그대로다. Vivado 단계만 다시 돈다.
+  - 배치와 배선은 `_st03j`의 결과를 기준으로 한 incremental 방식이다(§5.22의 방법). 셀의 98.99 %를 그대로 써서 클럭이 유지됐다.
+- **vtalib:** `evtaWgtCap()`이 bitstream 이름의 `_wc512`를 읽어 반쪽마다 512 entry만 쓴다. conv는 weight를 더 잘게 나눠 올린다. EVTA fc의 묶음 크기와 예전 conv 함수 셋도 이 값을 따르게 고쳤다.
+- **검증 수단:** PC 시뮬레이터의 weight 메모리에 절반 깊이 모델과 충돌 검사를 넣었다(`EVTA_SIM_WGT_CUT=1`, `vtalib-zcu102-systolic/tests/run_wcut_sim.sh`). 다른 entry가 덮어쓴 word를 GEMM이 읽으면 알린다.
+
+**자원과 클럭.**
+
+| 자원 | DPU B4096<br>1개 | `_st03j` | `_wc512` | `_wc512` / DPU<br>(%) |
+|---|---|---|---|---|
+| LUT | 53,540 | 69,694 | 69,535 | 130 |
+| BRAM36 | 257 | 303 | **239** | **93** |
+| DSP | 562 | 605 | 605 | 108 |
+| 클럭 밖 / GEMM (MHz) | 281 / 562 | 403.07 / 579.4 | 403.07 / 579.4 | – |
+
+- 타이밍 여유(WNS) +0.012 / +0.000 / +0.186 ns(EVTA / GEMM / HP 클럭), 결함 줄 검사 `CHK Y219 cells 0 nets 0`.
+
+**성능.** `run_prof.sh -n 100`, 두 판을 번갈아 3번 평균(ResNet101 / 152는 2번). 실행 파일은 둘 다 새 vtalib의 것이다.
+
+| 모델 | `_st03j`<br>1장 (ms) | `_wc512`<br>1장 (ms) | 차이<br>(%) | `_wc512`<br>fps | GOPS | DPU S 대비<br>(%) | top-1 float → int8<br>% (%p) |
+|---|---|---|---|---|---|---|---|
+| Resnet50Tv | 9.883 | 10.076 | +2.0 | 99.2 | 812 | 124 | 76.15 → 75.29<br>(−0.86) |
+| ResNet101 (TF-slim) | 18.628 | 18.775 | +0.8 | 53.3 | 770 | 113 | 안 잼 |
+| ResNet152 (TF-slim) | 26.174 | 26.322 | +0.6 | 38.0 | 829 | 119 | 안 잼 |
+| Resnet18 | 4.113 | 4.110 | −0.1 | 243.3 | – | – | – |
+| MobileNetV2Tf | 4.462 | 4.435 | −0.6 | 225.5 | – | – | – |
+| VGG16 CIFAR-10 | 1.881 | 1.876 | −0.3 | 533.0 | – | – | – |
+| DeiT-tiny | 67.03 | 67.00 | 0.0 | 14.9 | – | – | – |
+
+- **느려지는 것은 ResNet50 / 101 / 152뿐이다.** 채널이 많은 뒤쪽 conv가 weight를 한 번에 다 못 올려 나눠 올린다. 만들기 전에 소프트웨어만으로 잰 예측(10.078 ms)과 같다.
+- **세 모델 모두 목표(DPU S의 105 %) 위다:** 124 / 113 / 119 %.
+- **top-1:** 출력 byte가 `_st03j`와 같으므로 값도 같다(Resnet50Tv는 ImageNet val 50,000장).
+- GOPS는 §11과 같은 GOP로 셌다(8.178 / 14.461 / 21.83).
+
+**검증.**
+- PC 시뮬레이터: 10개 모델(Resnet18 / 50 / 50Tv, ResNet101, MobileNetV2 / V2Tf, GoogLeNet, SqueezeNet, VGG16, DeiT)의 conv 출력이 전체 메모리와 같고 충돌 0건이다.
+- 보드: 7개 모델의 conv 출력 dump md5가 `_st03j`와 같다(Resnet50Tv 424개 파일 등). 모든 실행 rc 0, 분류 결과와 confidence도 같다.
+- 고치기 전의 vtalib을 절반 메모리에 돌리면 충돌이 잡히고 분류가 틀린다(Resnet18이 281 대신 11). 검사가 동작한다.
+
+**판단.** BRAM 64개를 Resnet50Tv 2.0 %와 바꿨다. **single `SYS_BIN`을 이 판으로 바꿨다**(`run_all.sh`, `collect_hw_bundles.py`). 가장 빠른 판 `_st03j`는 그대로 보관하고 `BIN=`으로 쓴다.
+- **실행 파일은 12-18 이후의 vtalib-systolic으로 다시 만든 것만 쓴다.** 그 전 것은 이 판에서 weight가 겹쳐 결과가 틀리는데 오류는 나지 않는다. 그래서 `run_prof.sh`가 `_wc` 판에서는 실행 파일에 표식(`EVTA_WGT_CUT_LOG` 문자열)이 있는지 보고, 없으면 돌리지 않는다.
+- 남은 차이는 LUT 16.0k와 DSP 43개다. 만드는 법, wrapper의 주소, 고친 파일은 [evta_resource_shrink.md](evta_resource_shrink.md) §6에 있다.
 
 ## 6. EVTA 4개 처리량의 변화
 
@@ -2561,7 +2615,8 @@ sudo /bin/sh -c "hw_multievtax4/script/run_prof.sh -s _sysprof -n 25 -l -r Multi
 
 ## 11. 결과
 
-**Resnet50의 두 결과.** DPU S(B4096 1개)와 같은 MAC 수인 EVTA 1개(single 기본 판 `_st03j`)로 적는다. EVTA 4개보다 빠르고 자원도 적다.
+**Resnet50의 두 결과.** DPU S(B4096 1개)와 같은 MAC 수인 EVTA 1개(가장 빠른 판 `_st03j`)로 적는다. EVTA 4개보다 빠르고 자원도 적다.
+- **자원을 줄인 기본 판 `_wc512`(§5.37):** BRAM 239개(DPU B4096 257개), 세 모델 124 / 113 / 119 %(ResNet50 10.08 ms, 99.2 fps, 812 GOPS)로 두 목표를 그대로 이룬다.
 - **호환 모델: 4개.** Resnet18, Resnet50Tv, ResNet101(TF-slim), ResNet152(TF-slim)다. DPU S가 600 GOPS를 넘는 Model Zoo 모델 52개 가운데 ResNet50(torchvision `IMAGENET1K_V1`), ResNet101, ResNet152(TF-slim) 세 개를 같은 float 모델로 EVTA에서 돌린다. Resnet18은 표에 같은 모델이 없다.
 - **속도: 세 모델 모두 DPU S의 105 %를 넘는다.** ResNet50 **127 %**(101.2 fps), ResNet101 **114 %**(53.7 fps), ResNet152 **119 %**(38.2 fps)다. 아래는 ResNet50의 값이다.
 - **ResNet50:** EVTA 1개가 **101.2 fps(828 GOPS)**다. 목표는 DPU S(79.92 fps, 653.6 GOPS)의 105 %인 84.0 fps(687 GOPS)이고, 지금은 DPU S의 **127 %**다. MAC 수는 2,048로 같다. 1장 지연도 9.88 대 12.51 ms로 21 % 짧다. 비교의 시작(632 ms, 12.9 GOPS)의 64배다.

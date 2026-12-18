@@ -111,7 +111,8 @@ utils/hwver/build_info.sh add bit/<dir>/build_info.txt exe  "exe_sets/<set>: <�
 | 30 | `16_16_19_18_sa_amul_dw_rqa_`<br>`2clka9_opg_dma2_w2i_st1_sr_`<br>`396mhz_g569_bn_k2_o2pkh_grqa_`<br>`rq.bin` | 66cd879f | (12-12 커밋) | single 기본(12-12 저녁) |
 | 31 | `16_16_19_18_sa_amul_dw_rqa_`<br>`2clka9_opg_bf_dma2_w2i_st1_sr_`<br>`392mhz_g564_bn_k2_o2pkh_grqa_`<br>`rq.bin` | 0052e9dc | (12-12 밤, 커밋 전) | single 기본(12-12 밤 ~ 12-13) |
 | 32 | `16_16_19_18_sa_amul_dw_rqa_`<br>`2clka9_opg_bf_dma2_w2i_st1_sr_`<br>`sp_403mhz_g580_bn_k2_o2pkh_`<br>`grqa_rq.bin` | 3b0f6988 | c7d8cbf | single 기본(12-13 밤 ~ 12-16) |
-| 33 | `16_16_19_18_sa_amul_dw_rqa_`<br>`2clka9_opg_bf_dma2_w2i_st03j_`<br>`sr_sp_403mhz_g580_bn_k2_o2pkh_`<br>`grqa_rq.bin` | 5a008569 | `hw-single-best-st03j-261217` | **single 기본(12-16부터), 가장 빠른 single 판(§3.1)** |
+| 33 | `16_16_19_18_sa_amul_dw_rqa_`<br>`2clka9_opg_bf_dma2_w2i_st03j_`<br>`sr_sp_403mhz_g580_bn_k2_o2pkh_`<br>`grqa_rq.bin` | 5a008569 | `hw-single-best-st03j-261217` | single 기본(12-16 ~ 18), **가장 빠른 single 판(§3.1)** |
+| 34 | `16_16_19_18_sa_amul_dw_rqa_`<br>`2clka9_opg_bf_dma2_w2i_st03j_`<br>`sr_sp_wc512_403mhz_g580_bn_k2_`<br>`o2pkh_grqa_rq.bin` | a5c89ad1 | `hw-single-wc512-261218` | **single 기본(12-18부터)**: weight 버퍼 반(BRAM 239), vtalib-systolic 12-18 이후만 ([evta_resource_shrink.md](evta_resource_shrink.md) §6) |
 
 - **줄의 순서는 만든 때의 순서다**(위가 오래된 것, 맨 아래가 가장 새 것). 같은 날의 판은 만든 순서대로다. 날짜는 tag 이름 끝(`-26MMDD`)이나 tag 칸의 커밋 날짜에 있다.
 - **표의 bitstream 이름은 폭 때문에 여러 줄로 끊어 썼다.** 끊긴 조각을 이으면 한 이름이다. 끊지 않은 이름과 만든 법, vtalib, 결과, 보관 dir은 아래 "판별 기록"에 같은 번호로 있다.

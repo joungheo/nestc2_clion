@@ -155,10 +155,25 @@ class SRAM {
     delete [] data_;
   }
   // Get the i-th index
+  //#### JO changed (2026-12-18, docs/evta_resource_shrink.md 6): EVTA_SIM_WGT_CUT=1 models a "_wc512" bitstream's wgt banks
+  //#### (Makefile WCUT=1: entry address bit 9 dropped, entry e of a half = word e % 512): SetCut(true) on wgt_. A read of an
+  //#### entry whose word was last LOADed as another entry is reported (the software must not rely on both).
+  void SetCut(bool on) {
+    cut_ = on;
+    if (on && !owner_) { owner_ = new uint32_t[kMaxNumElem]; for (int i = 0; i < kMaxNumElem; i++) owner_[i] = 0xffffffffu; }
+  }
+  uint32_t Word(uint32_t index) const { return cut_ ? ((index & 0x400u) | (index & 0x1ffu)) : index; }
   void* BeginPtr(uint32_t index) {
     CHECK_LT(index, kMaxNumElem);
-    return &(data_[index]);
+    //return &(data_[index]);
+    if (cut_ && owner_[Word(index)] != index) {
+      static int n = 0;
+      if (n++ < 20) fprintf(stderr, "EVTA_SIM_WGT_CUT conflict: read of wgt entry %u, its word %u holds entry %u\n", index, Word(index), owner_[Word(index)]);
+      conflicts_++;
+    }
+    return &(data_[Word(index)]);
   }
+  uint64_t conflicts_ = 0;
   // Execute the load instruction on this SRAM
   void Load(const VTAMemInsn* op,
             DRAM* dram,
@@ -166,6 +181,18 @@ class SRAM {
             bool skip_exec) {
     load_counter[0] += (op->x_size * op->y_size) * kElemBytes;
     if (skip_exec) return;
+    if (cut_) {   //#### JO added (2026-12-18): entry by entry to the cut word (no pads on wgt LOADs)
+      CHECK_EQ(op->x_pad_0 + op->x_pad_1 + op->y_pad_0 + op->y_pad_1, 0);
+      uint8_t* d = static_cast<uint8_t*>(dram->GetAddr(op->dram_base * kElemBytes));
+      CHECK_LE(op->sram_base + (uint64_t)op->x_size * op->y_size, (uint64_t)kMaxNumElem);
+      for (uint32_t y = 0; y < op->y_size; ++y, d += kElemBytes * op->x_stride)
+        for (uint32_t x = 0; x < op->x_size; ++x) {
+          const uint32_t e = op->sram_base + y * op->x_size + x;
+          memcpy(&data_[Word(e)], d + (size_t)x * kElemBytes, kElemBytes);
+          owner_[Word(e)] = e;
+        }
+      return;
+    }
     DType* sram_ptr = data_ + op->sram_base;
     uint8_t* dram_ptr = static_cast<uint8_t*>(dram->GetAddr(
         op->dram_base * kElemBytes));
@@ -213,6 +240,8 @@ class SRAM {
  private:
   /*! \brief internal data content */
   DType* data_;
+  bool cut_ = false;
+  uint32_t* owner_ = nullptr;
 };
 
 
@@ -282,6 +311,8 @@ class Device {
     prof_ = Profiler::ThreadLocal(index);
     dram_ = DRAM::Global();
     ptlpp = TlppVerify::Global(index);
+    //#### JO added (2026-12-18): the wgt banks of a "_wc512" bitstream (SRAM::SetCut)
+    if (getenv("EVTA_SIM_WGT_CUT") && atoi(getenv("EVTA_SIM_WGT_CUT")) > 0) wgt_.SetCut(true);
   }
 
   int Run(vta_phy_addr_t insn_phy_addr,

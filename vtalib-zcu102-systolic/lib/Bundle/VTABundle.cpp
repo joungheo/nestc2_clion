@@ -653,8 +653,28 @@ struct ConvEpi {
 static uint32_t evtaWgtCap() {
   static const uint32_t c = [] {
     const char *e = getenv("EVTA_WGT_CAP");
-    const int v = e ? atoi(e) : 1024;
-    return (uint32_t)(v >= 64 && v <= 1024 ? v : 1024);
+    //#### JO changed (2026-12-18, docs/evta_resource_shrink.md 6): a "_wc<N>" bitstream (Makefile WCUT=1: "_wc512", the wgt
+    //#### banks 2 x 512 entries, entry address bit 9 dropped) -> N entries per half unless the variable says less. There
+    //#### entry e of a half is BRAM word e % 512: the identity entries 1023 / 1022 are words 511 / 510, as the checks assume.
+    //const int v = e ? atoi(e) : 1024;
+    //return (uint32_t)(v >= 64 && v <= 1024 ? v : 1024);
+    int hw = 1024;
+    char name[256] = {0};
+    FILE *f = fopen("/tmp/evta_bitstream", "r");
+    if (f) {
+      const char *q = fgets(name, sizeof(name), f) ? strstr(name, "_wc") : nullptr;
+      if (q && atoi(q + 3) >= 64 && atoi(q + 3) <= 1024) hw = atoi(q + 3);
+      fclose(f);
+    }
+    const int v = e && *e ? std::min(atoi(e), hw) : hw;
+    //#### JO added (2026-12-18): EVTA_WGT_CUT_LOG=1 prints the size in use. The name is also the mark the run scripts look for
+    //#### in an executable before they run it on a "_wc<N>" bitstream (run_prof.sh: an older vtalib uses all 1024 entries there
+    //#### and computes wrong results without any error).
+    const int r = v >= 64 && v <= 1024 ? v : hw;
+    if (const char *l = getenv("EVTA_WGT_CUT_LOG"))
+      if (atoi(l) > 0) fprintf(stderr, "EVTA wgt buffer: %d entries per half (bitstream %d)\n", r, hw);
+    //return (uint32_t)(v >= 64 && v <= 1024 ? v : hw);
+    return (uint32_t)r;
   }();
   return c;
 }
@@ -3324,7 +3344,7 @@ void conv_kernel_scale(uint32_t sizeOutTileH,
 
   uint32_t ACC_MEM_ENTRY = 2048;
   uint32_t INP_MEM_ENTRY = 2048;
-  uint32_t WGT_MEM_ENTRY = 1024;
+  uint32_t WGT_MEM_ENTRY = evtaWgtCap();   //#### JO: was 1024 (2026-12-18, "_wc512")
 
   uint32_t nFilterinLoop = KN / nVirtualThread / 16 ;
   nFilterinLoop = min(nFilterinLoop, ACC_MEM_ENTRY/ nVirtualThread / resizedOutTileH / resizedOutTileW);
@@ -3734,7 +3754,7 @@ void xp_conv_kernel(uint32_t sizeOutTileH,
 
   uint32_t ACC_MEM_ENTRY = 2048;
   uint32_t INP_MEM_ENTRY = 2048;
-  uint32_t WGT_MEM_ENTRY = 1024;
+  uint32_t WGT_MEM_ENTRY = evtaWgtCap();   //#### JO: was 1024 (2026-12-18, "_wc512")
 
   uint32_t nFilterinLoop = KN / nVirtualThread / 16 ;
   nFilterinLoop = min(nFilterinLoop, ACC_MEM_ENTRY/ nVirtualThread / resizedOutTileH / resizedOutTileW);
@@ -4130,7 +4150,7 @@ void xp_conv_kernel_scale(uint32_t sizeOutTileH,
 
   uint32_t ACC_MEM_ENTRY = 2048;
   uint32_t INP_MEM_ENTRY = 2048;
-  uint32_t WGT_MEM_ENTRY = 1024;
+  uint32_t WGT_MEM_ENTRY = evtaWgtCap();   //#### JO: was 1024 (2026-12-18, "_wc512")
 
   uint32_t nFilterinLoop = KN / nVirtualThread / 16 ;
   nFilterinLoop = min(nFilterinLoop, ACC_MEM_ENTRY/ nVirtualThread / resizedOutTileH / resizedOutTileW);
@@ -7016,6 +7036,9 @@ static void pushFcGemm(VTACommandHandle &cmdh, uint32_t idEVTA, const FcGemmCont
 
 // chunks of the output blocks (one half of the wgt buffer each, sizes as even as possible); false: not on the EVTA
 // (the same acc entry must come back no closer than minG uops, both acc halves must hold the output)
+//#### JO added (2026-12-18): the fc's chunk = half of a wgt half (512 entries; 256 on a "_wc512" bitstream / EVTA_WGT_CAP=512):
+//#### the chunks alternate between the two halves of a half, which must not share words
+#define FC_WHALF (evtaWgtCap() / 2)
 static bool fc_evta_plan(uint32_t IN, uint32_t OUT, uint32_t *gEven, uint32_t *nChunks) {
   //const uint32_t WGT_HALF = 1024 / 2, ACC_ENTRY = 2048;  // as conv_kernel (WGT_MEM_ENTRY, ACC_MEM_ENTRY)
   const uint32_t WGT_HALF = evtaWgtCap() / 2, ACC_ENTRY = 2048;   //#### JO changed (2026-12-17): EVTA_WGT_CAP
@@ -7067,7 +7090,7 @@ struct FcEvtaBuffers {
 // the EVTA part: b.in (IN bytes), b.wgt, b.bias ready (flushed); b.out is written (not invalidated)
 static void fc_evta_core(const FcEvtaBuffers &b, uint32_t CIN, uint32_t NB, uint32_t gEven, uint32_t nChunks, int shift,
                          VTACommandHandle cmdh, uint32_t idEVTA) {
-  const uint32_t WGT_HALF = 1024 / 2;
+  const uint32_t WGT_HALF = FC_WHALF;   //#### JO: was 1024 / 2 (2026-12-18)
   VTASetDebugMode(cmdh, 0);
   VTALoadBuffer2D(cmdh, b.bias, 0, NB, 1, NB, 0, 0, 0, 0, 0, 3);  // compute stage, before the GEMMs
   VTADepPush(cmdh, 2, 1);
@@ -7126,11 +7149,11 @@ static void fc_evta_core(const FcEvtaBuffers &b, uint32_t CIN, uint32_t NB, uint
 //#### Needs "_k2" + "_o2", the requantize on the GEMM write, an even CIN <= 512. EVTA_FC_PAIR=0: the plain steps
 static bool fcPairOn(uint32_t CIN) {
   static const bool env = !getenv("EVTA_FC_PAIR") || atoi(getenv("EVTA_FC_PAIR")) != 0;
-  return env && evtaK2() && evtaO2() && evtaRequant() && CIN >= 2 && CIN % 2 == 0 && CIN <= 512 && ACC_BUFF_DEPTH >= 4096;
+  return env && evtaK2() && evtaO2() && evtaRequant() && CIN >= 2 && CIN % 2 == 0 && CIN <= FC_WHALF && ACC_BUFF_DEPTH >= 4096;   //#### JO: FC_WHALF was 512 (2026-12-18)
 }
-// chunks of up to 2 * (512 / CIN) output blocks; pos[o] = b.out entry of block o; returns the lower blocks in all
+// chunks of up to 2 * (FC_WHALF / CIN) output blocks (FC_WHALF 512, 256 on a _wc512 bitstream); pos[o] = b.out entry of block o; returns the lower blocks in all
 static uint32_t fcPairPos(uint32_t CIN, uint32_t NB, std::vector<uint32_t> *pos) {
-  const uint32_t g = 2 * (512 / CIN);
+  const uint32_t g = 2 * (FC_WHALF / CIN);   //#### JO: FC_WHALF was 512 (2026-12-18)
   uint32_t nLo = 0;
   for (uint32_t o0 = 0; o0 < NB; o0 += g)
     nLo += (std::min(g, NB - o0) + 1) / 2;
@@ -7169,8 +7192,8 @@ struct FcPairUopHandle {
 static std::vector<FcPairUopHandle *> vFcPairUopHandle[4];
 static void fc_evta_core_pair(const FcEvtaBuffers &b, uint32_t CIN, uint32_t NB, int shift, VTACommandHandle cmdh,
                               uint32_t idEVTA) {
-  const uint32_t WGT_HALF = 1024 / 2, ACC_HI = 2048, WGT_HI = 1024;
-  const uint32_t g = 2 * (512 / CIN), nLo = fcPairPos(CIN, NB, nullptr), nHi = NB - nLo;
+  const uint32_t WGT_HALF = FC_WHALF, ACC_HI = 2048, WGT_HI = 1024;   //#### JO: FC_WHALF was 1024 / 2 and 512 (2026-12-18)
+  const uint32_t g = 2 * (WGT_HALF / CIN), nLo = fcPairPos(CIN, NB, nullptr), nHi = NB - nLo;
   VTASetDebugMode(cmdh, 0);
   // the bias of the lower / upper blocks of each chunk (compute stage, before the GEMMs)
   for (uint32_t o0 = 0, pl = 0; o0 < NB; o0 += g) {
@@ -7223,7 +7246,7 @@ static void fc_evta_core_pair(const FcEvtaBuffers &b, uint32_t CIN, uint32_t NB,
 //#### EVTA_FC_PROBE=1 (bring-up): a permutation weight (output j = input j % IN) and distinct inputs, shift 0, no bias:
 //#### the output tells which input the EVTA added for each output
 static void fc_evta_probe(uint32_t IN, uint32_t OUT, VTACommandHandle cmdh, uint32_t idEVTA) {
-  const uint32_t CIN = IN / 16, NB = (OUT + 15) / 16, g = std::min<uint32_t>(NB, 512 / CIN);
+  const uint32_t CIN = IN / 16, NB = (OUT + 15) / 16, g = std::min<uint32_t>(NB, FC_WHALF / CIN);
   const uint32_t nChunks = (NB + g - 1) / g, gEven = (NB + nChunks - 1) / nChunks;
   FcEvtaBuffers b;
   b.nb = NB;
@@ -7268,7 +7291,7 @@ static void fc_evta_probe(uint32_t IN, uint32_t OUT, VTACommandHandle cmdh, uint
 // -bmax..bmax, shift: EVTA vs the exact model (round half away from zero, clip)
 static void fc_evta_probe2(uint32_t IN, uint32_t OUT, int nz, int bmax, int shift, VTACommandHandle cmdh,
                            uint32_t idEVTA) {
-  const uint32_t CIN = IN / 16, NB = (OUT + 15) / 16, g = std::min<uint32_t>(NB, 512 / CIN);
+  const uint32_t CIN = IN / 16, NB = (OUT + 15) / 16, g = std::min<uint32_t>(NB, FC_WHALF / CIN);
   const uint32_t nChunks = (NB + g - 1) / g, gEven = (NB + nChunks - 1) / nChunks;
   FcEvtaBuffers b;
   b.wgt = VTABufferAlloc((size_t)NB * CIN * 256);

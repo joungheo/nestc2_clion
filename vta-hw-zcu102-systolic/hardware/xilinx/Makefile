@@ -191,7 +191,9 @@ BUILD_TAG ?=
 #### JO changed (2026-12-11): + _sr (STRES) after _st1
 #BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2$(if $(filter 1,$(INP2P)),i))$(if $(filter 1,$(STHP1)),_st1)$(if $(filter 1,$(STRES)),_sr)$(if $(filter 1,$(SPOOL)),_sp)$(if $(filter 1,$(ST2)),_s2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(filter 1,$(GRQA)),_grqa)$(if $(BUILD_TAG),_$(BUILD_TAG))
 #### JO changed (2026-12-16): + _st03 (STALT)
-BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2$(if $(filter 1,$(INP2P)),i))$(if $(filter 1,$(STHP1)),_st1)$(if $(filter 1,$(STALT)),_st03)$(if $(filter 2,$(STALT)),_st03j)$(if $(filter 1,$(STRES)),_sr)$(if $(filter 1,$(SPOOL)),_sp)$(if $(filter 1,$(ST2)),_s2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(filter 1,$(GRQA)),_grqa)$(if $(BUILD_TAG),_$(BUILD_TAG))
+#BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2$(if $(filter 1,$(INP2P)),i))$(if $(filter 1,$(STHP1)),_st1)$(if $(filter 1,$(STALT)),_st03)$(if $(filter 2,$(STALT)),_st03j)$(if $(filter 1,$(STRES)),_sr)$(if $(filter 1,$(SPOOL)),_sp)$(if $(filter 1,$(ST2)),_s2)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(filter 1,$(GRQA)),_grqa)$(if $(BUILD_TAG),_$(BUILD_TAG))
+#### JO changed (2026-12-18): + _wc512 (WCUT)
+BUILD_NAME := $(IP_NAME)$(if $(filter 1,$(DMA)),_dma)$(if $(filter 2,$(DMA)),_dma2)$(if $(filter 1,$(LOAD2P)),_w2$(if $(filter 1,$(INP2P)),i))$(if $(filter 1,$(STHP1)),_st1)$(if $(filter 1,$(STALT)),_st03)$(if $(filter 2,$(STALT)),_st03j)$(if $(filter 1,$(STRES)),_sr)$(if $(filter 1,$(SPOOL)),_sp)$(if $(filter 1,$(ST2)),_s2)$(if $(filter 1,$(WCUT)),_wc512)$(if $(FREQ),_$(FREQ)mhz)$(if $(filter 2clka,$(GEMM)),_g$(GFREQ)$(if $(filter 1,$(G2ABN)),_bn))$(if $(filter 1,$(K2)),_k2)$(if $(filter 1,$(O2)),_o2$(if $(filter 1,$(PK)),pkh))$(if $(filter 1,$(DW2)),_dw2)$(if $(filter 1,$(GRQA)),_grqa)$(if $(BUILD_TAG),_$(BUILD_TAG))
 export VTA_IMPL_STRATEGY := $(IMPL_STRATEGY)
 IP_BUILD_PATH := $(BUILD_DIR)/hls/$(IP_NAME)
 export VTA_MEM_OREG := $(MEM_OREG)
@@ -286,6 +288,19 @@ ifeq ($(BFOLD)$(O2),10)
 $(error BFOLD=1 needs O2=1)
 endif
 export VTA_BFOLD := $(if $(filter 1,$(BFOLD)),1,0)
+#### JO added (2026-12-18, docs/evta_resource_shrink.md 6): WCUT=1 -> the wgt banks half as deep (2 x 512 entries, BRAM36 128 -> 64):
+#### vivado.tcl VTA_WGT_CUT, load_dma*_bd / gemm_2clk_bd WCUT drop entry address bit 9; the ISA stays. "_wc512" after "_sp" / "_s2";
+#### needs DMA=1|2 and GEMM=2clk|2clka (the wrappers with the parameter). vtalib-systolic: 512 entries per half on a "_wc512" bitstream
+WCUT ?= 0
+ifeq ($(WCUT),1)
+ifeq ($(filter 1 2,$(DMA)),)
+$(error WCUT=1 needs DMA=1|2)
+endif
+ifeq ($(filter 2clk 2clka,$(GEMM)),)
+$(error WCUT=1 needs GEMM=2clk|2clka)
+endif
+endif
+export VTA_WGT_CUT := $(if $(filter 1,$(WCUT)),1,0)
 export VTA_SA_MX := $(if $(filter p2c2,$(GEMM)),1,0)
 export VTA_GEMM_2CLK := $(if $(filter 2clk 2clka,$(GEMM)),1,0)
 export VTA_GEMM_ASYNC := $(if $(filter 2clka,$(GEMM)),1,0)

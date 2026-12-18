@@ -136,7 +136,9 @@ SYS_BINS = {
     #### (docs/resnet50_optimization.md §5.22)
     #'single': 'vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st1_sr_sp_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin',
     #### JO changed (2026-12-16): the store over the load's two HP ports (STALT=2, "_st03j"; docs/resnet50_optimization.md §5.34)
-    'single': 'vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin',
+    #'single': 'vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin',
+    #### JO changed (2026-12-18): the weight buffer 2 x 512 entries (WCUT=1, "_wc512"; docs/evta_resource_shrink.md 6)
+    'single': 'vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_wc512_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin',
     #### JO changed (2026-11-24): multi4 = the ALU MUL immediate build, HP ports 321.7 MHz (docs/evta_isa_ext.md 5)
     #'multievtax4': 'vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_400mhz_rq.bin',
     #### JO changed (2026-11-26): + the depthwise window unit (_dw, HP 304.3 MHz; docs/evta_dw_unit.md 9)
