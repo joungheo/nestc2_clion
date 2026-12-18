@@ -8,7 +8,7 @@ EVTA 1개(가장 빠른 판 `_st03j`)는 같은 ZCU102의 AMD DPU S(B4096 1개)�
 
 - **목표:** LUT / BRAM / DSP를 DPU B4096 1개 이하로 줄인다. 속도는 DPU S의 105 %(84.0 fps, 1장 11.90 ms) 위를 지킨다.
 - **출발점:** 가장 빠른 판으로 기록해 둔 `_st03j`(git tag `hw-single-best-st03j-261217`, [evta_hw_versions.md](evta_hw_versions.md) §3.1)다. 이 판의 파일은 지우거나 덮어쓰지 않는다.
-- **지금:** 자원을 블록별로 쟀고(§2), 후보를 골랐다(§3). 첫 줄인 판 `_wc512`(weight 버퍼 절반, §6)가 보드에서 돈다: BRAM 303 → 239개로 DPU(257) 이하, Resnet50Tv 9.88 → 10.08 ms(DPU S의 124 %). LUT(130 %)와 DSP(108 %)는 아직 그대로다.
+- **지금:** 자원을 블록별로 쟀고(§2), 후보를 골랐다(§3). 첫 줄인 판 `_wc512`(weight 버퍼 절반, §6)가 보드에서 돈다: BRAM 303 → 239개로 DPU(257) 이하, Resnet50Tv 9.88 → 10.08 ms(DPU S의 124 %). LUT(130 %)와 DSP(108 %)는 그대로다. 그 다음 판 `_tcf`(SmartConnect 대신 얇은 연결과 읽기 FIFO, §7)는 LUT 69,535 → 59,354개(DPU의 111 %), BRAM 243개, Resnet50Tv 10.05 ms(DPU S의 124 %)이고 **지금의 single 기본 판**이다.
 
 **구성.** ZCU102, EVTA 1개, 32 × 32 GEMM(곱셈-덧셈 MAC 1,024개 / GEMM 클럭), 클럭 EVTA 403.1 / GEMM 579.4 MHz, Resnet50Tv(torchvision ResNet50), 1코어, uint8 입력.
 
@@ -91,7 +91,7 @@ foreach c [get_cells -hier -filter {PRIMITIVE_TYPE =~ BLOCKRAM.*.*}] { puts "[ge
 | | weight 버퍼를 4분의 1로 | −96 | Resnet50Tv +1.29 ms<br>(9.89 → 11.18, §5) | 속도만 잼 |
 | | out page 1개(`OPG=0`) | −16 | Resnet50Tv +0.57 ms<br>(9.84 → 10.41, 12-16에 `EVTA_OUT_PAGE=0`으로 잼) | 속도만 잼 |
 | | uop 메모리 둘 줄이기 | 최대 −15쯤 | 긴 run의 uop가 안 들어갈 수 있음 | 확인 필요 |
-| LUT<br>(−16.2k) | SmartConnect를 얇은 연결로 | 최대 −10k쯤(어림) | 속도 영향은 거의 없을 것, RTL 작업 | 안 함 |
+| LUT<br>(−16.2k) | SmartConnect를 얇은 연결로 | −10,249 | Resnet50Tv +0.17 ms<br>(10.07 → 10.24, §7) | **만듦: `_tc`**<br>(LUT 59,286, §7) |
 | | compute를 RTL로, 또는 ALU 기능 줄이기 | 수천(어림) | 큰 작업 | 안 함 |
 | | store의 residual / pool 줄이기 | 수천(어림) | 속도를 크게 내줌 | 안 함 |
 | DSP<br>(−43) | ALU 곱셈 | −32 ~ −44 | avgpool, DeiT의 ALU 프로그램을 다른 길로 | 안 함 |
@@ -112,6 +112,8 @@ foreach c [get_cells -hier -filter {PRIMITIVE_TYPE =~ BLOCKRAM.*.*}] { puts "[ge
 | DPU S | B4096 1개 | 53,540 | 257 | 562 | 281 / 562 | 12.51 | 79.92 | 100 |
 | `_st03j` | 출발점(가장 빠른 판) | 69,694 | 303 | 605 | 403.1 / 579.4 | 9.88 | 101.2 | 127 |
 | `_wc512` | weight 버퍼 반쪽마다<br>1,024 → 512 entry<br>(`WCUT=1`, §6) | 69,535 | 239 | 605 | 403.1 / 579.4 | 10.08 | 99.2 | 124 |
+| `_wc512_tc` | + SmartConnect 대신<br>얇은 연결<br>(`THINC=1`, §7) | 59,286 | 239 | 605 | 403.1 / 579.4 | 10.24 | 97.6 | 122 |
+| `_wc512_tcf`<br>(지금 기본) | + 포트마다 읽기 FIFO<br>(`THINC=2`, §7.7-7.8) | 59,354 | 243 | 605 | 403.1 / 579.4 | 10.05 | 99.5 | 124 |
 
 ## 5. weight 버퍼를 줄일 때의 속도 (`EVTA_WGT_CAP`, 2026-12-17)
 
@@ -254,3 +256,255 @@ vtalib-zcu102-systolic/tests/run_wcut_sim.sh
 - **LUT 16.0k, DSP 43개**가 DPU보다 많다. BRAM은 이 판으로 DPU 이하가 됐으므로 out page를 끌 까닭은 없다. 다음은 LUT의 SmartConnect와 DSP(§3)다.
 - 512 entry에 맞춘 conv schedule 탐색(ResNet의 2 % 손실).
 - 256 entry 판은 값이 크다(§5: Resnet50Tv +13 %). 만들지 않는다.
+
+## 7. SmartConnect 대신 얇은 연결 (`THINC=1`, `_tc`)
+
+**무엇.** EVTA 블록과 HP 포트 사이의 Xilinx SmartConnect 둘을 작은 RTL 하나와 클럭 변환기 둘로 바꾼 bitstream이다. LUT가 69,535 → 59,286개(−10,249)가 됐다. 클럭은 그대로이고 모델에 따라 0.7 – 1.7 % 느려진다.
+
+**구성.** `_wc512`(§6)에 `THINC=1`을 더한 것이다. ZCU102, EVTA 1개, 32 × 32 GEMM, 클럭 EVTA 403.07 / GEMM 579.4 MHz, 1코어, uint8 입력. bitstream `vtahw_..._st03j_sr_sp_wc512_tc_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin`.
+
+### 7.1 왜: SmartConnect가 하는 일에 비해 크다
+
+`_wc512`의 배선 뒤 보고서를 깊이 7까지 펴서 봤다(`report_utilization -hierarchical`).
+
+| `axi_smc0`의 안 | LUT | 하는 일 |
+|---|---|---|
+| 입력 4개의 `sXX_entry_pipeline`(주소 변환 `mmu`, 변환기) | 3,535 | 주소 범위 검사, ID, 폭 변환 |
+| 입력 4개의 `sXX_nodes`(AR / AW / W / R / B마다 FIFO) | 3,670 | 클럭 건너기, 줄 세우기. 쓰지 않는 쓰기 채널에도 있다 |
+| `switchboards` | 695 | 입력 고르기 |
+| 출력 `m00_nodes`, `m00_exit` | 1,530 | 출력 쪽 FIFO, 프로토콜 |
+| 합(나머지 15 포함) | 9,445 | |
+
+- 입력 넷 가운데 쓰는 것은 store 하나뿐이다. fetch와 compute의 두 포트는 읽기만 한다. 그런데도 입력마다 쓰기 채널의 회로가 있다.
+- `axi_smc1`(2,031 LUT)은 입력이 하나, 출력이 하나다. 필요한 일은 클럭 건너기뿐이다.
+
+### 7.2 어떻게
+
+- **`rtl/axi_thin.v`(271 LUT):** 읽기 master 넷을 AXI 읽기 채널 하나로 합친다.
+  - f = fetch의 명령(256 bit), u = compute의 uop(64 bit), c = compute의 acc / bias LOAD(128 bit), d = store의 합친 포트(128 bit: load와 store의 읽기, `sda_rjoin`).
+  - AR: master마다 잡아 두는 레지스터 하나, 돌아가며 고르기, 포트로 레지스터 한 단. 모든 burst를 ID 하나로 보내므로 데이터가 보낸 순서로 돌아온다. 64칸 ring이 burst마다 누구 것인지 적어 둔다.
+  - R: 포트 쪽에 skid 레지스터를 두고(`m_rready`가 레지스터), ring의 머리가 가리키는 master로 보낸다.
+  - 폭: 명령 256 bit beat 하나는 128 bit beat 둘을 이어 붙인다. uop 64 bit burst는 그 word들이 든 128 bit beat를 읽어 반쪽씩 준다(시작이 위 반쪽인 경우와 끝이 아래 반쪽인 경우를 ring에 적는다).
+  - 쓰기: store의 AW / W / B를 그대로 지나가게 한다.
+- **클럭 건너기:** `axi_clock_converter` 둘(`axi_cc0` 457 LUT, `axi_cc1` 473 LUT)이 EVTA 클럭(403 MHz)에서 HP 클럭(333 MHz)으로 건넌다. `axi_cc1`은 `axi_smc1`의 자리에 혼자 들어간다.
+- **block design(`scripts/vivado.tcl`, `VTA_THINC`):** 앞의 코드가 만든 SmartConnect 둘을 지우고 그 자리에 연결한다. master의 핀은 하나씩 잇는다(STALT=2에서 load의 핀을 store에 이은 방식). HP0의 주소 공간은 `axi_thin_0/m_axi` 하나다.
+- `Makefile`: `THINC=1`(STALT=2 필요), 이름 `_tc`(`_wc512` 뒤).
+
+| 블록 | `_wc512` | `_tc` |
+|---|---|---|
+| HP0 쪽 | `axi_smc0` 9,445 | `axi_thin_0` 271 + `axi_cc0` 457 |
+| HP3 쪽 | `axi_smc1` 2,031 | `axi_cc1` 473 |
+| 합 (LUT) | 11,476 | 1,201 |
+
+### 7.3 검증
+
+- **RTL 시뮬레이션(`rtl/tb/run_axi_thin.sh`, xsim):** 폭이 다른 master 넷이 임의의 burst를 내고, 순서대로 답하는 slave가 임의로 멈춘다. 메모리 값이 주소의 함수라서 master가 받은 beat마다 자기가 청한 주소의 값인지, `rlast`가 맞는지 본다. 포트로 나간 burst가 16 byte로 정렬되고 4 KB를 넘지 않는지도 본다. seed 7개(멈춤 0 / 30 / 70 %), master마다 3,000 burst, 오류 0.
+- **보드:** 일곱 모델(Resnet18 / 50 / 50Tv, MobileNetV2 / V2Tf, VGG16, DeiT)의 conv 출력 dump md5가 `_wc512`와 같다. 분류 결과와 confidence도 같다. 모든 실행 rc 0.
+
+### 7.4 자원과 클럭
+
+| 자원 | DPU B4096<br>1개 | `_st03j` | `_wc512` | `_wc512_tc` | `_tc` / DPU<br>(%) |
+|---|---|---|---|---|---|
+| LUT | 53,540 | 69,694 | 69,535 | **59,286** | **111** |
+| BRAM36 | 257 | 303 | 239 | 239 | 93 |
+| DSP | 562 | 605 | 605 | 605 | 108 |
+| FF | (옮겨 두지 않음) | 94,348 | 94,299 | 81,227 | – |
+| 클럭 EVTA / GEMM (MHz) | 281 / 562 | 403.07 / 579.4 | 403.07 / 579.4 | 403.07 / 579.4 | – |
+
+- 배치와 배선은 `_wc512`의 결과를 기준으로 한 incremental 방식이다. 셀의 96.35 %를 그대로 썼다.
+- 타이밍 여유(WNS): EVTA 클럭 +0.000, GEMM 클럭 +0.008, HP 클럭 +0.473 ns. `CHK Y219 cells 0 nets 0`.
+
+### 7.5 속도
+
+`run_prof.sh -n 100`, 두 판을 번갈아 3번 평균. 실행 파일은 같은 것이다.
+
+| 모델 | `_wc512`<br>1장 (ms) | `_wc512_tc`<br>1장 (ms) | 차이<br>(%) | `_tc`<br>fps | DPU S<br>fps | DPU S 대비<br>(%) |
+|---|---|---|---|---|---|---|
+| Resnet50Tv | 10.074 | 10.242 | +1.7 | 97.6 | 79.92 | 122 |
+| ResNet101 (TF-slim) | 18.777 | 18.917 | +0.7 | 52.9 | 47.09 | 112 |
+| ResNet152 (TF-slim) | 26.323 | 26.494 | +0.6 | 37.7 | 32.01 | 118 |
+| Resnet50 (Caffe2) | 10.047 | 10.213 | +1.7 | 97.9 | – | – |
+| Resnet18 | 4.110 | 4.141 | +0.8 | 241.5 | – | – |
+| MobileNetV2Tf | 4.436 | 4.472 | +0.8 | 223.6 | – | – |
+| MobileNetV2 | 4.431 | 4.467 | +0.8 | 223.9 | – | – |
+| VGG16 CIFAR-10 | 1.876 | 1.891 | +0.8 | 528.8 | – | – |
+| DeiT-tiny | 67.05 | 66.95 | −0.1 | 14.9 | – | – |
+
+- **정확도:** 출력 byte가 같으므로 `_st03j`의 값 그대로다.
+- **세 모델 모두 목표(DPU S의 105 %) 위다:** 122 / 112 / 118 %.
+- **왜 조금 느려지나:** 입력 LOAD가 두 HP 포트를 번갈아 쓸 때 두 포트가 겹치지 않기 때문이다. §7.7에서 재고 고쳤다.
+
+### 7.6 지금 상태와 남은 것
+
+- 이 절을 쓸 때의 상태다(기본 판은 §7.8에서 `_tcf`로 바뀌었다). `_tc`는 보드 `/lib/firmware`와 보관 dir `bit/evta_single_..._wc512_tc_..._261218/`에 있고 `BIN=`으로 준다. 실행 파일은 `_wc512`의 것과 같다.
+- **DPU와의 차이:** LUT 5,746개(111 %), DSP 43개(108 %)가 남았다. BRAM은 DPU 아래다.
+- LUT의 다음 후보는 compute(20.1k), store(6.9k), 레지스터 버스(1.7k)다(§2.2). 속도 쪽은 §7.5의 세 가지를 재는 것이다.
+- `PROFILE=1`(AXI perf monitor)과는 같이 쓸 수 없다(slot 0이 SmartConnect의 출력을 본다).
+
+### 7.7 속도 손실의 까닭과 읽기 FIFO (`THINC=2`, `_tcf`)
+
+**잰 것.** DRAM 처리량 시험(`hwtest/run_drambench.sh`)을 `_wc512`와 `_tc`에서 번갈아 2번 돌렸다.
+
+| 경우 (drambench case) | `_wc512`<br>(us) | `_tc`<br>(us) | `_tcf`<br>(us) | `_tc` 차이<br>(%) |
+|---|---|---|---|---|
+| weight LOAD, 두 포트 (`w:2048:16`) | 820.8 | 822.6 | 820.4 | +0.2 |
+| STORE (`s:2048:250`) | 1310.2 | 1310.2 | 1310.1 | 0.0 |
+| STORE + residual (`r:2048:250`) | 1477.0 | 1472.8 | 1474.3 | −0.3 |
+| 입력 LOAD, 한 줄 256 beat (`i:256:250`, 한 포트) | 201.3 | 201.0 | 201.3 | −0.1 |
+| 입력 LOAD, 한 줄 512 beat (`i:512:250`, 두 포트) | 322.8 | 387.8 | 320.8 | **+20.2** |
+| 입력 LOAD 8줄 (`i:256x8:250`) | 1290.2 | 1548.5 | 1272.8 | **+20.0** |
+| 입력 LOAD + STORE (`i:256x8:240+s:2048:200`) | 1239.8 | 1499.2 | 1328.1 | +20.9 |
+| 입력 LOAD + STORE + residual | 2293.1 | 2575.1 | 2314.9 | +12.3 |
+
+- **느려지는 것은 하나다:** 한 줄이 256 beat를 넘어 입력 LOAD가 두 포트를 번갈아 쓸 때(`INP2P`)다. weight LOAD, STORE, 한 포트 입력 LOAD는 같다.
+- **값의 뜻:** `_wc512`는 6.35 GB/s = EVTA 클럭 403 MHz × 16 byte, `_tc`는 5.29 GB/s = HP 클럭 333 MHz × 16 byte다. `_tc`에서는 두 포트가 겹치지 않고 차례로 읽는다.
+- **까닭:** 입력 LOAD는 256 beat burst를 두 포트에 번갈아 보내고 순서대로 받는다. 한 포트의 burst를 받는 동안 다른 포트의 데이터가 **EVTA 클럭 쪽에** 미리 와 있어야 다음 burst를 EVTA 클럭의 속도로 받는다. SmartConnect에는 그만한 FIFO가 있었고, 클럭 변환기의 FIFO는 16 beat다.
+- §7.5에 적었던 세 짐작 가운데 맞은 것은 FIFO 깊이다. AR 간격과 ID는 까닭이 아니다(weight LOAD와 한 포트 입력 LOAD가 같다).
+
+**고친 것 (`THINC=2`, 이름 `_tcf`).** 포트마다 512 beat 읽기 FIFO(`axi_data_fifo`, block RAM)를 클럭 변환기의 EVTA 클럭 쪽에 둔다: `axi_thin_0` → `axi_rf0` → `axi_cc0` → HP0, store의 `m_axi_d1` → `axi_rf1` → `axi_cc1` → HP3.
+
+- **먼저 한 시도는 틀렸다.** FIFO를 HP 클럭 쪽(변환기와 HP 포트 사이)에 두었더니 387.8 → 382.4 us로 그대로였다. 변환기를 건너는 속도가 여전히 HP 클럭에 묶인다. 버퍼는 받는 쪽 클럭에 있어야 한다.
+
+| 자원 | `_wc512` | `_tc` | `_tcf` | DPU B4096 |
+|---|---|---|---|---|
+| LUT | 69,535 | 59,286 | 59,418 | 53,540 |
+| BRAM36 | 239 | 239 | 243 | 257 |
+| DSP | 605 | 605 | 605 | 562 |
+| FF | 94,299 | 81,227 | 81,626 | – |
+
+- FIFO 하나는 LUT 65개쯤, BRAM36 2개다.
+
+| 모델 | `_wc512`<br>1장 (ms) | `_tc`<br>1장 (ms) | `_tcf`<br>1장 (ms) | `_tcf` / `_wc512`<br>(%) | `_tcf`<br>DPU S 대비 (%) |
+|---|---|---|---|---|---|
+| Resnet50Tv | 10.073 | 10.242 | 10.057 | −0.2 | 124 |
+| ResNet101 (TF-slim) | 18.778 | 18.917 | 18.780 | 0.0 | 113 |
+| ResNet152 (TF-slim) | 26.318 | 26.494 | 26.335 | +0.1 | 119 |
+| Resnet50 (Caffe2) | 10.043 | 10.213 | 10.024 | −0.2 | – |
+| Resnet18 | 4.110 | 4.141 | 4.101 | −0.2 | – |
+| MobileNetV2Tf | 4.433 | 4.472 | 4.436 | +0.1 | – |
+| MobileNetV2 | 4.432 | 4.467 | 4.431 | 0.0 | – |
+| VGG16 CIFAR-10 | 1.876 | 1.891 | 1.873 | −0.2 | – |
+| DeiT-tiny | 67.01 | 66.95 | 66.98 | 0.0 | – |
+
+- `_wc512`와 `_tcf`는 같은 실행에서 번갈아 3번 잰 평균이고, `_tc`는 §7.5의 값이다.
+- **`_tcf`는 `_wc512`와 같은 속도다**(차이 ±0.2 % 안). LUT는 10,117개 적다.
+- 일곱 모델의 conv 출력 dump가 `_wc512`와 같다. 정확도는 그대로다.
+- **타이밍:** 이 표를 잰 `_tcf`(403.07 / 579.4 MHz)는 EVTA 클럭의 여유가 −0.009 ns다(GEMM +0.010, HP +0.473, `CHK Y219 cells 0 nets 0`). 모자란 경로는 하나이고 FIFO와 상관없는 `load_0` 안의 경로다(`w_x_reg`, LUT 6단). 보드에서는 돌았지만 닫힌 판이 아니다.
+- 입력 LOAD + STORE가 겹치는 경우는 `_wc512`보다 7 % 느리다(1239.8 → 1328.1 us). 모델 시간에는 보이지 않는다.
+
+**403 MHz에서 닫으려던 시도와 386 MHz 판.**
+
+| 시도 | EVTA 클럭 여유<br>(ns) | 결과 |
+|---|---|---|
+| `_tc` 배치에서 incremental (위의 판) | −0.009 | 보드에서 돎, 닫히지 않음 |
+| 그 결과에서 다시 incremental | −0.009 | 그대로 |
+| `_wc512` 배치에서 incremental | −0.018 | 닫히지 않음 |
+| FIFO를 HP 쪽에 둔 첫 `_tcf` 배치에서 | −0.910 | 닫히지 않음 |
+| 배선 뒤 `place_design -post_place_opt` | −0.022 | GEMM 클럭이 깨짐, 버림 |
+| **같은 배치, EVTA 클럭만 한 칸 낮춤**<br>(MMCM O0 2.875 → 3.0: 386.3 / 579.4 MHz) | **+0.098** | **닫힘** (GEMM +0.010, HP +0.473) |
+
+- 386 MHz 판: `vtahw_..._st03j_sr_sp_wc512_tcf_386mhz_g580_bn_k2_o2pkh_grqa_rq.bin`. GEMM 클럭은 그대로다.
+- 일곱 모델의 conv 출력 dump가 `_wc512`와 같다. 아홉 모델 rc 0.
+
+| 모델 | `_wc512`<br>1장 (ms) | `_tcf` 386 MHz<br>1장 (ms) | 차이<br>(%) | fps | DPU S 대비<br>(%) |
+|---|---|---|---|---|---|
+| Resnet50Tv | 10.074 | 10.122 | +0.5 | 98.8 | 124 |
+| ResNet101 (TF-slim) | 18.779 | 18.893 | +0.6 | 52.9 | 112 |
+| ResNet152 (TF-slim) | 26.319 | 26.466 | +0.6 | 37.8 | 118 |
+| Resnet50 (Caffe2) | 10.045 | 10.095 | +0.5 | 99.1 | – |
+| Resnet18 | 4.110 | 4.120 | +0.2 | 242.7 | – |
+| MobileNetV2Tf | 4.434 | 4.514 | +1.8 | 221.5 | – |
+| MobileNetV2 | 4.430 | 4.511 | +1.8 | 221.7 | – |
+| VGG16 CIFAR-10 | 1.877 | 1.876 | 0.0 | 533.0 | – |
+| DeiT-tiny | 67.01 | 67.03 | 0.0 | 14.9 | – |
+
+- **타이밍이 닫힌 판 가운데 Resnet 쪽은 `_tcf` 386 MHz가 `_tc` 403 MHz보다 빠르다**(Resnet50Tv 10.122 대 10.242 ms). MobileNetV2는 EVTA 클럭에 더 묶여 `_tc`(4.472)가 조금 빠르다.
+- 남은 일: `load_0`의 그 경로에 레지스터를 넣거나 배치를 달리해 `_tcf`를 403 MHz에서 닫는 것. 닫히면 `_wc512`와 같은 속도에 LUT가 10,117개 적은 판이 된다.
+
+
+### 7.8 `_tcf`를 403 MHz에서 닫음: load 회로의 비교에서 덧셈 빼기
+
+- **모자라던 경로:** `load_dma.v`의 writer에서 `w_x` → (`w_x + 1 == 줄 길이`) → `w_x`의 reset. LUT 6단, −0.009 ns였다.
+- **고친 것:** `w_x1 = w_x + 1`, `w_row1 = w_row + 1`을 레지스터로 따로 둔다. 줄 끝 / 명령 끝의 비교가 `w_x1 == 한계`가 되어 덧셈이 빠진다. 동작은 같다.
+- **확인:** `rtl/tb/run_load_dma.sh` 3개 seed, `run_load_dma2p.sh` 6개 seed(IP2 0 / 1, WCLIP) 모두 오류 0.
+- **배치와 배선:** 앞의 `_tcf` 결과(−0.009 ns)를 기준으로 incremental. 여유 EVTA +0.006, GEMM +0.010, HP +0.473 ns, `CHK Y219 cells 0 nets 0`. 클럭 403.07 / 579.4 MHz.
+- bitstream `vtahw_..._st03j_sr_sp_wc512_tcf_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin`, 보관 dir `bit/evta_single_..._wc512_tcf_..._261218/`.
+
+| 자원 | `_wc512` | `_tcf` (닫힌 판) | DPU B4096 | `_tcf` / DPU<br>(%) |
+|---|---|---|---|---|
+| LUT | 69,535 | **59,354** | 53,540 | 111 |
+| BRAM36 | 239 | 243 | 257 | 95 |
+| DSP | 605 | 605 | 562 | 108 |
+| FF | 94,299 | 81,627 | – | – |
+
+| 모델 | `_wc512`<br>1장 (ms) | `_tcf`<br>1장 (ms) | 차이<br>(%) | `_tcf`<br>fps | DPU S 대비<br>(%) |
+|---|---|---|---|---|---|
+| Resnet50Tv | 10.074 | 10.054 | −0.2 | 99.5 | 124 |
+| ResNet101 (TF-slim) | 18.779 | 18.780 | 0.0 | 53.2 | 113 |
+| ResNet152 (TF-slim) | 26.315 | 26.336 | +0.1 | 38.0 | 119 |
+| Resnet50 (Caffe2) | 10.044 | 10.025 | −0.2 | 99.8 | – |
+| Resnet18 | 4.110 | 4.101 | −0.2 | 243.8 | – |
+| MobileNetV2Tf | 4.434 | 4.432 | 0.0 | 225.6 | – |
+| MobileNetV2 | 4.433 | 4.429 | −0.1 | 225.8 | – |
+| VGG16 CIFAR-10 | 1.877 | 1.873 | −0.2 | 533.9 | – |
+| DeiT-tiny | 67.05 | 67.04 | 0.0 | 14.9 | – |
+
+- 번갈아 3번 잰 평균. 일곱 모델의 conv 출력 dump가 `_wc512`와 같다(정확도 그대로). 아홉 모델 rc 0.
+- **`_wc512`와 같은 속도에 LUT가 10,181개 적다.** **single `SYS_BIN`을 이 판으로 바꿨다**(`run_all.sh`, `collect_hw_bundles.py`, tag `hw-single-tcf-261218`). 실행 파일은 `_wc512`의 것 그대로다.
+- 386 MHz로 낮춘 판은 이 판이 닫혔으므로 쓰지 않는다(보드에서 `.bin`을 지웠다).
+
+## 8. compute(20,142 LUT)의 안: 무엇이 큰가
+
+**무엇.** 다음 LUT 후보인 compute를 RTL로 바꾸기 전에, 배선 뒤 설계(`_tc`의 `t_incr.dcp`)에서 compute의 LUT가 어디에 있는지 나눠 본 것이다. 결론은 "compute의 88 %가 ALU의 16 lane 데이터 경로이고, 그 경로가 두 벌 있다"이다.
+
+**어떻게 쟀나.** `report_utilization -hierarchical -hierarchical_depth 9 -cells vta_i/compute_0`로 하위 모듈을 폈다. 본체(하위 모듈에 들지 않은 14,440 LUT)는 HLS가 한 덩어리로 만들므로, LUT cell의 이름(그 LUT가 만드는 레지스터의 이름이 붙는다)으로 묶었다.
+
+### 8.1 하위 모듈
+
+| 부분 | LUT | 몫<br>(%) | 하는 일 |
+|---|---|---|---|
+| 본체 | 14,440 | 72 | 아래 §8.2 |
+| `alu_reg<int8>` 16개 | 2,403 | 12 | lane마다 out으로 가는 8 bit(requantize의 끝)의 레지스터 단 |
+| `alu_reg<int32>` 16개 | 1,291 | 6 | lane마다 acc 값의 레지스터 단 |
+| 곱셈기 주변 32개 (`compute_mul_32s`) | 1,024 | 5 | ALU MUL immediate (DSP 32개의 앞뒤) |
+| AXI 읽기 포트 둘 (uop, acc / bias LOAD) | 1,038 | 5 | 592 + 446 |
+| 그 밖 (uop 전달 레지스터, 레지스터 버스, reset) | 366 | 2 | 164 + 120 + 82 |
+
+### 8.2 본체 14,440 LUT를 만드는 신호별로
+
+| 묶음 (LUT가 만드는 레지스터) | LUT | 뜻 |
+|---|---|---|
+| `dst_tensor_*` | 8,661 | ALU 결과: 연산 고르기(ADD / MIN / MAX / SHR / MUL), requantize 결과를 acc로(`rq_acc`) |
+| `ashr_*` | 3,429 | 산술 오른쪽 shift (ALU SHR, requantize의 shift) |
+| `select_*` | 1,441 | 고르기 (clip, MIN / MAX) |
+| `add_*`, `sub_*` | 906 | 덧셈 (ADD, 반올림, 주소) |
+| `icmp_*` | 777 | 비교 (MIN / MAX, clip, loop 끝) |
+| `acc_mem` 쓰기 데이터 | 512 | 두 loop의 결과를 acc 메모리로 모으기 |
+| `shl_*` | 260 | 왼쪽 shift (음수 shift) |
+| 제어 (uop 번호, 상태, 주소, token) | 약 700 | 명령 해석과 loop 제어 |
+
+- **ALU의 lane 경로가 약 17.8k다**(본체에서 제어를 뺀 13.7k + `alu_reg` 3.7k + 곱셈기 주변 1.0k 가운데 lane에 드는 것). compute의 88 %다.
+- **명령 해석과 제어는 700개쯤, AXI 포트는 1.0k다.** uop / acc LOAD만 RTL로 바꾸는 것은 1k 아래로밖에 줄지 않는다. 앞에서 "본체 밖 5.7k가 AXI 포트"라고 본 것은 틀렸다(대부분 `alu_reg`다).
+
+### 8.3 왜 큰가: ALU 경로가 두 벌이다
+
+`vta.cc`의 `alu()`는 `_amul` 판에서 loop 둘을 따로 만든다.
+
+| loop | 언제 | II | lane마다 있는 것 |
+|---|---|---|---|
+| immediate loop (`ALU_IMM_UOP`) | 피연산자가 immediate | 1 | ADD / MIN / MAX / SHR + MUL + requantize + `rq_acc` |
+| vector loop (`READ_ALU_UOP`) | 피연산자가 acc의 다른 entry | 2 | ADD / MIN / MAX / SHR + requantize |
+
+- 16 lane × 32 bit의 연산기, shift 회로, requantize가 loop마다 한 벌씩 있다. 한 번에 한 loop만 돈다.
+- 어느 loop의 것이 몇 개인지는 이름으로 나뉘지 않는다(shift 3,429개가 `ashr_ln808` 한 이름이다). 두 loop의 내용이 거의 같으므로 반쯤씩으로 본다.
+
+### 8.4 줄이는 길 (어림, 아직 만들지 않음)
+
+| 길 | 줄어드는 LUT<br>(어림) | 일 | 위험 |
+|---|---|---|---|
+| ALU를 RTL로: lane 경로 한 벌을 두 종류의 명령이 같이 쓴다. SHR과 requantize가 shift 회로 하나를 쓴다 | 8 – 10k | 큼 (명령 해석, uop / acc LOAD까지 같이) | 403 MHz 타이밍, vector 명령의 읽기 두 번(II 2) |
+| HLS 그대로 두 loop를 하나로 (`ALUBC=1`의 slot loop처럼) | 모름 | 중간 | `_amul_bc`를 만들었을 때 HLS 추정은 오히려 +1.1k였다(broadcast 레지스터가 더해짐) |
+| uop / acc LOAD만 RTL로 | 1k 아래 | 작음 | – |
+
+- DPU와의 차이는 `_tcf` 기준 5.9k다. **첫째 길만이 그 차이를 메울 크기다.**
+- 단계로 나누면: ① RTL ALU의 lane 하나를 만들어 합성 크기를 본다(lane당 500 LUT 아래면 8k 아래) → ② 16 lane과 제어 → ③ 시뮬레이션(`sim/run_cosim.sh`의 임의 명령을 기준 모델과 비교) → ④ 보드.

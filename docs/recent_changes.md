@@ -25,6 +25,15 @@
 
 ---
 
+### 2026-12-18 ubuntu2 — single 기본 판을 `_wc512_tcf`로(`THINC=2`: SmartConnect 대신 얇은 연결): LUT 69,535 → 59,354, 실행 파일 그대로
+- **바뀐 것:**
+  - 하드웨어(`vta-hw-zcu102-systolic`): `make ... THINC=1|2`는 데이터 경로의 SmartConnect 둘을 `rtl/axi_thin.v`(읽기 master 넷을 읽기 채널 하나로)와 `axi_clock_converter` 둘로 바꾼다. `2`는 포트마다 512 beat 읽기 FIFO를 더한다(`vivado.tcl`, `Makefile`). `THINC=0`(기본)의 회로는 전과 같다.
+  - `rtl/load_dma.v`: writer의 줄 끝 / 명령 끝 비교에서 덧셈을 뺐다(`w_x1`, `w_row1`). 동작은 같고 모든 RTL DMA 판에 든다.
+  - 결과: 클럭 403.07 / 579.4 MHz 그대로, 아홉 모델의 시간이 `_wc512`와 ±0.2 % 안, 일곱 모델 conv 출력이 같다. BRAM36 239 → 243.
+- **single `SYS_BIN` 기본이 `_wc512_tcf`로 바뀌었다**(`run_all.sh`, `collect_hw_bundles.py`). 보드 `/lib/firmware`에 `.bin`이 있다.
+- **다른 쪽이 할 일:** 없다. `_wc512`용으로 다시 빌드한 실행 파일(vtalib-systolic 12-18 이후)이 그대로 돈다. 아직 다시 빌드하지 않은 실행 파일은 아래 항목대로 빌드한다.
+- 자세히: [evta_resource_shrink.md](evta_resource_shrink.md) §7(얇은 연결, 속도 손실의 까닭, FIFO), §8(compute의 LUT 구성).
+
 ### 2026-12-18 ubuntu2 — single 기본 판을 weight 버퍼 512 entry 판 `_wc512`로(`WCUT=1`): BRAM 303 → 239, 실행 파일 다시 빌드
 - **바뀐 것:**
   - 하드웨어(`vta-hw-zcu102-systolic`): `make ... WCUT=1`은 weight BRAM 깊이를 절반으로 한다(`gen_load_dma_bd.py`, `gen_gemm_2clk_bd.py`의 wrapper가 entry 주소 bit 9를 뺌, `vivado.tcl`, `Makefile`). 명령어 형식과 HLS IP는 그대로다. `WCUT=0`(기본)의 회로는 전과 같다.

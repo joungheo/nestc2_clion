@@ -225,6 +225,10 @@ module load_dma #(
   reg [15:0] w_ys, w_xs;
   reg [3:0]  w_yp0, w_yp1, w_xp0, w_xp1;
   reg [15:0] w_row, w_y, w_x;    // data row, pad row, position in the row
+  //#### JO added (2026-12-18, docs/evta_resource_shrink.md 7.8, _tcf at 403 MHz: w_x -> (w_x + 1 == limit) -> w_x reset was -0.009 ns):
+  //#### w_x1 = w_x + 1 and w_row1 = w_row + 1 kept as registers, so the end-of-row / end-of-instruction compares have no adder.
+  //#### Before: every compare was "w_x + 1'b1 == <limit>" / "w_row + 1'b1 == w_ys" and the counters "<= w_x + 1'b1".
+  reg [16:0] w_x1, w_row1;
   reg [15:0] w_sram;             // next entry
   reg [3:0]  w_beat;             // wgt beat in the entry
   reg [2:0]  w_tokd;             // TOK_DELAY countdown
@@ -262,7 +266,7 @@ module load_dma #(
       case (wst)
         W_IDLE: if (!cq_empty && !cq_pop) begin
           {w_push, w_mem, w_sram, w_ys, w_xs, w_xp1, w_xp0, w_yp1, w_yp0} <= cq_out;
-          cq_pop <= 1'b1; wst <= W_NEXT; w_y <= 0; w_x <= 0; w_row <= 0; w_beat <= 0; w_tokd <= TOK_DELAY; isel <= 1'b0;
+          cq_pop <= 1'b1; wst <= W_NEXT; w_y <= 0; w_x <= 0; w_x1 <= 17'd1; w_row <= 0; w_row1 <= 17'd1; w_beat <= 0; w_tokd <= TOK_DELAY; isel <= 1'b0;
           n0 <= 0; n1 <= 1; k0 <= 0; k1 <= 0; a0 <= 1'b0; a1 <= 1'b0;
         end
         W_NEXT: begin   // first phase of the instruction
@@ -275,30 +279,30 @@ module load_dma #(
         end
         W_TOP, W_BOT: begin   // whole zero rows
           if ((wst == W_TOP ? w_yp0 : w_yp1) == 0 || w_width == 0) begin
-            w_y <= 0; w_x <= 0;
+            w_y <= 0; w_x <= 0; w_x1 <= 17'd1;
             if (wst == W_TOP) wst <= w_ys != 0 ? (w_xp0 != 0 ? W_LPAD : (w_xs != 0 ? W_DATA : (w_xp1 != 0 ? W_RPAD : W_BOT)))
                                                : W_BOT;
             else wst <= W_TOK;
           end else begin
             inp_addr <= w_sram; inp_din <= 128'd0; inp_we <= 1'b1; w_sram <= w_sram + 1'b1;
-            if (w_x + 1'b1 == w_width) begin
-              w_x <= 0;
+            if (w_x1 == w_width) begin
+              w_x <= 0; w_x1 <= 17'd1;
               if (w_y + 1'b1 == (wst == W_TOP ? w_yp0 : w_yp1)) begin
                 w_y <= 0;
                 if (wst == W_TOP) wst <= w_ys != 0 ? (w_xp0 != 0 ? W_LPAD : (w_xs != 0 ? W_DATA : (w_xp1 != 0 ? W_RPAD : W_BOT)))
                                                    : W_BOT;
                 else wst <= W_TOK;
               end else w_y <= w_y + 1'b1;
-            end else w_x <= w_x + 1'b1;
+            end else begin w_x <= w_x1[15:0]; w_x1 <= w_x1 + 1'b1; end
           end
         end
         W_LPAD: begin
           inp_addr <= w_sram; inp_din <= 128'd0; inp_we <= 1'b1; w_sram <= w_sram + 1'b1;
-          if (w_x + 1'b1 == w_xp0) begin w_x <= 0; wst <= w_xs != 0 ? W_DATA : (w_xp1 != 0 ? W_RPAD : W_BOT); end
-          else w_x <= w_x + 1'b1;
-          if (w_x + 1'b1 == w_xp0 && w_xs == 0 && w_xp1 == 0) begin   // row done (no data, no right pad)
-            w_row <= w_row + 1'b1;
-            wst <= (w_row + 1'b1 == w_ys) ? W_BOT : W_LPAD;
+          if (w_x1 == w_xp0) begin w_x <= 0; w_x1 <= 17'd1; wst <= w_xs != 0 ? W_DATA : (w_xp1 != 0 ? W_RPAD : W_BOT); end
+          else begin w_x <= w_x1[15:0]; w_x1 <= w_x1 + 1'b1; end
+          if (w_x1 == w_xp0 && w_xs == 0 && w_xp1 == 0) begin   // row done (no data, no right pad)
+            w_row <= w_row1[15:0]; w_row1 <= w_row1 + 1'b1;
+            wst <= (w_row1 == w_ys) ? W_BOT : W_LPAD;
           end
         end
         W_DATA: if (dbeat) begin   //#### JO: dbeat / ddata (2026-12-11, IP2; rbeat / rdata without it)
@@ -310,15 +314,15 @@ module load_dma #(
             if (w_beat == 4'd15) w_sram <= w_sram + 1'b1;
           end
           if (!w_inp && w_beat != 4'd15) ;   // more beats of this wgt entry
-          else if (w_x + 1'b1 == w_xs) begin   // last entry of the row
-            w_x <= 0;
+          else if (w_x1 == w_xs) begin   // last entry of the row
+            w_x <= 0; w_x1 <= 17'd1;
             if (w_inp && w_xp1 != 0) wst <= W_RPAD;
             else begin
-              w_row <= w_row + 1'b1;
-              if (w_row + 1'b1 == w_ys) wst <= w_inp ? W_BOT : W_TOK;
+              w_row <= w_row1[15:0]; w_row1 <= w_row1 + 1'b1;
+              if (w_row1 == w_ys) wst <= w_inp ? W_BOT : W_TOK;
               else wst <= (w_inp && w_xp0 != 0) ? W_LPAD : W_DATA;
             end
-          end else w_x <= w_x + 1'b1;
+          end else begin w_x <= w_x1[15:0]; w_x1 <= w_x1 + 1'b1; end
         end
         W_W2S: begin a0 <= 1'b1; a1 <= w_tot > 1; wst <= W_W2; end   // w_tot is set now
         W_W2: begin   // WP2 wgt: lane 0 from port 0, lane 1 from port 1, until both have written their entries
@@ -334,11 +338,11 @@ module load_dma #(
         end
         W_RPAD: begin
           inp_addr <= w_sram; inp_din <= 128'd0; inp_we <= 1'b1; w_sram <= w_sram + 1'b1;
-          if (w_x + 1'b1 == w_xp1) begin
-            w_x <= 0; w_row <= w_row + 1'b1;
-            if (w_row + 1'b1 == w_ys) wst <= W_BOT;
+          if (w_x1 == w_xp1) begin
+            w_x <= 0; w_x1 <= 17'd1; w_row <= w_row1[15:0]; w_row1 <= w_row1 + 1'b1;
+            if (w_row1 == w_ys) wst <= W_BOT;
             else wst <= w_xp0 != 0 ? W_LPAD : (w_xs != 0 ? W_DATA : W_RPAD);
-          end else w_x <= w_x + 1'b1;
+          end else begin w_x <= w_x1[15:0]; w_x1 <= w_x1 + 1'b1; end
         end
         W_TOK: begin
           if (w_tokd != 0) w_tokd <= w_tokd - 1'b1;   // the registered SRAM writes land first

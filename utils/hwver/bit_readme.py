@@ -36,6 +36,8 @@ PIECES = [
     (r'sr', lambda m: 'STORE가 residual을 읽어 더함 (`STRES=1`, store_dma RES: HP1 read 채널, byte마다 shift / round / clip; vtalib `evtaStoreRes`, `EVTA_STORE_RES`: residual conv의 inp LOAD와 단위 행렬 GEMM을 없앰; docs/resnet50_optimization.md §5.13)'),
     #### JO added (2026-12-18): wc<N>
     (r'wc(\d+)', lambda m: 'weight 버퍼 반쪽마다 %s entry (`WCUT=1`: BRAM 깊이 절반, entry 주소 bit 9를 뺌; vtalib-systolic `evtaWgtCap`이 이름을 읽는다, 2026-12-18 이후 빌드만; docs/evta_resource_shrink.md §6)' % m.group(1)),
+    (r'tcf', lambda m: 'SmartConnect 대신 얇은 연결 + 포트마다 512 beat 읽기 FIFO (`THINC=2`; `_wc512`와 같은 속도, LUT 약 -10k; docs/evta_resource_shrink.md §7.7-7.8)'),
+    (r'tc', lambda m: 'SmartConnect 대신 얇은 연결 (`THINC=1`: `rtl/axi_thin.v` 읽기 넷을 한 채널로 + `axi_clock_converter` 둘; LUT 약 -10k; docs/evta_resource_shrink.md §7)'),
     (r'sp', lambda m: 'STORE가 conv tile을 읽어 max pool (`SPOOL=1`, store_dma POOL: 3 x 3 / 2 · 2 x 2 / 2, 가로 max 3 + 줄 버퍼 64 entry로 세로 max; vtalib `evtaStorePool`, `EVTA_STORE_POOL`: conv + pool의 ALU MAX 패스와 pool 영역 reset을 없앰; docs/resnet50_optimization.md §5.22)'),
     (r'grqa', lambda m: 'GEMM rq round 3이면 requantize한 int8을 acc에도 씀 (`GRQA=1`, sa_rmw GRQA; vtalib `evtaGemmRqAcc`, `EVTA_GEMM_RQA`: 1 x 1 conv의 epilogue 앞 ALU 패스를 없앰; docs/resnet50_optimization.md §5.10)'),
     (r'w2u', lambda m: 'w2 + compute의 uop LOAD가 보낸 GEMM을 다 기다리지 않음 (`BUILD_TAG=w2u`; docs/evta_gemm_2clk.md §9.2)'),

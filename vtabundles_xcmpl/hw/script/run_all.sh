@@ -50,7 +50,11 @@ BIN=${BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_380mhz.bin}
 #### JO changed (2026-12-18, docs/evta_resource_shrink.md 6): the weight buffer 2 x 512 entries (WCUT=1, "_wc512"): BRAM36 303 -> 239
 #### (below DPU B4096's 257), same clocks, same bytes; Resnet50Tv 9.88 -> 10.08 ms, the other models unchanged. Executables need the
 #### vtalib-systolic of 2026-12-18 or later (run_prof.sh refuses older ones). The fastest version stays _st03j: BIN=<the line above>
-SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_wc512_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin}
+#SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_wc512_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin}
+#### JO changed (2026-12-18, docs/evta_resource_shrink.md 7.7-7.8): _wc512 + the data path's SmartConnects replaced by rtl/axi_thin.v,
+#### two axi_clock_converters and a 512-beat read FIFO per HP port (THINC=2, "_tcf"): LUT 69,535 -> 59,354, BRAM36 239 -> 243, same
+#### clocks, same bytes, same times (+-0.2 %). The executables of _wc512 run on it as they are.
+SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_wc512_tcf_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin}
 export OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}
 #### JO added (2026-11-10): -t <threads> = OMP_NUM_THREADS; other options (-s ...) belong to run_prof.sh; a Dir that is not a
 #### run line stops before any run (it ran nothing and said nothing) and names the run lines that match it ignoring case

@@ -96,6 +96,17 @@ puts "RTL store with two lanes (store_dma2) $st_2l"
 set st_alt [expr {$rtl_store && [info exists ::env(VTA_STORE_ALT)] && ($::env(VTA_STORE_ALT) eq "1" || $::env(VTA_STORE_ALT) eq "2")}]
 set st_join [expr {$st_alt && $::env(VTA_STORE_ALT) eq "2"}]
 puts "RTL store alternating over HP0 / HP3 (store_dma_alt) $st_alt, joined with the load's ports $st_join"
+#### JO added (2026-12-18, docs/evta_resource_shrink.md 7): Makefile THINC=1 ("_tc", env VTA_THINC) -> no SmartConnect on the data
+#### path: axi_thin_0 (rtl/axi_thin.v: the four read masters of HP0 on one read channel with the 256 / 64 -> 128 bit conversions,
+#### the store's writes passed through) + axi_cc0 (axi_clock_converter, EVTA clock -> HP clock) instead of axi_smc0, and axi_cc1
+#### alone instead of axi_smc1 (one master, store_0/m_axi_d1, needs only the clock crossing). Needs STALT=2 and the HP clock split.
+#set thinc [expr {[info exists ::env(VTA_THINC)] && $::env(VTA_THINC) eq "1" ? 1 : 0}]
+#### JO changed (2026-12-18, 7.7): THINC=2 ("_tcf") = THINC=1 + a 512-beat read FIFO (axi_data_fifo, block RAM, 2 BRAM36 each) on
+#### the EVTA clock side of each clock converter (see the block below). The SmartConnects held about a burst of read data per port; without that the inp LOAD's
+#### bursts that alternate over HP0 / HP3 (INP2P) no longer overlap (drambench i:512: +20 %).
+set thinc [expr {[info exists ::env(VTA_THINC)] && ($::env(VTA_THINC) eq "1" || $::env(VTA_THINC) eq "2") ? 1 : 0}]
+set thinc_rf [expr {$thinc && $::env(VTA_THINC) eq "2"}]
+puts "thin connection instead of the SmartConnects (THINC) $thinc"
 set grqa [expr {[info exists ::env(VTA_GRQA)] && $::env(VTA_GRQA) eq "1" ? 1 : 0}]
 #### JO added (2026-12-11): Makefile INP2P=1 -> load_dma2p_bd IP2: the inp LOAD bursts alternate over m_axi_data_port (HP0) and
 #### m_axi_wgt_port (HP3) too
@@ -229,6 +240,7 @@ if {$systolic} {
   if {$rtl_store} { add_files -norecurse [list $rtl_dir/store_dma.v $rtl_dir/store_dma_bd.v] }
   if {$st_2l} { add_files -norecurse [list $rtl_dir/store_dma2.v $rtl_dir/store_dma2_bd.v] }   ;#### JO added (2026-12-15)
   if {$st_alt} { add_files -norecurse [list $rtl_dir/store_dma_alt.v [expr {$st_join ? "$rtl_dir/store_dma_altj_bd.v" : "$rtl_dir/store_dma_alt_bd.v"}]] }   ;#### JO added (2026-12-16)
+  if {$thinc} { add_files -norecurse [list $rtl_dir/axi_thin.v] }   ;#### JO added (2026-12-18)
   if {$sa_mx} { add_files -norecurse [list $rtl_dir/sa_pe_px.v $rtl_dir/sa_array_px.v $rtl_dir/sa_ctrl_px.v $rtl_dir/gemm_sa_mx.v \
                                            $rtl_dir/sa_mem_mx.v $rtl_dir/gemm_sa_mx_bd.v] }
   update_compile_order -fileset sources_1
@@ -906,6 +918,55 @@ if {$profile} {
   connect_bd_net -net [expr {$hp_split ? "hp_rstn" : "proc_sys_reset_peripheral_aresetn"}] [get_bd_pins axi_perf_mon/slot_0_axi_aresetn]
 }
 
+#### JO added (2026-12-18): THINC: the SmartConnects built above are taken out again (so the code above stays as it is) and the
+#### thin connection is wired in their place. The masters' pins go to axi_thin_0 one by one (as the load's to the store with
+#### STALT=2); their unused write channels stay open (the ready / valid inputs of the HLS masters read 0).
+if {$thinc} {
+  if {!$st_join || !$hp_split || $profile} { puts "ERROR: THINC=1 needs STALT=2, a clock above the HP clock, and no PROFILE"; exit 1 }
+  delete_bd_objs [get_bd_intf_nets fetch_0_m_axi_ins_port] [get_bd_intf_nets store_0_m_axi_data_port] \
+    [get_bd_intf_nets compute_0_m_axi_uop_port] [get_bd_intf_nets compute_0_m_axi_data_port] [get_bd_intf_nets axi_smc0_M00_AXI] \
+    [get_bd_intf_nets store_0_m_axi_d1] [get_bd_intf_nets axi_smc1_M00_AXI]
+  delete_bd_objs [get_bd_cells axi_smc0] [get_bd_cells axi_smc1]
+  create_bd_cell -type module -reference axi_thin_bd axi_thin_0
+  foreach {k cell port} {f fetch_0 m_axi_ins_port u compute_0 m_axi_uop_port c compute_0 m_axi_data_port d store_0 m_axi_data_port} {
+    foreach sig {araddr arlen arvalid arready rdata rlast rvalid rready} {
+      connect_bd_net [get_bd_pins $cell/${port}_[string toupper $sig]] [get_bd_pins axi_thin_0/${k}_$sig]
+    }
+  }
+  foreach sig {awaddr awlen awvalid awready wdata wstrb wlast wvalid wready bvalid bready} {
+    connect_bd_net [get_bd_pins store_0/m_axi_data_port_[string toupper $sig]] [get_bd_pins axi_thin_0/d_$sig]
+  }
+  foreach cc {axi_cc0 axi_cc1} {
+    create_bd_cell -type ip -vlnv xilinx.com:ip:axi_clock_converter:2.1 $cc
+    set_property -dict [list CONFIG.ACLK_ASYNC {1}] [get_bd_cells $cc]
+    connect_bd_net -net processing_system_clk [get_bd_pins $cc/s_axi_aclk]
+    connect_bd_net -net proc_sys_reset_peripheral_aresetn [get_bd_pins $cc/s_axi_aresetn]
+    connect_bd_net -net hp_clk [get_bd_pins $cc/m_axi_aclk]
+    connect_bd_net -net hp_rstn [get_bd_pins $cc/m_axi_aresetn]
+  }
+  connect_bd_net -net processing_system_clk [get_bd_pins axi_thin_0/ap_clk]
+  connect_bd_net -net proc_sys_reset_peripheral_aresetn [get_bd_pins axi_thin_0/ap_rst_n]
+  #### JO changed (2026-12-18, 7.7): with THINC=2 the read FIFOs sit on the EVTA clock side of the converters (thin -> rf -> cc -> HP).
+  #### The first _tcf build had them on the HP clock side: no gain, since what crosses the converter is still bound by the HP clock;
+  #### the data of the port that is not being consumed has to wait on the consumer's clock.
+  if {$thinc_rf} {
+    foreach rf {axi_rf0 axi_rf1} {
+      create_bd_cell -type ip -vlnv xilinx.com:ip:axi_data_fifo:2.1 $rf
+      set_property -dict [list CONFIG.READ_FIFO_DEPTH {512} CONFIG.WRITE_FIFO_DEPTH {0}] [get_bd_cells $rf]
+      connect_bd_net -net processing_system_clk [get_bd_pins $rf/aclk]
+      connect_bd_net -net proc_sys_reset_peripheral_aresetn [get_bd_pins $rf/aresetn]
+    }
+    connect_bd_intf_net -intf_net axi_thin_0_m_axi [get_bd_intf_pins axi_thin_0/m_axi] [get_bd_intf_pins axi_rf0/S_AXI]
+    connect_bd_intf_net -intf_net axi_rf0_M_AXI [get_bd_intf_pins axi_rf0/M_AXI] [get_bd_intf_pins axi_cc0/S_AXI]
+    connect_bd_intf_net -intf_net store_0_m_axi_d1 [get_bd_intf_pins store_0/m_axi_d1] [get_bd_intf_pins axi_rf1/S_AXI]
+    connect_bd_intf_net -intf_net axi_rf1_M_AXI [get_bd_intf_pins axi_rf1/M_AXI] [get_bd_intf_pins axi_cc1/S_AXI]
+  } else {
+    connect_bd_intf_net -intf_net axi_thin_0_m_axi [get_bd_intf_pins axi_thin_0/m_axi] [get_bd_intf_pins axi_cc0/S_AXI]
+    connect_bd_intf_net -intf_net store_0_m_axi_d1 [get_bd_intf_pins store_0/m_axi_d1] [get_bd_intf_pins axi_cc1/S_AXI]
+  }
+  connect_bd_intf_net -intf_net axi_cc0_M_AXI [get_bd_intf_pins axi_cc0/M_AXI] $saxi
+  connect_bd_intf_net -intf_net axi_cc1_M_AXI [get_bd_intf_pins axi_cc1/M_AXI] [get_bd_intf_pins processing_system/S_AXI_HP3_FPD]
+}
 # Create address segments
 create_bd_addr_seg -range $ip_reg_map_range -offset $fetch_base_addr [get_bd_addr_spaces processing_system/Data] [get_bd_addr_segs fetch_0/s_axi_CONTROL_BUS/Reg] SEG_fetch_0_Reg
 create_bd_addr_seg -range $ip_reg_map_range -offset $load_base_addr [get_bd_addr_spaces processing_system/Data] [lindex [get_bd_addr_segs load_0/s_axi_CONTROL_BUS/*] 0] SEG_load_0_Reg
@@ -927,8 +988,11 @@ if { $device_family eq "zynq-7000" } {
   set load_sp [expr {$rtl_load ? "load_0/m_axi_data_port" : "load_0/Data_m_axi_data_port"}]
   set store_sp [expr {$rtl_store ? "store_0/m_axi_data_port" : "store_0/Data_m_axi_data_port"}]
   #### JO changed (2026-12-11): STHP1: the store's space on HP1
-  foreach sp [list fetch_0/Data_m_axi_ins_port {*}[expr {$st_join ? {} : [list $load_sp]}] compute_0/Data_m_axi_uop_port \
-              compute_0/Data_m_axi_data_port {*}[expr {$st_hp1 ? {} : [list $store_sp]}]] {
+  #### JO changed (2026-12-18): THINC: the one space on HP0 is axi_thin_0's
+  #foreach sp [list fetch_0/Data_m_axi_ins_port {*}[expr {$st_join ? {} : [list $load_sp]}] compute_0/Data_m_axi_uop_port \
+  #            compute_0/Data_m_axi_data_port {*}[expr {$st_hp1 ? {} : [list $store_sp]}]] 
+  foreach sp [expr {$thinc ? [list axi_thin_0/m_axi] : [list fetch_0/Data_m_axi_ins_port {*}[expr {$st_join ? {} : [list $load_sp]}] \
+              compute_0/Data_m_axi_uop_port compute_0/Data_m_axi_data_port {*}[expr {$st_hp1 ? {} : [list $store_sp]}]]}] {
     create_bd_addr_seg -range 0x80000000 -offset 0x00000000 [get_bd_addr_spaces $sp] [get_bd_addr_segs processing_system/SAXIGP2/HP0_DDR_LOW] SEG_processing_system_HP0_DDR_LOW
   }
   if {$st_hp1} {
