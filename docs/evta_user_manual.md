@@ -309,6 +309,21 @@ make bin SYSTOLIC=1 ALUX=3 FREQ=400 JOBS=4 IMPL_STRATEGY=Performance_ExplorePost
 - 빌드 단어의 순서: `_dma` / `_dma2` `_w2` / `_w2i` `_st1` `_st03` / `_st03j` `_sr` `_sp` `_s2` `_wc512` `_tc` / `_tcf` `_cr` `_fr` `_<FREQ>mhz` `_g<GFREQ>` `_bn` `_k2` `_o2` / `_o2pkh` `_dw2` `_grqa`
 - **끝의 `_rq`는 `make`가 붙이지 않는다.** 결과를 보관 dir와 보드로 옮길 때 손으로(또는 `scripts/write_bit.tcl`에 준 이름으로) 붙인다. `_hp<MHz>`, 바꾼 클럭 숫자도 같다.
 
+**`<CONF>`의 숫자.** `zcu102_1x16_i8w8a32_16_16_19_18`은 `config/vta_config.json`에서 나온다(`config/pkg_config.py`의 `--cfg-str`).
+
+| 부분 | 뜻 | 지금 값 |
+|---|---|---|
+| `1x16` | batch × 블록(한 entry의 채널 수) | 1 × 16 |
+| `i8w8a32` | 입력 / weight / acc의 bit 수 | 8 / 8 / 32 |
+| 첫째 `16` | uop 버퍼 크기의 log2 (byte) | 2^16 |
+| 둘째 `16` | inp(입력) 버퍼 | 2^16 |
+| 셋째 `19` | wgt(weight) 버퍼 | 2^19 = 512 KB = 2,048 entry |
+| 넷째 `18` | acc(누산) 버퍼 | 2^18 |
+
+- weight entry 하나는 256 byte다(16 × 16개의 int8). 2,048 entry를 32 × 16 GEMM(`_k2`)부터 1,024 entry짜리 반쪽 둘로 쓴다.
+- **이 숫자는 명령어 형식(주소 필드의 폭)이고, 실제 BRAM 크기와 다를 수 있다.** `_wc512`는 반쪽마다 1,024 → 512 entry로 줄인 판이라 실제 weight 버퍼는 2^18 byte(절반)인데 이름의 셋째 숫자는 19 그대로다. `WCUT`이 명령어 형식은 두고 BRAM 깊이만 줄였기 때문이다(wrapper가 entry 주소 bit 9를 버린다). 실제 크기는 `_wc512`라는 단어만 알려 준다.
+- 숫자가 다른 판: multi 트리는 `16_15_18_17`이다(inp, wgt, acc가 절반씩; `vta-hw-zcu102-multi4/config/vta_config.json`).
+
 **vtalib이 읽는 법.** 실행 스크립트(`run_all.sh`, `run_prof.sh`, `load_bit.sh`, `hwtest/*.sh`)가 올린 파일 이름을 `/tmp/evta_bitstream`에 적는다. vtalib-systolic의 함수들이 처음 불릴 때 그 이름에서 단어를 찾아(`strstr`) 기능을 켜고, 그에 맞는 명령(instruction)과 uop를 만든다. 회로에는 묻지 않는다.
 
 #### (가) vtalib이 읽는 단어
@@ -384,7 +399,7 @@ sudo sh -c "env EVTA_WGT_CUT_LOG=1 hw/script/run_prof.sh -s _pcsys -n 1 Resnet18
 
 **정한 것 (2026-12-19): 다음 bitstream 빌드에 기능 레지스터를 넣는다.**
 - 이름은 사람이 보는 것으로만 둔다.
-- fetch(`rtl/fetch_rtl.v`)의 빈 주소에 읽기 전용 레지스터를 둔다: 기능마다 bit 하나, 버퍼 크기는 숫자. 값은 `vivado.tcl`이 `make` 옵션에서 넣는다(손으로 적지 않는다).
+- fetch(`rtl/fetch_rtl.v`)의 빈 주소에 읽기 전용 레지스터를 둔다: 기능마다 bit 하나, 버퍼 크기는 숫자. weight 버퍼는 실제 entry 수를 넣어, 이름의 `19`와 실제 BRAM이 다른 것(`_wc512`)을 회로가 직접 알린다. 값은 `vivado.tcl`이 `make` 옵션에서 넣는다(손으로 적지 않는다).
 - vtalib은 시작할 때 한 번 읽어 runtime을 구성한다. 위 (가)의 함수들이 이름 대신 그 값을 본다.
 - 레지스터가 없는 옛 bitstream(0이 읽힘)은 지금처럼 이름으로 돈다.
 - 옛 실행 파일이 새 bitstream에서 틀리는 것은 이것으로 풀리지 않는다. `run_prof.sh`의 차단은 둔다.

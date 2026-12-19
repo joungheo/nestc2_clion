@@ -83,6 +83,32 @@ sudo /bin/sh -c "BIN=vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9
 - **가장 빠른 판 `_st03j`에서는** 9.88 / 18.63 / 26.17 / 4.11 ms(127 / 114 / 119 %)였다. ResNet101 / 152는 `_cr_fr`가 조금 더 빠르다(RTL compute가 명령 사이에 쓰는 clock이 적다, §5.39).
 - **재는 명령:** `sudo sh -c "hw/script/run_prof.sh -s _pcsysQ8 -n 30 TfResnet101Test TfResnet152Test"`, `... -s _pcsys -n 30 Resnet50TvTest Resnet18Test`(보드, `vtabundles_xcmpl`). 값은 `hw/<Dir>/pcsys*.log`의 `THROUGHPUT` 줄이다.
 
+**세 성능 항목으로 본 세 모델(EVTA 1개, 지금 기본 `_cr_fr`, uint8 입력, 30회).** 연산 속도(GOPS), 처리량(fps), 1장 지연(ms)을 DPU S와 나란히 적었다. 1단계 목표는 연산 속도 하나(DPU S의 105 %)이고, 처리량과 지연은 계획서의 2단계 지표(AMD 대비 20 % 이상)에 있는 항목이다.
+
+| 모델 | 구분 | 연산 속도<br>(GOPS) | 처리량<br>(fps) | 1장 지연<br>(ms) | 비고: 자원<br>(괄호는 DPU 대비) |
+|---|---|---|---|---|---|
+| ResNet50 | DPU S<br>(B4096 1개) | 653.6 | 79.92 | 12.51 | LUT 53,540<br>BRAM36 257<br>DSP 562 |
+| | **EVTA 1개**<br>(`_cr_fr`) | **820** | **100.3** | **9.97** | LUT 47,731 (89 %)<br>BRAM36 225.5 (88 %)<br>DSP 593 (106 %) |
+| | **DPU S 대비 (%)** | **125.5** | **125.5** | **79.7<br>(20.3 % 짧음)** | 자원은 세 모델이 같다<br>(같은 bitstream) |
+| ResNet101 | DPU S<br>(B4096 1개) | 681.0 | 47.09 | 21.24 | LUT 53,540<br>BRAM36 257<br>DSP 562 |
+| | **EVTA 1개**<br>(`_cr_fr`) | **778** | **53.8** | **18.58** | LUT 47,731 (89 %)<br>BRAM36 225.5 (88 %)<br>DSP 593 (106 %) |
+| | **DPU S 대비 (%)** | **114.3** | **114.3** | **87.5<br>(12.5 % 짧음)** | 자원은 세 모델이 같다<br>(같은 bitstream) |
+| ResNet152 | DPU S<br>(B4096 1개) | 698.8 | 32.01 | 31.24 | LUT 53,540<br>BRAM36 257<br>DSP 562 |
+| | **EVTA 1개**<br>(`_cr_fr`) | **841** | **38.5** | **25.97** | LUT 47,731 (89 %)<br>BRAM36 225.5 (88 %)<br>DSP 593 (106 %) |
+| | **DPU S 대비 (%)** | **120.3** | **120.3** | **83.1<br>(16.9 % 짧음)** | 자원은 세 모델이 같다<br>(같은 bitstream) |
+
+- **DPU S 대비 줄:** 연산 속도와 처리량은 우리 값 / DPU S 값이라 100보다 크면 좋고, 지연은 우리 ms / DPU S ms라 100보다 작으면 좋다.
+- **비고의 자원:** 배선이 끝난 판의 보고서 값이다. 괄호는 DPU B4096 1개(PG338)에 대한 %다. LUT와 BRAM은 DPU보다 적고 DSP만 6 % 많다. 세 모델을 같은 bitstream으로 돌리므로 줄마다 같다.
+- **수준별로 보면:** 1단계 수준은 DPU S보다 5 % 넘게(105 % 이상, 지연은 95.2 % 이하), 2단계 수준은 20 % 넘게다.
+- **1단계 수준(5 %)은 세 모델, 세 항목 아홉 칸이 모두 넘는다.** 1단계 목표에 없는 처리량과 지연도 같은 수준을 넘었다.
+- **2단계 수준(20 %)은 ResNet50이 세 항목 모두, ResNet152가 연산 속도와 처리량에서 넘는다.** ResNet101은 세 항목 모두 못 미친다(114 %).
+- **DPU S의 지연은 계산한 값이다:** 1,000 / fps. DPU S는 thread 1개로 core 하나만 쓰는 구성이라 장끼리 겹치지 않는다고 보았다. AMD 표에서 가져온 값이 아니다.
+- **우리 지연은 잰 값이다:** 30장을 이어 돌린 시간 / 30. EVTA 1개도 장끼리 겹치지 않으므로 1장 지연 = 1,000 / fps다.
+- **세 항목은 서로 독립이 아니다.** EVTA 1개와 DPU S는 둘 다 엔진 하나로 한 장씩 처리하므로 fps = 1,000 / 지연, GOPS = fps × 연산량이다. 그래서 연산 속도와 처리량의 비가 같고, 지연은 그 역수다. 한 번 잰 것을 세 가지로 적은 것이다. 엔진을 여러 개 놓으면(DPU 3 core, EVTA 4개) 처리량과 지연이 갈라진다.
+- **지연의 "20 %"를 읽는 법이 둘이다.** "지연이 20 % 넘게 짧다"로 읽으면 처리량 125 % 이상과 같고(ResNet50만 넘음), "DPU 지연 / 우리 지연이 1.2 이상"으로 읽으면 처리량 120 %와 같다(ResNet50, ResNet152가 넘음). 어느 쪽인지는 계획서의 정의를 따라 정해야 한다.
+- **가장 빠른 판 `_st03j`로는** ResNet50 / 101 / 152가 127 / 114 / 119 %다(지연 21.0 / 12.3 / 16.2 % 짧음). ResNet152는 지금 기본 판이 더 빠르다.
+- **재는 명령**은 위 표와 같다(`run_prof.sh -s _pcsys -n 30 Resnet50TvTest`, `-s _pcsysQ8 -n 30 TfResnet101Test TfResnet152Test`). DPU S 값을 다시 내는 계산: `python3 -c "for f,g in ((79.92,8.178),(47.09,14.461),(32.01,21.83)): print(round(1000/f,2), round(f*g,1))"`
+
 아래 표는 ResNet50이 그 값에 이르기까지의 단계다.
 
 | 시점 | EVTA ×1<br>1장 ms | EVTA ×1<br>fps | EVTA ×4<br>fps | **EVTA ×4<br>GOPS** | DPU S 대비<br>fps % | top-1 float → int8<br>% (%p) |
@@ -1113,7 +1139,7 @@ EVTA가 97 %다. CPU에 남은 것은 avgpool과 invalidate 정도였다.
 | RTL | `sa_uexp`(명령 → step 맨 위 비트) → `sa_ctrl`(FIFO, tag) → `gemm_sa`: O2에서 늘 0이던 반쪽 주소 비트 DW-1에 page. `sa_rmw`의 forwarding 비교는 그 비트를 뺌 |
 | out 메모리(`gemm_2clk_bd`) | 반쪽마다 2048 → 4096 entry, 쓰기는 {page, row}, STORE 읽기는 entry 주소 비트 12(byte 주소 비트 16)로 page. BRAM 287 → 303 |
 | 빌드 | Makefile `OPG=1`(O2 필요), HLS IP 이름 `_2clka9_opg` |
-| vtalib(`conv_kernel`) | `evtaOutPage()`(판 이름 `_opg`, 시뮬레이터는 늘, `EVTA_OUT_PAGE=0|1`). group마다 `VTASetOutPage(par)`, STORE는 `+ par × 4096`. acc와 `EVTA_BIAS_KEEP` 기록은 나누지 않음 |
+| vtalib(`conv_kernel`) | `evtaOutPage()`(판 이름 `_opg`, 시뮬레이터는 늘, `EVTA_OUT_PAGE=0\|1`). group마다 `VTASetOutPage(par)`, STORE는 `+ par × 4096`. acc와 `EVTA_BIAS_KEEP` 기록은 나누지 않음 |
 
 - **어느 conv에:** `EVTA_ST_PP`가 켜는 조건(depthwise, conv + pool, residual을 inp에 둔 epilogue, 출력 표가 아님)에 더해, group 안에서 ALU가 out을 쓰지 않는 conv다.
   - requantize를 GEMM이 하고(rq), bias를 bias reset으로 넣고, epilogue(`res`)가 없어야 한다.
@@ -2739,6 +2765,7 @@ sudo /bin/sh -c "hw_multievtax4/script/run_prof.sh -s _sysprof -n 25 -l -r Multi
 - **가장 빠른 판 `_st03j`(§5.34):** ResNet50 / 101 / 152가 9.88 / 18.63 / 26.17 ms(DPU S의 127 / 114 / 119 %)다. 파일과 tag(`hw-single-best-st03j-261217`)를 그대로 둔다.
 - **호환 모델: 4개.** Resnet18, Resnet50Tv, ResNet101(TF-slim), ResNet152(TF-slim)다. DPU S가 600 GOPS를 넘는 Model Zoo 모델 52개 가운데 ResNet50(torchvision `IMAGENET1K_V1`), ResNet101, ResNet152(TF-slim) 세 개를 같은 float 모델로 EVTA에서 돌린다. Resnet18은 표에 같은 모델이 없다.
 - **속도: 세 모델 모두 DPU S의 105 %를 넘는다.** ResNet50 **125 %**(100.3 fps), ResNet101 **114 %**(53.8 fps), ResNet152 **120 %**(38.5 fps)다. 아래는 ResNet50의 값이다.
+- **세 성능 항목(연산 속도, 처리량, 1장 지연) × 세 모델:** 아홉 칸 모두 DPU S보다 5 % 넘게 좋다. 20 % 수준은 ResNet50이 세 항목 모두(125.5 %, 지연 20.3 % 짧음), ResNet152가 연산 속도와 처리량(120.3 %)에서 넘고 ResNet101(114.3 %)은 못 미친다. 지연은 DPU S 12.51 / 21.24 / 31.24 ms 대 우리 9.97 / 18.58 / 25.97 ms다. 표와 읽는 법은 맨 위 "세 성능 항목으로 본 세 모델"에 있다.
 - **ResNet50:** EVTA 1개가 **100.3 fps(820 GOPS)**다. 목표는 DPU S(79.92 fps, 653.6 GOPS)의 105 %인 84.0 fps(687 GOPS)이고, 지금은 DPU S의 **125 %**다. MAC 수는 2,048로 같다. 1장 지연도 9.97 대 12.51 ms로 20 % 짧다. 비교의 시작(632 ms, 12.9 GOPS)의 63배다.
 
 | 결과 | 목표 | 구성 | 클럭당<br>MAC | 클럭<br>밖 / GEMM<br>MHz | 1장<br>ms | fps | GOPS | top-1 float → int8<br>% (%p) | 달성 |

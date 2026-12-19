@@ -31,6 +31,8 @@
 
 ### 1.1 VTA 계열과 NEST-C
 
+VTA 변형들의 이름과 특징을 따로 조사한 것, 그리고 single IP의 새 이름 후보는 [evta_ip_naming.md](evta_ip_naming.md)에 있다(2026-12-19).
+
 | 논문 | 곳 / 해 | 한 것 | 우리와 |
 |---|---|---|---|
 | Moreau 외, *A Hardware–Software Blueprint for Flexible Deep Learning Specialization*(VTA) | IEEE Micro 2019<br>(arXiv 1807.04188) | fetch / load / compute / store 네 모듈, 의존 token 큐, TVM 통합. Pynq-Z1 / Ultra96에서 5개 모델 | 우리 EVTA의 원본. 우리는 같은 ISA 틀에서 GEMM / DMA / 런타임을 바꿔 Resnet50 160 → 10.45 ms |
