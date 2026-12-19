@@ -37,6 +37,8 @@ PIECES = [
     #### JO added (2026-12-18): wc<N>
     (r'wc(\d+)', lambda m: 'weight 버퍼 반쪽마다 %s entry (`WCUT=1`: BRAM 깊이 절반, entry 주소 bit 9를 뺌; vtalib-systolic `evtaWgtCap`이 이름을 읽는다, 2026-12-18 이후 빌드만; docs/evta_resource_shrink.md §6)' % m.group(1)),
     (r'tcf', lambda m: 'SmartConnect 대신 얇은 연결 + 포트마다 512 beat 읽기 FIFO (`THINC=2`; `_wc512`와 같은 속도, LUT 약 -10k; docs/evta_resource_shrink.md §7.7-7.8)'),
+    (r'cr', lambda m: 'compute를 RTL로 (`CRTL=1`: `rtl/compute_rtl.v` + `alu_lane.v`, 16-lane ALU 경로 한 벌; HLS compute 20.1k LUT -> 9.3k; docs/evta_resource_shrink.md §10)'),
+    (r'fr', lambda m: 'fetch를 RTL로 (`FRTL=1`: `rtl/fetch_rtl.v`; `_cr`과 함께면 HLS 블록이 없다; docs/evta_resource_shrink.md §11)'),
     (r'tc', lambda m: 'SmartConnect 대신 얇은 연결 (`THINC=1`: `rtl/axi_thin.v` 읽기 넷을 한 채널로 + `axi_clock_converter` 둘; LUT 약 -10k; docs/evta_resource_shrink.md §7)'),
     (r'sp', lambda m: 'STORE가 conv tile을 읽어 max pool (`SPOOL=1`, store_dma POOL: 3 x 3 / 2 · 2 x 2 / 2, 가로 max 3 + 줄 버퍼 64 entry로 세로 max; vtalib `evtaStorePool`, `EVTA_STORE_POOL`: conv + pool의 ALU MAX 패스와 pool 영역 reset을 없앰; docs/resnet50_optimization.md §5.22)'),
     (r'grqa', lambda m: 'GEMM rq round 3이면 requantize한 int8을 acc에도 씀 (`GRQA=1`, sa_rmw GRQA; vtalib `evtaGemmRqAcc`, `EVTA_GEMM_RQA`: 1 x 1 conv의 epilogue 앞 ALU 패스를 없앰; docs/resnet50_optimization.md §5.10)'),

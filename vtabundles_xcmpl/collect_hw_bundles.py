@@ -140,7 +140,9 @@ SYS_BINS = {
     #### JO changed (2026-12-18): the weight buffer 2 x 512 entries (WCUT=1, "_wc512"; docs/evta_resource_shrink.md 6)
     #'single': 'vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_wc512_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin',
     #### JO changed (2026-12-18): + the thin connection with read FIFOs instead of the SmartConnects (THINC=2, "_tcf"; docs/evta_resource_shrink.md 7)
-    'single': 'vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_wc512_tcf_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin',
+    #'single': 'vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_wc512_tcf_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin',
+    #### JO changed (2026-12-19): + compute and fetch in RTL (CRTL=1 FRTL=1, "_cr_fr"; docs/evta_resource_shrink.md 10-11)
+    'single': 'vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_wc512_tcf_cr_fr_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin',
     #### JO changed (2026-11-24): multi4 = the ALU MUL immediate build, HP ports 321.7 MHz (docs/evta_isa_ext.md 5)
     #'multievtax4': 'vtahw_zcu102_1x16_i8w8a32_16_15_18_17_4evta_sa_400mhz_rq.bin',
     #### JO changed (2026-11-26): + the depthwise window unit (_dw, HP 304.3 MHz; docs/evta_dw_unit.md 9)

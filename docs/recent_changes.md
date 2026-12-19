@@ -25,6 +25,14 @@
 
 ---
 
+### 2026-12-19 ubuntu2 — single 기본 판을 `_wc512_tcf_cr_fr`로(`CRTL=1 FRTL=1`: compute와 fetch를 RTL로): LUT 59,354 → 47,856, 실행 파일 그대로
+- **바뀐 것:**
+  - 하드웨어(`vta-hw-zcu102-systolic`): `make ... CRTL=1`은 HLS compute 대신 `rtl/compute_rtl.v` + `alu_lane.v`를, `FRTL=1`은 HLS fetch 대신 `rtl/fetch_rtl.v`를 넣는다(`vivado.tcl`, `Makefile`). 둘 다 `THINC`가 필요하다. `CRTL=1 FRTL=1 DMA=2`이면 HLS 단계 없이 빌드된다. 두 옵션이 0(기본)인 회로는 전과 같다.
+  - 결과: 클럭 403.07 / 579.4 MHz 그대로, 15개 모델의 conv 출력이 `_tcf`와 같고 시간은 0.3 – 4 % 짧다. BRAM36 243 → 225.5.
+- **single `SYS_BIN` 기본이 `_wc512_tcf_cr_fr`로 바뀌었다**(`run_all.sh`, `collect_hw_bundles.py`). 보드 `/lib/firmware`에 `.bin`이 있다.
+- **다른 쪽이 할 일:** `pull`만. vtalib과 실행 파일은 바뀌지 않았다(`_wc512`용으로 빌드한 것이 그대로 돈다).
+- 자세히: [evta_resource_shrink.md](evta_resource_shrink.md) §10(RTL compute), §10.6 – 10.7(타이밍), §11(RTL fetch, 결과표).
+
 ### 2026-12-18 ubuntu2 — single 기본 판을 `_wc512_tcf`로(`THINC=2`: SmartConnect 대신 얇은 연결): LUT 69,535 → 59,354, 실행 파일 그대로
 - **바뀐 것:**
   - 하드웨어(`vta-hw-zcu102-systolic`): `make ... THINC=1|2`는 데이터 경로의 SmartConnect 둘을 `rtl/axi_thin.v`(읽기 master 넷을 읽기 채널 하나로)와 `axi_clock_converter` 둘로 바꾼다. `2`는 포트마다 512 beat 읽기 FIFO를 더한다(`vivado.tcl`, `Makefile`). `THINC=0`(기본)의 회로는 전과 같다.

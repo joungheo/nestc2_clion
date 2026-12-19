@@ -109,6 +109,8 @@ set thinc_rf [expr {$thinc && $::env(VTA_THINC) eq "2"}]
 #### JO added (2026-12-18, docs/evta_resource_shrink.md 10): VTA_CRTL=1 (Makefile CRTL=1, "_cr"): compute_0 is rtl/compute_rtl.v
 #### (module compute_rtl_bd, the HLS compute's interface names) in place of the HLS compute. Needs THINC, GEMM=2clka, OPG, BFOLD.
 set crtl [expr {[info exists ::env(VTA_CRTL)] && $::env(VTA_CRTL) eq "1" ? 1 : 0}]
+#### JO added (2026-12-19, docs/evta_resource_shrink.md 11): Makefile FRTL=1 -> the RTL fetch (rtl/fetch_rtl_bd.v) in place of the HLS fetch
+set frtl [expr {[info exists ::env(VTA_FRTL)] && $::env(VTA_FRTL) eq "1" ? 1 : 0}]
 puts "thin connection instead of the SmartConnects (THINC) $thinc"
 set grqa [expr {[info exists ::env(VTA_GRQA)] && $::env(VTA_GRQA) eq "1" ? 1 : 0}]
 #### JO added (2026-12-11): Makefile INP2P=1 -> load_dma2p_bd IP2: the inp LOAD bursts alternate over m_axi_data_port (HP0) and
@@ -228,10 +230,10 @@ if {$board != "None" && $board_rev != "None"} {
 file mkdir $ip_lib
 set_property ip_repo_paths $ip_lib [current_project]
 update_ip_catalog
-update_ip_catalog -add_ip $fetch_ip -repo_path $ip_lib
-update_ip_catalog -add_ip $load_ip -repo_path $ip_lib
-update_ip_catalog -add_ip $compute_ip -repo_path $ip_lib
-update_ip_catalog -add_ip $store_ip -repo_path $ip_lib
+if {!$frtl} { update_ip_catalog -add_ip $fetch_ip -repo_path $ip_lib }   ;#### JO changed (2026-12-19): no HLS IP for a block that is RTL
+if {!$rtl_load} { update_ip_catalog -add_ip $load_ip -repo_path $ip_lib }   ;#### JO changed (2026-12-19): no HLS IP for a block that is RTL
+if {!$crtl} { update_ip_catalog -add_ip $compute_ip -repo_path $ip_lib }   ;#### JO changed (2026-12-19): no HLS IP for a block that is RTL
+if {!$rtl_store} { update_ip_catalog -add_ip $store_ip -repo_path $ip_lib }   ;#### JO changed (2026-12-19): no HLS IP for a block that is RTL
 #### JO added (systolic Phase D): RTL sources of gemm_sa_bd
 if {$systolic} {
   set rtl_dir [file normalize [file join [file dirname [info script]] .. rtl]]
@@ -245,6 +247,7 @@ if {$systolic} {
   if {$st_alt} { add_files -norecurse [list $rtl_dir/store_dma_alt.v [expr {$st_join ? "$rtl_dir/store_dma_altj_bd.v" : "$rtl_dir/store_dma_alt_bd.v"}]] }   ;#### JO added (2026-12-16)
   if {$thinc} { add_files -norecurse [list $rtl_dir/axi_thin.v] }   ;#### JO added (2026-12-18)
   if {$crtl} { add_files -norecurse [list $rtl_dir/compute_rtl.v $rtl_dir/alu_lane.v $rtl_dir/compute_rtl_bd.v] }   ;#### JO added (2026-12-18)
+  if {$frtl} { add_files -norecurse [list $rtl_dir/fetch_rtl.v $rtl_dir/fetch_rtl_bd.v] }   ;#### JO added (2026-12-19)
   if {$sa_mx} { add_files -norecurse [list $rtl_dir/sa_pe_px.v $rtl_dir/sa_array_px.v $rtl_dir/sa_ctrl_px.v $rtl_dir/gemm_sa_mx.v \
                                            $rtl_dir/sa_mem_mx.v $rtl_dir/gemm_sa_mx_bd.v] }
   update_compile_order -fileset sources_1
@@ -368,11 +371,17 @@ if {$profile} {
 }
 
 # Create instance: fetch_0, and set properties
+#### JO changed (2026-12-19): FRTL: the RTL fetch
+if {$frtl} {
+  if {!$thinc} { puts "ERROR: FRTL=1 needs THINC"; exit 1 }
+  set fetch_0 [ create_bd_cell -type module -reference fetch_rtl_bd fetch_0 ]
+} else {
 set fetch_0 [ create_bd_cell -type ip -vlnv xilinx.com:hls:fetch:1.0 fetch_0 ]
 set_property -dict [ list \
   CONFIG.C_M_AXI_INS_PORT_CACHE_VALUE $axi_cache \
   CONFIG.C_M_AXI_INS_PORT_PROT_VALUE $axi_prot \
 ] $fetch_0
+}
 
 # Create instance: load_0, and set properties
 #### JO changed (2026-11-30, docs/evta_dma.md): Makefile DMA=1 (env VTA_RTL_LOAD) -> the RTL load (rtl/load_dma_bd.v), which
@@ -732,7 +741,9 @@ connect_bd_intf_net -intf_net l2g_queue_M_AXIS [get_bd_intf_pins compute_0/l2g_d
 connect_bd_intf_net -intf_net g2l_queue_M_AXIS [get_bd_intf_pins g2l_queue/M_AXIS] [get_bd_intf_pins load_0/g2l_dep_queue_V]
 connect_bd_intf_net -intf_net g2s_queue_M_AXIS [get_bd_intf_pins g2s_queue/M_AXIS] [get_bd_intf_pins store_0/g2s_dep_queue_V]
 connect_bd_intf_net -intf_net s2g_queue_M_AXIS [get_bd_intf_pins compute_0/s2g_dep_queue_V] [get_bd_intf_pins s2g_queue/M_AXIS]
+if {!$frtl} {   #### JO (2026-12-19): the RTL fetch's read master is plain pins (to axi_thin_0 below)
 connect_bd_intf_net -intf_net fetch_0_m_axi_ins_port [get_bd_intf_pins axi_smc0/S00_AXI] [get_bd_intf_pins fetch_0/m_axi_ins_port]
+}
 #### JO changed (2026-12-16): st_join: the load's read pins to store_0 (l0_* = m_axi_data_port, l1_* = m_axi_wgt_port)
 if {$st_join} {
   connect_bd_intf_net -intf_net store_0_m_axi_data_port [get_bd_intf_pins axi_smc0/S01_AXI] [get_bd_intf_pins store_0/m_axi_data_port]
@@ -935,7 +946,8 @@ if {$profile} {
 #### STALT=2); their unused write channels stay open (the ready / valid inputs of the HLS masters read 0).
 if {$thinc} {
   if {!$st_join || !$hp_split || $profile} { puts "ERROR: THINC=1 needs STALT=2, a clock above the HP clock, and no PROFILE"; exit 1 }
-  delete_bd_objs [get_bd_intf_nets fetch_0_m_axi_ins_port] [get_bd_intf_nets store_0_m_axi_data_port] \
+  if {!$frtl} { delete_bd_objs [get_bd_intf_nets fetch_0_m_axi_ins_port] }   ;#### JO changed (2026-12-19)
+  delete_bd_objs [get_bd_intf_nets store_0_m_axi_data_port] \
     [get_bd_intf_nets axi_smc0_M00_AXI] [get_bd_intf_nets store_0_m_axi_d1] [get_bd_intf_nets axi_smc1_M00_AXI]
   if {!$crtl} { delete_bd_objs [get_bd_intf_nets compute_0_m_axi_uop_port] [get_bd_intf_nets compute_0_m_axi_data_port] }
   delete_bd_objs [get_bd_cells axi_smc0] [get_bd_cells axi_smc1]
@@ -943,7 +955,7 @@ if {$thinc} {
   foreach {k cell port} {f fetch_0 m_axi_ins_port u compute_0 m_axi_uop_port c compute_0 m_axi_data_port d store_0 m_axi_data_port} {
     foreach sig {araddr arlen arvalid arready rdata rlast rvalid rready} {
       #### JO changed (2026-12-18): the RTL compute's pins are u_<sig> / c_<sig>
-      if {$crtl && $cell eq "compute_0"} { connect_bd_net [get_bd_pins $cell/${k}_$sig] [get_bd_pins axi_thin_0/${k}_$sig]
+      if {($crtl && $cell eq "compute_0") || ($frtl && $cell eq "fetch_0")} { connect_bd_net [get_bd_pins $cell/${k}_$sig] [get_bd_pins axi_thin_0/${k}_$sig]
       } else {
       connect_bd_net [get_bd_pins $cell/${port}_[string toupper $sig]] [get_bd_pins axi_thin_0/${k}_$sig]
       }
@@ -984,7 +996,7 @@ if {$thinc} {
   connect_bd_intf_net -intf_net axi_cc1_M_AXI [get_bd_intf_pins axi_cc1/M_AXI] [get_bd_intf_pins processing_system/S_AXI_HP3_FPD]
 }
 # Create address segments
-create_bd_addr_seg -range $ip_reg_map_range -offset $fetch_base_addr [get_bd_addr_spaces processing_system/Data] [get_bd_addr_segs fetch_0/s_axi_CONTROL_BUS/Reg] SEG_fetch_0_Reg
+create_bd_addr_seg -range $ip_reg_map_range -offset $fetch_base_addr [get_bd_addr_spaces processing_system/Data] [lindex [get_bd_addr_segs fetch_0/s_axi_CONTROL_BUS/*] 0] SEG_fetch_0_Reg
 create_bd_addr_seg -range $ip_reg_map_range -offset $load_base_addr [get_bd_addr_spaces processing_system/Data] [lindex [get_bd_addr_segs load_0/s_axi_CONTROL_BUS/*] 0] SEG_load_0_Reg
 create_bd_addr_seg -range $ip_reg_map_range -offset $compute_base_addr [get_bd_addr_spaces processing_system/Data] [lindex [get_bd_addr_segs compute_0/s_axi_CONTROL_BUS/*] 0] SEG_compute_0_Reg
 create_bd_addr_seg -range $ip_reg_map_range -offset $store_base_addr [get_bd_addr_spaces processing_system/Data] [lindex [get_bd_addr_segs store_0/s_axi_CONTROL_BUS/*] 0] SEG_store_0_Reg
