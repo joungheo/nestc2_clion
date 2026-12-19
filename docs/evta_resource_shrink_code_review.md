@@ -156,7 +156,7 @@ always @(posedge clk) begin r3 <= r3i; t3 <= r3i + hm1 + {31'd0, cin}; ... end
 **검증.** §4의 임의 명령 시험이 lane을 통째로 본다(MIN / MAX / ADD / SHR / MUL × 즉시값 / vector × 임의의 `rq_*`).
 
 **리뷰.**
-- **중: `SHARE`의 기본값이 파일마다 다르다.** `compute_rtl.v:57`은 1, `compute_rtl_bd.v:8`은 0, 시험 스크립트 `run_g2sys.sh`의 `RTLC=1`은 1이다. bitstream에 들어가는 것은 0이므로 시험은 `SHARE=0`을 줘야 만든 것과 같다.
+- **중: `SHARE`의 기본값이 파일마다 다르다.** `compute_rtl.v:57`은 1, `compute_rtl_bd.v:8`은 0, 시험 스크립트 `run_g2sys.sh`의 `RTLC=1`은 1이다. bitstream에 들어가는 것은 0이므로 시험은 `SHARE=0`을 줘야 만든 것과 같다. **고침:** `compute_rtl.v`와 `run_g2sys.sh`의 기본을 0으로 바꿨다. `SHARE=1`은 주어야만 쓴다.
 - **하:** `NOLEFT`(왼쪽 shift를 뺀 lane)는 쓰지 않는다. §9.1의 크기 시험에서 남은 매개변수다.
 - **하:** DSP 32개(lane마다 32 × 16 곱에 2개)가 DPU보다 많은 31개의 거의 전부다. MUL 즉시값은 16 bit인데 vtalib이 내는 값의 범위에 맞춰 줄이는 것은 하지 않았다.
 
@@ -197,8 +197,8 @@ generate for (gh = 1; gh < 16; gh = gh + 1) begin : HZ
   assign hz3[gh] = ch_v[gh-1] && ch_a[gh-1] == idx3;               // 앞 16 slot의 dst와 주소 비교
 end endgenerate
 ...
-if (adv) begin ... m4 <= {16{v3}} & hz3; stall4 <= v3 && hz3 != 16'd0; end
-else begin m4 <= {m4[14:0], 1'b0}; stall4 <= m4[14:0] != 15'd0; end   // 쓰는 slot이 16칸 지날 때까지
+if (adv) begin ... m4 <= {NCH{v3}} & hz3; stall4 <= v3 && hz3 != 0; end
+else begin m4 <= {m4[NCH-2:0], 1'b0}; stall4 <= m4[NCH-2:0] != 0; end   // 쓰는 slot이 NCH(= LH + 7 = 16)칸 지날 때까지
 ```
 
 - 처음 판에는 이것이 없어 "16 step 안에 쓴 entry를 다시 읽지 말 것"이 쓰는 쪽의 조건이었다. 지금은 하드웨어가 기다린다. 그런 재사용이 없는 프로그램은 속도가 같다.
@@ -220,7 +220,7 @@ RTLC=1 SHARE=0 ASYNC=1 K2=1 O2=1 PK=1 OPG=1 BF=1 rtl/tb/run_g2sys.sh 1 2
 - 보드: 15개 모델의 dump가 HLS compute 판과 같다(§8의 `bit_compare.sh`).
 
 **리뷰.**
-- **중: 세우는 창 16이 상수다.** `hz3` / `m4`의 폭 16은 `LH = 9`, `LL = 5`에서 MUL의 쓰기가 `ch_v[15]`에 나가는 것에 맞춘 값이다. `LH`는 매개변수(Makefile `ACCLAT`)인데 창은 `NCH`에서 계산하지 않는다. `ACCLAT`를 키우면 창이 모자라 틀린 값을 읽는다. 검사(`initial` 오류)가 없다.
+- **중: 세우는 창 16이 상수다.** `hz3` / `m4`의 폭 16은 `LH = 9`, `LL = 5`에서 MUL의 쓰기가 `ch_v[15]`에 나가는 것에 맞춘 값이다. `LH`는 매개변수(Makefile `ACCLAT`)인데 창은 `NCH`에서 계산하지 않는다. `ACCLAT`를 키우면 창이 모자라 틀린 값을 읽는다. 검사(`initial` 오류)가 없다. **고침:** `hz3` / `m4`의 폭과 비교 수를 `NCH`(`LH + LL + 2`)로 바꿨다. `LH = 9`에서는 같은 회로이고, 시뮬레이션 6개 seed가 PASS다(§9의 첫 명령).
 - **중: 실제 모델의 명령으로는 RTL 시뮬레이션을 하지 않았다.** 생성기의 dump 읽기는 LOAD와 GEMM만 안다. ALU는 임의 프로그램과 보드의 15개 모델로만 봤다. DeiT의 확장 ALU(`_alux3`)는 이 compute에 없다(single 기본 구성 한 가지만 한다).
 - **하: 파일 머리 주석이 옛 내용이다.** `compute_rtl.v:20 – 22`가 "16 step 규칙"과 "`SHARE=1`"을 전제로 적혀 있었다. 이 리뷰에서 주석을 고쳤다.
 - **하:** `umem`의 주소 13 bit를 넘는 uop LOAD(`u_hi > 8192`)는 겹치지 않고 기다렸다가 주소가 돌아간 채로 쓴다. vtalib은 8,192를 넘기지 않는다.
@@ -361,8 +361,8 @@ sudo hwtest/bit_compare.sh <새 .bin> <기준 .bin> 30
 | 중 | 옛 vtalib 실행 파일이 `_wc` 판에서 틀린 값을 낸다 | `run_prof.sh:205` | `run_prof.sh`만 막는다 |
 | 중 | 받을 수 없는 읽기 burst를 청하면 공용 채널이 선다 | `axi_thin.v` | 주석. 지금의 master 넷은 지킨다 |
 | 중 | burst 모양(16 beat, 정렬, 4 KB)의 전제 | `axi_thin.v`, `fetch_rtl.v:78` | 주석 |
-| 중 | ALU의 세우는 창 16이 `LH`와 묶여 있지 않다 | `compute_rtl.v:306` | `ACCLAT=9`로만 만든다 |
-| 중 | `SHARE` 기본값이 시험(1)과 bitstream(0)에서 다르다 | `run_g2sys.sh`, `compute_rtl_bd.v:8` | 시험 명령에 `SHARE=0`(§9) |
+| 중 | ALU의 세우는 창 16이 `LH`와 묶여 있지 않다 | `compute_rtl.v:306` | 고침: 창을 `NCH`에서 계산 |
+| 중 | `SHARE` 기본값이 시험(1)과 bitstream(0)에서 다르다 | `run_g2sys.sh`, `compute_rtl_bd.v:8` | 고침: 기본을 모두 0으로 |
 | 중 | RTL compute의 구성 검사가 일부만 있다 | `vivado.tcl:410` | 기본 구성의 `make` 명령 한 가지만 쓴다 |
 | 중 | 실제 모델의 ALU 명령으로 RTL 시뮬레이션을 하지 않았다 | `sim/g2sys_gen.cc` | 보드의 15개 모델 dump |
 | 중 | `incr_impl.tcl`의 새 인자를 돌려 보지 않았다 | `scripts/incr_impl.tcl` | – |
@@ -371,7 +371,7 @@ sudo hwtest/bit_compare.sh <새 .bin> <기준 .bin> 30
 | 하 | DSP 593개가 DPU(562)보다 많다 | `alu_lane.v:48` | 다음 후보 |
 
 **먼저 고칠 것(제안).**
-1. `compute_rtl.v`에 `LH + LL + 2 == 16`이 아니면 합성을 멈추는 검사를 넣거나, 창 폭을 `NCH`에서 계산한다.
+1. (함) `compute_rtl.v`에 `LH + LL + 2 == 16`이 아니면 합성을 멈추는 검사를 넣거나, 창 폭을 `NCH`에서 계산한다.
 2. `vivado.tcl`의 `CRTL` 검사에 `ALUMUL`, `RQACC`, `DWU`, `ACCLAT`를 더한다.
 3. weight 버퍼 크기를 읽는 레지스터 하나(fetch의 빈 주소)를 두고 vtalib이 이름 대신 그것을 읽는다. 옛 실행 파일은 여전히 막아야 한다.
-4. `run_g2sys.sh`의 `RTLC=1` 기본을 `SHARE=0`으로 바꾼다.
+4. (함) `run_g2sys.sh`의 `RTLC=1` 기본을 `SHARE=0`으로 바꾼다.

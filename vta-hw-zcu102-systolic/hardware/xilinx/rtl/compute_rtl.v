@@ -20,7 +20,7 @@
 // ALU order: a step's write is presented LH + 5 cycles (MUL: + 7) after its dst read.
 //#### JO changed (2026-12-19): the first version asked the program not to read an entry written by the 16 steps before; now a
 //#### slot that would do so is held until the write is out (m4 / stall4 below), so any program is right. The window of 16
-//#### slots is for LH = 9 (LH + LL + 2 = 16): widen hz3 / m4 if LH grows.
+//#### slots is NCH = LH + LL + 2 (16 with LH = 9); hz3 / m4 are NCH bits wide since 2026-12-19.
 // With SHARE = 1 an SHR instruction must have rq_shift 0 (alu_lane.v); the block design uses SHARE = 0 (compute_rtl_bd.v).
 // AXI reads: INCR bursts of at most 16 beats that do not cross 4 KB (what rtl/axi_thin.v was written for).
 `timescale 1ns / 1ps
@@ -56,7 +56,8 @@ endmodule
 
 module compute_rtl #(
   parameter LH = 9,                 // acc read latency of gemm_2clka's bridge
-  parameter SHARE = 1,              // one shifter per lane (alu_lane.v)
+  //parameter SHARE = 1,              // one shifter per lane (alu_lane.v)
+  parameter SHARE = 0,              //#### JO changed (2026-12-19): the default is what the bitstream uses (compute_rtl_bd.v); 1 = one shifter per lane (alu_lane.v)
   parameter NOLEFT = 0,
   parameter UB = 168                // the instruction word to gemm_2clka (OPG + BFOLD)
 ) (
@@ -89,7 +90,7 @@ module compute_rtl #(
   output wire         out_en, output wire [15:0] out_we, output wire [31:0] out_addr, output wire [127:0] out_din
 );
   localparam LL = 5;                               // alu_lane latency (MUL: + 2)
-  localparam NCH = LH + LL + 2;                    // the longest way from a read to its write
+  localparam NCH = LH + LL + 2;                    // the longest way from a read to its write (= LH + 7: m4 / hz3 above)
   wire rst = !rstn;
 
   // ---------------- control registers ----------------
@@ -202,9 +203,10 @@ module compute_rtl #(
   assign g2l_tvalid = st == S_PUSHL && push_prev;
   assign g2s_tvalid = st == S_PUSHS && push_next;
 
-  reg  [11:0] idx4; reg v4 = 1'b0, s4; reg [15:0] m4 = 16'd0; reg stall4 = 1'b0;
+  reg  [11:0] idx4; reg v4 = 1'b0, s4; reg [LH+6:0] m4 = 0; reg stall4 = 1'b0;   //#### JO changed (2026-12-19): [15:0] -> NCH bits (NCH = LH + 7, declared below)
   wire        adv = !stall4;
-  wire [15:0] hz3;
+  //wire [15:0] hz3;
+  wire [LH+6:0] hz3;   //#### JO changed (2026-12-19): NCH bits, the stall window follows LH
   // ---------------- uop LOAD ----------------
   reg         ul_start = 1'b0; reg [15:0] ul_cnt; reg [12:0] ul_idx;
   (* ram_style = "block" *) reg [23:0] umem [0:8191];
@@ -293,11 +295,13 @@ module compute_rtl #(
       v3 <= v2b; s3 <= s2b;
       idx3 <= (s2b ? um_q[23:12] : um_q[11:0]) + o2b;
       idx4 <= idx3; v4 <= v3; s4 <= s3;
-      m4 <= {16{v3}} & hz3; stall4 <= v3 && hz3 != 16'd0;
+      //m4 <= {16{v3}} & hz3; stall4 <= v3 && hz3 != 16'd0;
+      m4 <= {NCH{v3}} & hz3; stall4 <= v3 && hz3 != 0;   //#### JO changed (2026-12-19): NCH instead of 16
     end else begin
-      m4 <= {m4[14:0], 1'b0}; stall4 <= m4[14:0] != 15'd0;
+      //m4 <= {m4[14:0], 1'b0}; stall4 <= m4[14:0] != 15'd0;
+      m4 <= {m4[NCH-2:0], 1'b0}; stall4 <= m4[NCH-2:0] != 0;
     end
-    if (rst) begin v2b <= 1'b0; v3 <= 1'b0; v4 <= 1'b0; m4 <= 16'd0; stall4 <= 1'b0; end
+    if (rst) begin v2b <= 1'b0; v3 <= 1'b0; v4 <= 1'b0; m4 <= 0; stall4 <= 1'b0; end
     ch_v <= {ch_v[NCH-1:0], v4 && !s4 && adv} & {(NCH+1){!rst}};
     ch_s <= {ch_s[NCH-1:0], v4 && s4 && adv} & {(NCH+1){!rst}};
     ch_a[0] <= idx4;
@@ -307,7 +311,8 @@ module compute_rtl #(
   // hz3: where the writers of idx3's entry will be when the slot in stage 3 is in stage 4 (the next cycle, when adv)
   assign hz3[0] = v4 && !s4 && idx4 == idx3;
   genvar gh;
-  generate for (gh = 1; gh < 16; gh = gh + 1) begin : HZ
+  //generate for (gh = 1; gh < 16; gh = gh + 1) begin : HZ
+  generate for (gh = 1; gh < NCH; gh = gh + 1) begin : HZ   //#### JO changed (2026-12-19)
     assign hz3[gh] = ch_v[gh-1] && ch_a[gh-1] == idx3;
   end endgenerate
   reg  [511:0] s_reg;

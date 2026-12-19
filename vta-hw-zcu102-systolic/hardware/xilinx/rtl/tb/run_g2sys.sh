@@ -25,10 +25,12 @@ export PATH=$HOME/bin_sudo_docker:$PATH
 CF=$(cd $X && python3 ../../config/vta_config.py --cflags)
 S="source /tools/Xilinx/v2020.1/Vivado/2020.1/settings64.sh >/dev/null"
 #### JO added (2026-12-18, docs/evta_resource_shrink.md 10): RTLC=1: rtl/compute_rtl.v + alu_lane.v in place of the HLS compute (work dir
-#### <dir>_rtlc; SHARE=0|1 (default 1) the lanes' shifter); ALU=1: ALU instructions in the program (also for the HLS compute; the
+#### <dir>_rtlc; SHARE=0|1 (default 0 since 2026-12-19, as the bitstream) the lanes' shifter); ALU=1: ALU instructions in the program (also for the HLS compute; the
 #### C model then has -DVTA_RQ_ACC), HZ=<steps> their reuse distance (default 17), POP=1 pop tokens (RTLC only), PADS=1 acc LOADs
 #### with rows and pads
-RTLC=${RTLC:-0}; SHARE=${SHARE:-1}
+#RTLC=${RTLC:-0}; SHARE=${SHARE:-1}
+#### JO changed (2026-12-19): SHARE default 0 = what the bitstream uses (compute_rtl_bd.v)
+RTLC=${RTLC:-0}; SHARE=${SHARE:-0}
 if [ "$RTLC" = 1 ]; then W=${W}_rtlc$SHARE${WTAG:+_$WTAG}; mkdir -p $W; CV="$R/compute_rtl.v $R/alu_lane.v"; XD="-d RTLC -d RTLC_SHARE=$SHARE"; CPD=true
 else CV="$HV/*.v"; XD=; CPD="cp $HV/*.dat ."; SHARE=0; [ -n "$WTAG" ] && { W=${W}_$WTAG; mkdir -p $W; }; fi
 [ "${ALU:-0}" = 1 ] && OPGD="$OPGD -DVTA_RQ_ACC"
