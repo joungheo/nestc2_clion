@@ -357,13 +357,13 @@ sudo hwtest/bit_compare.sh <새 .bin> <기준 .bin> 30
 
 | 무게 | 위험 | 어디 | 지금 막는 것 |
 |---|---|---|---|
-| 중 | weight 버퍼 크기를 bitstream 이름에서 읽는다 | `B:653` | 실행 스크립트가 이름을 `/tmp/evta_bitstream`에 적는다 |
+| 중 | weight 버퍼 크기를 bitstream 이름에서 읽는다.<br>이름으로 읽는 것은 vtalib의 모든 기능(약 20개 단어)이고, `_wc`만 단어가 빠지면 틀리는 방향이다 | `B:653` | 실행 스크립트가 이름을 `/tmp/evta_bitstream`에 적는다.<br>단어 전체와 위험: [evta_user_manual.md](evta_user_manual.md) §2.2.1 |
 | 중 | 옛 vtalib 실행 파일이 `_wc` 판에서 틀린 값을 낸다 | `run_prof.sh:205` | `run_prof.sh`만 막는다 |
 | 중 | 받을 수 없는 읽기 burst를 청하면 공용 채널이 선다 | `axi_thin.v` | 주석. 지금의 master 넷은 지킨다 |
 | 중 | burst 모양(16 beat, 정렬, 4 KB)의 전제 | `axi_thin.v`, `fetch_rtl.v:78` | 주석 |
 | 중 | ALU의 세우는 창 16이 `LH`와 묶여 있지 않다 | `compute_rtl.v:306` | 고침: 창을 `NCH`에서 계산 |
 | 중 | `SHARE` 기본값이 시험(1)과 bitstream(0)에서 다르다 | `run_g2sys.sh`, `compute_rtl_bd.v:8` | 고침: 기본을 모두 0으로 |
-| 중 | RTL compute의 구성 검사가 일부만 있다 | `vivado.tcl:410` | 기본 구성의 `make` 명령 한 가지만 쓴다 |
+| 중 | RTL compute의 구성 검사가 일부만 있다 | `vivado.tcl:410` | 고침: `ALUMUL` / `RQACC` 검사, `ACCLAT`를 `LH`로 넘김, 2clka만 통과.<br>실제 빌드로는 아직 안 돌림 |
 | 중 | 실제 모델의 ALU 명령으로 RTL 시뮬레이션을 하지 않았다 | `sim/g2sys_gen.cc` | 보드의 15개 모델 dump |
 | 중 | `incr_impl.tcl`의 새 인자를 돌려 보지 않았다 | `scripts/incr_impl.tcl` | – |
 | 하 | 명령 수 0 시작과 상태 읽기가 겹치면 done을 잃는다 | `fetch_rtl.v:43`, `54` | 드라이버가 그렇게 쓰지 않는다 |
@@ -372,6 +372,6 @@ sudo hwtest/bit_compare.sh <새 .bin> <기준 .bin> 30
 
 **먼저 고칠 것(제안).**
 1. (함) `compute_rtl.v`에 `LH + LL + 2 == 16`이 아니면 합성을 멈추는 검사를 넣거나, 창 폭을 `NCH`에서 계산한다.
-2. `vivado.tcl`의 `CRTL` 검사에 `ALUMUL`, `RQACC`, `DWU`, `ACCLAT`를 더한다.
-3. weight 버퍼 크기를 읽는 레지스터 하나(fetch의 빈 주소)를 두고 vtalib이 이름 대신 그것을 읽는다. 옛 실행 파일은 여전히 막아야 한다.
+2. (함) `vivado.tcl`의 `CRTL` 검사에 `ALUMUL`, `RQACC`를 더하고 `ACCLAT`를 `compute_rtl_bd`의 `LH`로 넘긴다(전에는 `ACCLAT`가 무엇이든 9였다). `DWU`는 RTL compute와 무관해 검사하지 않는다(GEMM 명령 word 폭이 `DWU`에 따라 바뀌지 않는다).
+3. (정함, 다음 bitstream 빌드에) 기능 전체를 읽는 레지스터로 넓힌다: [evta_user_manual.md](evta_user_manual.md) §2.2.1 끝. 처음 제안은: weight 버퍼 크기를 읽는 레지스터 하나(fetch의 빈 주소)를 두고 vtalib이 이름 대신 그것을 읽는다. 옛 실행 파일은 여전히 막아야 한다.
 4. (함) `run_g2sys.sh`의 `RTLC=1` 기본을 `SHARE=0`으로 바꾼다.

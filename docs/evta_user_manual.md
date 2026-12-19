@@ -274,8 +274,15 @@ make bin SYSTOLIC=1 ALUX=3 FREQ=400 JOBS=4 IMPL_STRATEGY=Performance_ExplorePost
 | `STALT=2` | 0 | `STALT=1`의 store가 LOAD의 SmartConnect 입력을 같이 쓴다(쓰기 채널은 load가 쓰지 않던 쪽을 그대로, 읽기는 `rtl/store_dma_alt.v` `sda_rjoin`이 load의 읽기와 한 채널로 합침; 블록 `store_dma_altj_bd`, `axi_smc2` 없음; `_st03j`). HP 포트 2개, LUT가 `_sp`보다 596 적고 클럭 같음: **single 기본 판(12-16부터)**. RTL 시험 `[N=2000] [BP=30] rtl/tb/run_sda_rjoin.sh <seed…>`, `rtl/tb/run_store_dma_alt.sh`. 2026-12-16, [resnet50_optimization.md](resnet50_optimization.md) §5.34 |
 | `WCUT=1` | 0 | weight 버퍼의 BRAM 깊이를 절반으로 한다(반쪽마다 1,024 → 512 entry, BRAM36 −64; wrapper가 entry 주소 bit 9를 뺌, 명령어 형식은 그대로). 이름 `_wc512`. `DMA=1\|2`와 `GEMM=2clk\|2clka`에서만. 실행 파일은 2026-12-18 이후의 vtalib-systolic으로 만든 것만(`evtaWgtCap`이 이름을 읽음). `docs/evta_resource_shrink.md` §6 |
 | `THINC=1` | 0 | 데이터 경로의 SmartConnect 둘 대신 얇은 연결: `rtl/axi_thin.v`(읽기 master 넷을 읽기 채널 하나로, 256 / 64 → 128 bit, store의 쓰기는 그대로) + `axi_clock_converter` 둘. LUT 약 −10k, 0.7 – 1.7 % 느림. 이름 `_tc`. `STALT=2` 필요, `PROFILE=1`과 같이 못 씀. 시뮬레이션 `rtl/tb/run_axi_thin.sh [seed ...]`. `THINC=2`(`_tcf`): + 포트마다 512 beat 읽기 FIFO(EVTA 클럭 쪽, BRAM36 2개씩): 두 포트 입력 LOAD가 다시 겹쳐 `_wc512`와 같은 속도. `docs/evta_resource_shrink.md` §7 |
-| `CRTL=1` | 0 | compute를 RTL로(`rtl/compute_rtl.v` + `alu_lane.v`, block design 모듈 `compute_rtl_bd`): LUT 59,354 → 48,473. 이름에 `_cr`. `THINC`, `GEMM=2clka`, `OPG=1`, `BFOLD=1`과 함께만. `docs/evta_resource_shrink.md` §10.5 |
+| `CRTL=1` | 0 | compute를 RTL로(`rtl/compute_rtl.v` + `alu_lane.v`, block design 모듈 `compute_rtl_bd`): LUT 59,354 → 48,473. 이름에 `_cr`. `THINC`, `GEMM=2clka`, `OPG=1`, `BFOLD=1`, `ALUMUL=1`, `RQACC=1`과 함께만(아니면 `vivado.tcl`이 멈춘다). acc 읽기 지연은 `ACCLAT`를 따른다. `docs/evta_resource_shrink.md` §10.5 |
 | `FRTL=1` | 0 | fetch를 RTL로(`rtl/fetch_rtl.v`, block design 모듈 `fetch_rtl_bd`). 이름에 `_fr`. `THINC`와 함께만 된다. `CRTL=1 DMA=2`와 함께면 HLS 블록이 없어 `make bin`이 HLS 단계를 건너뛴다(`docs/evta_resource_shrink.md` §11). 시험: `rtl/tb/run_fetch.sh [seeds]` |
+| `ALUMUL=1` | 0 | ALU에 immediate 곱셈(MUL)만 더한다(`vta.cc` `VTA_ALU_MUL`, 이름 `_amul`). `SYSTOLIC=1` 필요, `ALUX=1`과 같이 못 씀. [evta_multi4_alux3.md](evta_multi4_alux3.md) §6 |
+| `ALUBC=1` | 0 | 한 uop로 src를 broadcast하는 벡터 MIN / MAX / ADD / SHR을 II 1로(`_bc`). `ALUMUL=1` 필요. CNN에는 이득이 없어 기본 판에 없다 |
+| `DWU=1` | 0 | depthwise 창 장치(`gemm_sa`의 `sa_dw.v`, 이름 `_dw`). `SYSTOLIC=1` 필요. [evta_dw_unit.md](evta_dw_unit.md) |
+| `RQACC=1` | 0 | ALU가 requantize한 int8을 acc에도 쓴다(`rq_acc`, 이름 `_rqa`). `ALUMUL=1` 필요. [evta_alu_rqacc.md](evta_alu_rqacc.md) |
+| `G2ABN=1` | 0 | `gemm_2clka` 다리의 acc B 쓰기 데이터를 128 bit lane 하나로(요청 고리 1,492 → 1,048 bit, 이름 `_bn`). `GEMM=2clka`에서 |
+| `INP2P=1` | 0 | RTL load가 inp도 HP 포트 2개로 번갈아 읽는다(`_w2` 대신 `_w2i`). `LOAD2P=1` 필요 |
+| `THINC=2` | 0 | `THINC=1` + HP 포트마다 512 beat 읽기 FIFO(이름 `_tcf`). inp LOAD의 두 포트가 다시 겹쳐 `_tc`의 +1.7 %가 없어진다. [evta_resource_shrink.md](evta_resource_shrink.md) §7–8 |
 | `OPG=1` | 0 | out 버퍼 두 page(`O2=1` 필요): GEMM 명령 `out_page`(HLS compute가 실어 보냄, `_2clka9_opg` IP) → `sa_uexp` / `sa_ctrl` / `gemm_sa`가 out 쓰기 주소의 page로, `gemm_2clk_bd` out 반쪽 2 × 2048 entry, STORE는 entry + 4096으로 page 1(`_opg`, BRAM +16). vtalib `EVTA_OUT_PAGE`. 2026-12-12, [resnet50_optimization.md](resnet50_optimization.md) §5.17 |
 | `BFOLD=1` | 0 | bias를 첫 GEMM에(`O2=1` 필요): GEMM 명령 `bias_add` / `bias_base`(HLS compute가 실어 보냄, `_bf` IP) → `sa_uexp`가 bias_base + it_out을 세고 `sa_rmw`가 acc[dst] 대신 그 bias 줄을 읽어 더함(dst의 acc 반쪽). `_bf`. vtalib `EVTA_BIAS_FOLD`. 2026-12-12, [resnet50_optimization.md](resnet50_optimization.md) §5.18 |
 | 환경 `VTA_INCR_DCP=<routed dcp>` | 없음 | 앞 빌드의 배선 결과로 incremental 배치 / 배선(셀 이름 일치가 80 % 아래면 Vivado가 보통 흐름으로 돈다; §9.2) |
@@ -287,10 +294,101 @@ make bin SYSTOLIC=1 ALUX=3 FREQ=400 JOBS=4 IMPL_STRATEGY=Performance_ExplorePost
 | `JOBS=<n>` | 8 | Vivado 동시 run 수(`launch_runs -jobs`). 첫 PC는 **4** |
 | `IMPL_STRATEGY=<이름>` | (기본 전략) | Vivado implementation 전략. systolic 400 MHz는 `Performance_ExtraTimingOpt` 또는 `Performance_ExplorePostRoutePhysOpt` |
 | `BUILD_TAG=<tag>` | 없음 | vivado dir과 export 이름 끝에 `_<tag>`. 같은 설정의 다른 판을 구분할 때 |
-| `EXPORT_NAME=<이름>` | `vtahw_<dir 이름>` | 출력 파일 이름 |
+| `EXPORT_NAME=<이름>` | `vtahw_<dir 이름>` | 출력 파일 이름. vtalib이 이름의 단어로 기능을 켜므로 단어를 빼지 않는다(§2.2.1) |
 | 환경 `VTA_BRAM_FENCE` | `y219` | 이 보드의 결함 행(SLICE Y219)을 피하는 방법: `y219`, `upper`, `none`. 이 보드에서는 바꾸지 않는다 |
 | 환경 `VTA_RESET_MC=0` | 1 | reset 경로의 multicycle 2(`reset_multicycle.xdc`)를 끈다 |
 | 환경 `VTA_QUEUE_RS` | 380 MHz 초과에서 켜짐 | command queue 뒤의 AXIS register slice |
+
+### 2.2.1 bitstream 이름의 단어와 vtalib (2026-12-19)
+
+**무엇을 적었나:** `make` 옵션이 bitstream 이름의 어느 단어가 되고, vtalib이 그 단어로 무엇을 켜는지, 이름이 틀리면 어떻게 되는지.
+
+**이름이 만들어지는 법.** `Makefile`이 옵션에서 자동으로 붙인다(`IP_NAME`, `BUILD_NAME`, `EXPORT_NAME`).
+- `vtahw_` + `<CONF>` + IP 단어 + 빌드 단어 + `_<BUILD_TAG>`
+- IP 단어(HLS IP가 달라지는 것)의 순서: `_prof` `_oreg` `_sa` `_alux<k>` `_ni` `_amul` `_bc` `_dw` `_rqa` `_p2c2` / `_2clk` / `_2clka<ACCLAT>` `_opg` `_bf`
+- 빌드 단어의 순서: `_dma` / `_dma2` `_w2` / `_w2i` `_st1` `_st03` / `_st03j` `_sr` `_sp` `_s2` `_wc512` `_tc` / `_tcf` `_cr` `_fr` `_<FREQ>mhz` `_g<GFREQ>` `_bn` `_k2` `_o2` / `_o2pkh` `_dw2` `_grqa`
+- **끝의 `_rq`는 `make`가 붙이지 않는다.** 결과를 보관 dir와 보드로 옮길 때 손으로(또는 `scripts/write_bit.tcl`에 준 이름으로) 붙인다. `_hp<MHz>`, 바꾼 클럭 숫자도 같다.
+
+**vtalib이 읽는 법.** 실행 스크립트(`run_all.sh`, `run_prof.sh`, `load_bit.sh`, `hwtest/*.sh`)가 올린 파일 이름을 `/tmp/evta_bitstream`에 적는다. vtalib-systolic의 함수들이 처음 불릴 때 그 이름에서 단어를 찾아(`strstr`) 기능을 켜고, 그에 맞는 명령(instruction)과 uop를 만든다. 회로에는 묻지 않는다.
+
+#### (가) vtalib이 읽는 단어
+
+| 단어 | make 옵션 | vtalib 함수 | 덮어쓰는 변수 | 켜는 것 |
+|---|---|---|---|---|
+| `_sa_` | `SYSTOLIC=1` | `evtaSystolic` | – | 최소 tile 1(HLS GEMM은 7) |
+| `_rq`<br>(또는 `bias`) | 없음(손으로) | `evtaRequant`<br>`evtaBiasReset` | `EVTA_REQUANT`<br>`EVTA_BIAS_RESET` | out 쓰기의 requantize,<br>bias reset |
+| `_alux<k>` | `ALUX=<k>` | `VTAHasAluExt`<br>`...Ext2`, `...Ext3` | `EVTA_ALUX`<br>`EVTA_ALUX2`, `3` | ALU 확장 명령 |
+| `_amul` | `ALUMUL=1` | `VTAHasAluMul` | `EVTA_ALUMUL` | ALU MUL immediate |
+| `_dw` | `DWU=1` | `VTAHasDwUnit` | `EVTA_DWU` | depthwise 창 장치 |
+| `_dw2` | `DW2=1` | `evtaDw2` | `EVTA_DW2` | depthwise 블록 둘씩 |
+| `_rqa` | `RQACC=1` | `evtaRqAcc` | `EVTA_RQ_ACC` | ALU `rq_acc` |
+| `_grqa` | `GRQA=1` | `evtaGemmRqAcc` | `EVTA_GEMM_RQA` | GEMM rq를 acc에도 |
+| `_p2c2` | `GEMM=p2c2` | `evtaP2c2`<br>`VTAHasPixelPair` | `EVTA_P2C2` | 픽셀 짝 uop, acc 4 bank |
+| `_k2` | `K2=1` | `evtaK2` | `EVTA_K2` | 입력 블록 짝 |
+| `_o2` | `O2=1` | `evtaO2` | `EVTA_O2` | 출력 블록 짝, acc / out 반쪽 |
+| `_o2pk`<br>(`_o2pkh` 아님) | 옛 `PK` 판 | `evtaWClip` | `EVTA_WCLIP` | weight −128을 소프트웨어가 자름 |
+| `_opg` | `OPG=1` | `evtaOutPage` | `EVTA_OUT_PAGE` | out 두 page |
+| `_bf_` | `BFOLD=1` | `evtaBiasFold` | `EVTA_BIAS_FOLD` | bias를 첫 GEMM에 |
+| `_sr_` | `STRES=1` | `evtaStoreRes` | `EVTA_STORE_RES` | residual 더하기를 store에서 |
+| `_sp_` | `SPOOL=1` | `evtaStorePool` | `EVTA_STORE_POOL` | max pool을 store에서 |
+| `_s2_` | `ST2=1` | (`cmd_queue.h`) | `EVTA_STORE2` | store lane 둘 |
+| `_wc<N>` | `WCUT=1` | `evtaWgtCap` | `EVTA_WGT_CAP`<br>(줄이기만) | weight 버퍼 반쪽의 entry 수 N |
+| `<n>evta`<br>`multi<n>` | multi 트리 | `CheckLoadedBitstream`<br>(`pynq_driver.cc`) | `EVTA_NO_BIT_CHECK` | EVTA 수. 없으면 1.<br>1이면 run 잇기 / async, HP 쓰기 QoS 0 |
+| `FAILED ...` | (올리기 실패) | 위 전부 | – | 전부 끔, 실행 전에 끝냄 |
+
+- 함수와 변수는 `vtalib-zcu102-systolic/lib/Bundle/VTABundle.cpp`에 있다(`grep -n '"/tmp/evta_bitstream"'`로 다 나온다).
+- 덮어쓰는 변수에 `0` / `1`을 주면 이름과 상관없이 끄고 켠다(§7).
+
+#### (나) vtalib이 읽지 않는 단어
+
+회로 안에서만 달라지고 명령은 같다. 이름에는 사람이 판을 구분하라고 있다.
+
+| 단어 | make 옵션 | 뜻 |
+|---|---|---|
+| `_2clk`, `_2clka<n>` | `GEMM=2clk\|2clka`, `ACCLAT` | GEMM이 자기 클럭에, acc 읽기 지연 n |
+| `_g<MHz>`, `_<MHz>mhz` | `GFREQ`, `FREQ` | GEMM / EVTA 클럭 |
+| `_bn` | `G2ABN=1` | 다리의 요청 고리를 좁힘 |
+| `_dma`, `_dma2` | `DMA=1\|2` | load / store를 RTL로 |
+| `_w2`, `_w2i` | `LOAD2P=1`, `INP2P=1` | wgt / inp를 HP 포트 2개로 |
+| `_st1`, `_st03`, `_st03j` | `STHP1=1`, `STALT=1\|2` | store가 쓰는 포트 |
+| `_tc`, `_tcf` | `THINC=1\|2` | SmartConnect 대신 얇은 연결 |
+| `_cr`, `_fr` | `CRTL=1`, `FRTL=1` | compute / fetch를 RTL로 |
+| `_ni`, `_bc`, `_oreg`, `_prof` | `ALUX_NOIMM`, `ALUBC`, `MEM_OREG`, `PROFILE` | HLS compute의 변형.<br>`_prof`는 vtalib을 `-DNESTC_EVTA_PROFILE_AXI_MONITOR=ON`으로 빌드해야 읽는다 |
+| `_hp<MHz>` | 환경 `VTA_HP_FREQ` 또는 손으로 | HP 포트 쪽 클럭 |
+
+#### (다) 이름이 회로와 다르면
+
+| 경우 | 예 | 결과 |
+|---|---|---|
+| 빠른 길을 여는 단어가 빠짐 | `_amul`, `_rqa`, `_sr_`, `_sp_`, `_bf_`, `_grqa`, `_dw` | 그 기능을 쓰지 않고 옛 명령으로 돈다(변수 `=0`과 같은 길). 느리다 |
+| 회로의 모양을 알리는 단어가 빠짐 | `_k2`, `_o2`, `_p2c2`, `_opg` | 짝 / page를 쓰지 않는 명령을 낸다. 그 회로에서 맞게 도는지는 단어마다 확인하지 않았다 |
+| **줄어든 것을 알리는 단어가 빠짐** | `_wc512` | **버퍼가 1,024 entry인 줄 알고 쓴다. 오류 없이 틀린 결과** |
+| 회로에 없는 단어가 붙음 | 아무 단어 | 없는 명령 / 필드를 보낸다. 틀린 결과나 멈춤 |
+| EVTA 수가 실제보다 크게 읽힘 | single에 `4evta` | 없는 레지스터를 건드려 AXI 오류, kernel Oops(2026-10-31). 재부팅 |
+| `/tmp/evta_bitstream`이 없거나 `FAILED` | 스크립트 없이 올림, 재부팅 뒤 | 실행 전에 끝낸다(`EVTA_NO_BIT_CHECK=1`이면 넘어가고 모든 기능이 꺼진 채로 돈다) |
+| 옛 vtalib 실행 파일 | `_wc` 전의 실행 파일을 `_wc512` 판에서 | 틀린 결과. `run_prof.sh`만 막는다(실행 파일에 `EVTA_WGT_CUT_LOG` 문자열이 없으면 건너뜀). `run_all.sh`나 직접 실행은 막지 않는다 |
+
+글자 맞추기에서 오는 함정도 있다.
+- **뒤에 `_`가 있어야 하는 단어:** `_sa_`, `_bf_`, `_sr_`, `_sp_`, `_s2_`. 이름의 맨 끝에 오면 읽히지 않는다. 지금 순서에서는 뒤에 늘 다른 단어가 있다.
+- **다른 단어에 들어 있는 단어:** `_rq`는 `_rqa`에도 있다. `_dw`는 `_dw2`에, `_o2`는 `_o2pkh`에 있다. 지금은 큰 쪽이 작은 쪽을 포함하는 기능이라 맞다. 새 단어를 지을 때 기존 단어를 품지 않게 한다(예: `_srx`는 `_sr_`로 읽히지 않지만 `_dwx`는 `_dw`로 읽힌다).
+- **`_rq`는 손으로 붙인다.** 빠뜨리면 requantize와 bias reset이 꺼진다. 지금 기본 판은 `_rqa`가 있어 `_rq`가 없어도 켜지지만 그것은 우연이다.
+- **파일 이름을 바꾸면 안 된다.** 짧게 줄이거나 복사본에 다른 이름을 주면 위 표의 경우가 된다.
+
+**지금 무엇으로 도는지 보는 명령** (보드):
+```bash
+cat /tmp/evta_bitstream                                  # 스크립트가 적어 둔, 올라가 있는 bitstream 이름
+cd vtabundles_xcmpl && . ./bininfo.sh && bin_info <파일>.bin   # 이름에서 읽은 기능(EVTA 수, 클럭, ALU 확장 단계 등)
+sudo sh -c "env EVTA_WGT_CUT_LOG=1 hw/script/run_prof.sh -s _pcsys -n 1 Resnet18Test" 2>&1 | grep "wgt buffer"
+#   EVTA wgt buffer: 512 entries per half (bitstream 512)   <- vtalib이 쓰는 값(이름에서 읽은 값)
+```
+
+**정한 것 (2026-12-19): 다음 bitstream 빌드에 기능 레지스터를 넣는다.**
+- 이름은 사람이 보는 것으로만 둔다.
+- fetch(`rtl/fetch_rtl.v`)의 빈 주소에 읽기 전용 레지스터를 둔다: 기능마다 bit 하나, 버퍼 크기는 숫자. 값은 `vivado.tcl`이 `make` 옵션에서 넣는다(손으로 적지 않는다).
+- vtalib은 시작할 때 한 번 읽어 runtime을 구성한다. 위 (가)의 함수들이 이름 대신 그 값을 본다.
+- 레지스터가 없는 옛 bitstream(0이 읽힘)은 지금처럼 이름으로 돈다.
+- 옛 실행 파일이 새 bitstream에서 틀리는 것은 이것으로 풀리지 않는다. `run_prof.sh`의 차단은 둔다.
+- 아직 만들지 않았다. 따로 빌드하지 않고, 다음에 bitstream을 다시 만드는 작업에 같이 넣는다.
 
 ### 2.3 결과 확인과 보드로 옮기기
 
@@ -379,7 +477,7 @@ sudo cp /home/xilinx/JO/npuprg/bit/<목적>_<YYMMDD>/vtahw_<dir>.bin /lib/firmwa
 | `rtl/tb/run_xsim.sh <vector dir>` | systolic RTL 단위 시험([evta_systolic_design.md](evta_systolic_design.md)) | |
 | `rtl/tb/run_sa_uexp.sh [seeds]`, `run_gemm_2clk.sh [seeds]` (`B N GAP RSTALL`) | `sa_uexp` / `gemm_2clk`를 clk_s 하나짜리 참조와 비교(2026-12-02 / 03) | [evta_gemm_2clk.md](evta_gemm_2clk.md) §4–5 |
 | `rtl/tb/run_g2sys.sh [seeds]` (`NG=<GEMM 수 또는 rec_*.txt>`, `UHALF=1`, `ASYNC=1 LH=9 TF TS PH`, `BN=1 K2=1 O2=1`, `OPG=1`, `BF=1`) | HLS가 만든 compute RTL + `gemm_2clk_bd`를 C 모델(`sim/g2sys_gen.cc`)과 비교. vtalib `EVTA_REPLAY_DUMP` 파일도 재생. `UHALF=1`: uop LOAD가 GEMM이 쓰는 uop 반대쪽 절반으로(§9.2). `ASYNC=1`: `gemm_2clka`와 IP `_2clka<LH>`, 클럭 주기 TF / TS / 위상 PH ns(§10.1). `K2=1`: inp가 wrapper 안, `O2=1`: acc / out 반쪽이 wrapper 안이고 store port `st_out`으로도 out 전체를 비교(2026-12-07). `OPG=1`(`O2=1`과): IP `_2clka<LH>_opg`, GEMM마다 page 무작위, `st_out`으로 두 page 8192 entry 비교(2026-12-12, resnet50_optimization.md §5.17). `BF=1`(`OPG=1`과): IP `_opg_bf`, reset이 아닌 GEMM의 1/3에 bias_add(무작위 bias_base), 명령 word 168 bit(§5.18) | §6, §10.9 |
-| `RTLC=1 [SHARE=0\|1] ALU=1 PADS=1 POP=1 [HZ=16] [PAR=1] [WTAG=<tag>] rtl/tb/run_g2sys.sh [seeds]` (앞 줄의 변수와 같이) | RTL compute(`rtl/compute_rtl.v`)를 같은 시험대에서 C 모델과 비교. `ALU=1` ALU 명령, `PADS=1` pad 있는 acc LOAD, `POP=1` token pop, `HZ` 재사용 거리, `PAR=1` seed 동시 실행 (`docs/evta_resource_shrink.md` §10) |
+| `RTLC=1 [SHARE=0\|1] ALU=1 PADS=1 POP=1 [HZ=16] [PAR=1] [WTAG=<tag>] rtl/tb/run_g2sys.sh [seeds]` (앞 줄의 변수와 같이) | RTL compute(`rtl/compute_rtl.v`)를 같은 시험대에서 C 모델과 비교. `ALU=1` ALU 명령, `PADS=1` pad 있는 acc LOAD, `POP=1` token pop, `HZ` 재사용 거리, `PAR=1` seed 동시 실행. `SHARE` 기본은 bitstream과 같은 0(2026-12-19) | [evta_resource_shrink.md](evta_resource_shrink.md) §10 |
 | `rtl/tb/run_gemm_2clka.sh [seeds]` (`TF TS PH LH`, `K2=1`, `O2=1`) | `gemm_2clka` 다리 혼자: 지연 LH 읽기(EN 빈틈 포함), ALU 섞기, out 쓰기 + token, HLS token, `err`(넘침 / 늦은 읽기). `K2=1` 32 x 16, `O2=1` 32 x 32(acc / out 반쪽) | §10.1, §10.8–10.9 |
 | `rtl/tb/run_gemm_sa_k2.sh [seeds]`, `run_gemm_sa_o2.sh [seeds]` (`NI GAP KPP MAXL`, o2: `OPP RSP BIP`, `RQA=<%>`) | `gemm_sa` K2(32 x 16) / K2 + O2(32 x 32, acc 반쪽 둘, bias reset 포함)를 bench 안의 모델과 비교(2026-12-07). `RQA`: rq round 3 명령의 비율(GRQA, acc에 requantize한 int8; 2026-12-11) | [evta_gemm_32x32.md](evta_gemm_32x32.md) §2–3 |
 | `rtl/tb/run_store_dma.sh [seeds]` (`RES=1`, `RDLAT=1\|2`, `N LAT JIT BP RBP`, `PERF=1`) | RTL store(`store_dma.v`)를 HLS store 모델과 비교: burst(256 beat, 4 KB), token 뒤에 DRAM에 다 있는지. `RES=1`: 명령 반쯤에 무작위 residual 인자, read slave(지연, R 멈춤 `RBP` %), 더한 byte를 모델과 비교(2026-12-11) | [evta_dma.md](evta_dma.md), [resnet50_optimization.md](resnet50_optimization.md) §5.13 |

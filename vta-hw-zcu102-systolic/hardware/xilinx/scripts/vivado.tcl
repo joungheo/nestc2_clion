@@ -407,8 +407,17 @@ set_property -dict [ list \
 # Create instance: compute_0, and set properties
 #### JO changed (2026-12-18): CRTL: the RTL compute
 if {$crtl} {
-  if {!$thinc || !$opg || !$bfold || !$g2clk} { puts "ERROR: CRTL=1 needs THINC, GEMM=2clka, OPG=1, BFOLD=1"; exit 1 }
+  #if {!$thinc || !$opg || !$bfold || !$g2clk} { puts "ERROR: CRTL=1 needs THINC, GEMM=2clka, OPG=1, BFOLD=1"; exit 1 }
+  #### JO changed (2026-12-19, docs/evta_resource_shrink_code_review.md 4): GEMM=2clka only (g2async, not the synchronous 2clk); the RTL
+  #### compute always has the ALU MUL immediate and rq_acc, so the name must say so (ALUMUL=1 RQACC=1: vtalib reads "_amul" / "_rqa");
+  #### its acc read latency is gemm_2clka's (ACCLAT), it was the module's default 9 whatever ACCLAT was.
+  if {!$thinc || !$opg || !$bfold || !$g2async} { puts "ERROR: CRTL=1 needs THINC, GEMM=2clka, OPG=1, BFOLD=1"; exit 1 }
+  foreach {ev mk} {VTA_ALU_MUL ALUMUL VTA_RQ_ACC RQACC} {
+    if {![info exists ::env($ev)] || $::env($ev) ne "1"} { puts "ERROR: CRTL=1 needs $mk=1 (the RTL compute has it built in)"; exit 1 }
+  }
   set compute_0 [ create_bd_cell -type module -reference compute_rtl_bd compute_0 ]
+  set_property -dict [ list CONFIG.LH $acclat ] $compute_0
+  puts "RTL compute: acc read latency $acclat"
 } else {
 set compute_0 [ create_bd_cell -type ip -vlnv xilinx.com:hls:compute:1.0 compute_0 ]
 set_property -dict [ list \
