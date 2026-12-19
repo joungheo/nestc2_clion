@@ -318,7 +318,10 @@ sudo cp /home/xilinx/JO/npuprg/bit/<목적>_<YYMMDD>/vtahw_<dir>.bin /lib/firmwa
 - 배치 / 배선만 옵션을 달리해 여러 갈래로 돌리기(single 트리, 2026-12-13 ~ 15, [resnet50_optimization.md](resnet50_optimization.md) §5.22, §5.26). 빌드의 vivado dir에서 실행한다.
   - `VTA_IMPL_TO_STEP=opt_design make bin ...`: `opt_design`까지만 하고 멈춘다(`vta.runs/impl_1/vta_wrapper_opt.dcp`; bitstream이 없어 `make`는 오류로 끝난다).
   - `vivado -mode batch -source scripts/impl_var.tcl -tclargs <opt.dcp> <out> <placer directive>`: 처음부터 배치한다.
-  - `vivado -mode batch -source scripts/incr_impl.tcl -tclargs <opt.dcp> <기준 routed.dcp> <out> [TimingClosure|RuntimeOptimized|Quick]`: 기준 판의 배치를 이어받는다(incremental).
+  - `scripts/place_variants.sh <빌드 vivado dir> [directive ...]`(host에서, 2026-12-19): `impl_var.tcl`을 directive 여럿(기본 8개)으로 동시에 돌리고, 끝나면 directive마다 EVTA / GEMM 클럭의 여유와 `Y219` 검사를 한 줄씩 낸다. 결과는 `<dir>/s_<directive>.dcp / .log / .timing.rpt`. Vivado 하나에 약 7 GB, 8 thread, 1 – 1.5시간이다.
+  - `vivado -mode batch -source scripts/incr_impl.tcl -tclargs <opt.dcp> <기준 routed.dcp> <out> [TimingClosure|RuntimeOptimized|Quick] [고정할 cell 패턴|-] [oc ns]`: 기준 판의 배치를 이어받는다(incremental). 다섯째 인자(2026-12-19)는 기준 자리에 고정할 cell 이름 패턴이다(예: `'vta_i/gemm_sa_0/*'`; `read_checkpoint -fix_objects`, 로그에 `CHK fix_objects <n> cells`). 여섯째는 배치 배선 동안 EVTA 클럭에 더하는 setup 불확실성(ns)이다(이 설계에서는 도움이 안 됐다).
+  - `vivado -mode batch -nojournal -log ta_<tag>.log -source scripts/timing_paths.tcl -tclargs <routed.dcp> <tag>`(2026-12-19): 클럭별로 여유가 0 / 0.01 / 0.02 / 0.03 / 0.05 / 0.1 ns보다 작은 끝점 수와 가장 긴 경로 12개(여유, 논리 단 수, 논리 / 배선 지연, 자리, 핀)를 `TA`로 시작하는 줄로 낸다. 혼잡 보고서는 `ta_<tag>.cong.rpt`. 읽기만 한다.
+  - `vivado -mode batch -nojournal -log wb.log -source scripts/write_bit.tcl -tclargs <routed.dcp> <out>`(2026-12-19): checkpoint 그대로 `<out>.bit`, `<out>.utilization.rpt`, `<out>.hier_util.rpt`(블록별 자원)를 쓴다. 클럭은 바꾸지 않는다.
   - `vivado -mode batch -source scripts/incr_clk.tcl -tclargs <opt.dcp> <기준 routed.dcp> <out> <directive> <mult> <o0>`: `incr_impl.tcl`과 같되 배치 앞에서 MMCM을 바꾼다(EVTA = 100 × mult / (7 × o0), GEMM = 100 × mult / 14 MHz; `gemm_2clka` 다리의 max delay도 새 GEMM 주기로). timing이 맞고 Y219가 0 / 0일 때만 `.bit`을 쓴다([resnet50_optimization.md](resnet50_optimization.md) §5.35).
   - 두 스크립트는 불량 행 Y219부터 위의 SLICE / BRAM / DSP site를 금지하고, 끝에 `CHK Y219 cells <n> nets <n>`을 낸다. 둘 다 0인 판만 보드에 쓴다. 기준 판도 0 / 0인 것만 쓴다.
   - 클럭이 조금 모자라면 `vivado -mode batch -source <multi4>/scripts/y219route/flow/g2a_retime.tcl -tclargs <out>.dcp rt_<out> 0 bit`: 배치를 둔 채 MMCM 배수를 내려 맞는 클럭의 `.bit`을 쓴다.
@@ -329,7 +332,7 @@ sudo cp /home/xilinx/JO/npuprg/bit/<목적>_<YYMMDD>/vtahw_<dir>.bin /lib/firmwa
 - **HLS GEMM:** `vtahw_zcu102_1x16_i8w8a32_16_16_19_18_380mhz.bin`(10-28, `BIN` 기본). `vta/vtalib` 실행 파일(`build`, `build_prof`, `build_timed`)용.
 - **systolic, single EVTA:** 가장 최근은 `..._sa_alux3_400mhz_rq.bin`(11-15)이다. 모든 기능(requantize, bias reset, ALU 확장 1~3단계)이 들어 있다.
   - `SYS_BIN` 기본은 2026-11-22 ~ 12-05 이 판이었다(그 전 `..._sa_400mhz_rq.bin`, ALU 확장 없음). 옛 판은 `BIN=`으로 준다.
-  - **2026-12-19부터 `SYS_BIN` 기본은 compute와 fetch를 RTL로 쓴 판** `..._st03j_sr_sp_wc512_tcf_cr_fr_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin`(`CRTL=1 FRTL=1`, LUT 47,856, BRAM 225.5; `docs/evta_resource_shrink.md` §10 – 11). 출력은 `_tcf`와 같고 시간은 0.3 – 4 % 짧으며 실행 파일은 그대로다.
+  - **2026-12-19부터 `SYS_BIN` 기본은 compute와 fetch를 RTL로 쓴 판** `..._st03j_sr_sp_wc512_tcf_cr_fr_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin`(`CRTL=1 FRTL=1`, LUT 47,731, BRAM 225.5, placer `EarlyBlockPlacement` 배치; `docs/evta_resource_shrink.md` §10 – 11, 코드 리뷰 `docs/evta_resource_shrink_code_review.md`). 출력은 `_tcf`와 같고 시간은 0.3 – 4 % 짧으며 실행 파일은 그대로다.
   - 2026-12-18 저녁 ~ 12-19의 `SYS_BIN` 기본은 `_wc512` + 얇은 연결 판 `..._st03j_sr_sp_wc512_tcf_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin`(`THINC=2`, LUT 59,354, BRAM 243; `docs/evta_resource_shrink.md` §7). 속도와 출력은 `_wc512`와 같고 실행 파일도 `_wc512`의 것 그대로다.
   - **2026-12-18 낮의 `SYS_BIN` 기본은 weight 버퍼 512 entry 판** `..._st03j_sr_sp_wc512_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin`(`WCUT=1`, BRAM 239; `docs/evta_resource_shrink.md` §6). 실행 파일은 12-18 이후의 vtalib-systolic으로 만든 것만: `run_prof.sh`가 옛 실행 파일은 돌리지 않는다(`EVTA_NO_WC_CHECK=1`로 끔). 가장 빠른 판은 `BIN=..._st03j_sr_sp_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin`.
   - **2026-12-08부터 `SYS_BIN` 기본은 32 x 32 GEMM 2b 403 / 580 판** `..._sa_amul_dw_2clka9_dma2_w2_403mhz_g580_bn_k2_o2pkh_rq.bin`(`K2=1 O2=1 PK=1`, load가 weight −128을 −127로; Resnet18 8.97 ms, Resnet50Tv 21.82 ms; [evta_gemm_32x32.md](evta_gemm_32x32.md) §4). 12-08 이후 vtalib-systolic이 필요하다(O2 배치). −128 weight가 있는 모델(MobileNetV2 / Tf, DeiT, Resnet50Tv)은 출력이 K2 판과 조금 다르다(top-1 ±0.2 %p).
@@ -1201,6 +1204,7 @@ sudo ./gemmprobe ident                         # 새 bitstream의 GEMM 기본 �
 | `sudo python3 plclk.py` / `plclkset.py <MHz>\|stop\|start\|show` | `pl_clk0` 보기 / 바꾸기(기본 100 MHz로 되돌린다) |
 | `sudo ./nocpuidle.sh` | JTAG 전에 cpuidle 끄기(부팅마다) |
 | `bit2bin.py <x>.bit` | `.bit` → fpga_manager용 `.bin` |
+| `sudo hwtest/bit_compare.sh <새 .bin> <기준 .bin> [횟수 30] [dump dir]` | single EVTA의 새 bitstream을 기준 bitstream과 번갈아 돌려 모델마다 한 줄:<br>종료 값, 1장 ms, top-1, conv 출력 dump 전체의 md5(2026-12-19).<br>`vtabundles_xcmpl`에서 실행, 기본 15개 모델(`MODELS="<suffix> <Dir>;..."`로 바꿈), 약 25분.<br>dump dir은 끝나면 지우고 기준 bitstream을 다시 싣는다 |
 | `brambist/brambist.py all\|columns\|load <s>` | BRAM self test(결함 행 찾기). `stuckchk.py`, `cfgdiff.py`, `sramscan_analyse.py`, `regtest.py`, `regpat.py`는 같은 조사용 |
 
 결함 행(Y219) 조사와 multi4 route는 `log/BOARD_TODO.md`, `vta-hw-zcu102-multi4/hardware/xilinx/scripts/y219route/README.md`에 있다.

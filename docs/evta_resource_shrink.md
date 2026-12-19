@@ -8,7 +8,8 @@ EVTA 1개(가장 빠른 판 `_st03j`)는 같은 ZCU102의 AMD DPU S(B4096 1개)�
 
 - **목표:** LUT / BRAM / DSP를 DPU B4096 1개 이하로 줄인다. 속도는 DPU S의 105 %(84.0 fps, 1장 11.90 ms) 위를 지킨다.
 - **출발점:** 가장 빠른 판으로 기록해 둔 `_st03j`(git tag `hw-single-best-st03j-261217`, [evta_hw_versions.md](evta_hw_versions.md) §3.1)다. 이 판의 파일은 지우거나 덮어쓰지 않는다.
-- **지금:** 자원을 블록별로 쟀고(§2), 후보를 골랐다(§3). 첫 줄인 판 `_wc512`(weight 버퍼 절반, §6)가 보드에서 돈다: BRAM 303 → 239개로 DPU(257) 이하, Resnet50Tv 9.88 → 10.08 ms(DPU S의 124 %). LUT(130 %)와 DSP(108 %)는 그대로다. 그 다음 판 `_tcf`(SmartConnect 대신 얇은 연결과 읽기 FIFO, §7)는 LUT 69,535 → 59,354개(DPU의 111 %), BRAM 243개, Resnet50Tv 10.05 ms(DPU S의 124 %)이고 **지금의 single 기본 판**이다. 그 다음 판 `_cr_fr`(compute와 fetch를 RTL로, §10 – 11)은 LUT 47,856개(DPU의 89 %), BRAM 225.5개로 둘 다 DPU 이하이고, 클럭이 같으며 Resnet50Tv 9.98 ms(DPU S의 125 %)다. **single `SYS_BIN`은 이 판이다.** HLS로 만드는 블록이 없다. DSP만 593개로 DPU보다 31개 많다.
+- **지금:** 자원을 블록별로 쟀고(§2), 후보를 골랐다(§3). 첫 줄인 판 `_wc512`(weight 버퍼 절반, §6)가 보드에서 돈다: BRAM 303 → 239개로 DPU(257) 이하, Resnet50Tv 9.88 → 10.08 ms(DPU S의 124 %). LUT(130 %)와 DSP(108 %)는 그대로다. 그 다음 판 `_tcf`(SmartConnect 대신 얇은 연결과 읽기 FIFO, §7)는 LUT 69,535 → 59,354개(DPU의 111 %), BRAM 243개, Resnet50Tv 10.05 ms(DPU S의 124 %)다. 그 다음 판 `_cr_fr`(compute와 fetch를 RTL로, §10 – 11)은 LUT 47,731개(DPU의 89 %), BRAM 225.5개로 둘 다 DPU 이하이고, 클럭이 같으며 Resnet50Tv 9.97 ms(DPU S의 125 %)다. **single `SYS_BIN`(기본 판)은 이 판이다.** HLS로 만드는 블록이 없다. DSP만 593개로 DPU보다 31개 많다.
+- **코드 리뷰:** [evta_resource_shrink_code_review.md](evta_resource_shrink_code_review.md)(바꾼 코드, 시험 명령, 남은 위험).
 
 **구성.** ZCU102, EVTA 1개, 32 × 32 GEMM(곱셈-덧셈 MAC 1,024개 / GEMM 클럭), 클럭 EVTA 403.1 / GEMM 579.4 MHz, Resnet50Tv(torchvision ResNet50), 1코어, uint8 입력.
 
@@ -92,7 +93,8 @@ foreach c [get_cells -hier -filter {PRIMITIVE_TYPE =~ BLOCKRAM.*.*}] { puts "[ge
 | | out page 1개(`OPG=0`) | −16 | Resnet50Tv +0.57 ms<br>(9.84 → 10.41, 12-16에 `EVTA_OUT_PAGE=0`으로 잼) | 속도만 잼 |
 | | uop 메모리 둘 줄이기 | 최대 −15쯤 | 긴 run의 uop가 안 들어갈 수 있음 | 확인 필요 |
 | LUT<br>(−16.2k) | SmartConnect를 얇은 연결로 | −10,249 | Resnet50Tv +0.17 ms<br>(10.07 → 10.24, §7) | **만듦: `_tc`**<br>(LUT 59,286, §7) |
-| | compute를 RTL로, 또는 ALU 기능 줄이기 | 수천(어림) | 큰 작업 | 안 함 |
+| | compute를 RTL로 | −10,881 | 없음<br>(같은 클럭, 0.3 – 4 % 빠름, §10) | **만듦: `_cr`**<br>(LUT 48,473, §10) |
+| | fetch를 RTL로 | −1,409<br>(fetch만) | 없음 | **만듦: `_fr`**<br>(LUT 47,731, §11) |
 | | store의 residual / pool 줄이기 | 수천(어림) | 속도를 크게 내줌 | 안 함 |
 | DSP<br>(−43) | ALU 곱셈 | −32 ~ −44 | avgpool, DeiT의 ALU 프로그램을 다른 길로 | 안 함 |
 | | depthwise 창 장치 | −48 | MobileNetV2가 느려짐 | 안 함 |
@@ -113,7 +115,9 @@ foreach c [get_cells -hier -filter {PRIMITIVE_TYPE =~ BLOCKRAM.*.*}] { puts "[ge
 | `_st03j` | 출발점(가장 빠른 판) | 69,694 | 303 | 605 | 403.1 / 579.4 | 9.88 | 101.2 | 127 |
 | `_wc512` | weight 버퍼 반쪽마다<br>1,024 → 512 entry<br>(`WCUT=1`, §6) | 69,535 | 239 | 605 | 403.1 / 579.4 | 10.08 | 99.2 | 124 |
 | `_wc512_tc` | + SmartConnect 대신<br>얇은 연결<br>(`THINC=1`, §7) | 59,286 | 239 | 605 | 403.1 / 579.4 | 10.24 | 97.6 | 122 |
-| `_wc512_tcf`<br>(지금 기본) | + 포트마다 읽기 FIFO<br>(`THINC=2`, §7.7-7.8) | 59,354 | 243 | 605 | 403.1 / 579.4 | 10.05 | 99.5 | 124 |
+| `_wc512_tcf` | + 포트마다 읽기 FIFO<br>(`THINC=2`, §7.7-7.8) | 59,354 | 243 | 605 | 403.1 / 579.4 | 10.05 | 99.5 | 124 |
+| `_wc512_tcf_cr`<br>(시험판) | + compute를 RTL로<br>(`CRTL=1`, §10) | 48,473 | 229.5 | 593 | 398.1 / 572.3 | 10.08 | 99.2 | 124 |
+| `_wc512_tcf_cr_fr`<br>(지금 기본) | + fetch를 RTL로<br>(`FRTL=1`, §11),<br>처음부터 배치 | 47,731 | 225.5 | 593 | 403.1 / 579.4 | 9.97 | 100.3 | 125 |
 
 ## 5. weight 버퍼를 줄일 때의 속도 (`EVTA_WGT_CAP`, 2026-12-17)
 
@@ -734,6 +738,7 @@ python3 vtabundles_xcmpl/hwtest/bit2bin.py c2_398.bit vtahw_..._wc512_tcf_cr_398
 sudo sh -c "env BIN=vtahw_..._wc512_tcf_cr_398mhz_g572_bn_k2_o2pkh_grqa_rq.bin hw/script/run_prof.sh -s _pcsys -n 30 Resnet50TvTest"
 ```
 
+- 398 MHz 시험판의 `.bin`은 보드 `/lib/firmware`에서 지웠다(12-19, 403 MHz의 `_cr_fr`가 대신한다). 빌드 dir의 checkpoint `c2_incr.dcp`는 host에 있다. `mclk.tcl`은 빌드 dir에만 있는 한 번 쓴 스크립트이고, 같은 일을 git의 `scripts/y219route/flow/retarget.tcl`(multi4 tree)이 한다.
 - `CRTL=1`은 `THINC`, `GEMM=2clka`, `OPG=1`, `BFOLD=1`과 함께만 된다(`vivado.tcl`이 검사). block design의 cell 이름은 `compute_0` 그대로이고 모듈은 `rtl/compute_rtl_bd.v`다.
 - vtalib과 실행 파일은 바꾸지 않았다.
 
@@ -741,7 +746,7 @@ sudo sh -c "env BIN=vtahw_..._wc512_tcf_cr_398mhz_g572_bn_k2_o2pkh_grqa_rq.bin h
 
 **답: 남은 경로는 LUT 수나 배선 혼잡이 아니라 거리(BRAM / DSP 열까지의 배선 길이)로 정해지고, 기준 판 `_tcf`가 이미 여유 0.006 ns로 닫힌 판이었다.** compute의 LUT가 줄어도 그 경로들은 짧아지지 않고, 증분 배치가 옮긴 cell 몇 개가 몇 ps씩 잃으면 바로 음수가 된다.
 
-**여유(slack: 클럭 주기에서 경로 지연을 뺀 값, 음수면 실패) 분포.** 403.07 / 579.4 MHz, 배선 뒤. `ta.tcl`(빌드 dir)로 뽑았다.
+**여유(slack: 클럭 주기에서 경로 지연을 뺀 값, 음수면 실패) 분포.** 403.07 / 579.4 MHz, 배선 뒤. `scripts/timing_paths.tcl`로 뽑았다(명령은 이 절 끝).
 
 | 여유가 이 값보다 작은 끝점 수 | `_tcf` EVTA 클럭 | `_tcf` GEMM 클럭 | `_tcf_cr` EVTA 클럭 | `_tcf_cr` GEMM 클럭 |
 |---|---|---|---|---|
@@ -773,6 +778,16 @@ sudo sh -c "env BIN=vtahw_..._wc512_tcf_cr_398mhz_g572_bn_k2_o2pkh_grqa_rq.bin h
 - **실패한 40개 가운데 새 compute의 것은 1개(−0.005 ns)다.** 나머지는 바뀌지 않은 load / store / `axi_thin` / GEMM이다. 증분 배치는 cell의 86.6 %를 `_tcf`의 자리에 두었고 13.4 %를 새로 놓았는데, 새 compute의 lane들이 acc BRAM 가까이(GEMM의 레지스터와 같은 자리, 예: `SLICE_X58Y183`)에 놓이면서 그 둘레의 기존 cell과 배선이 조금씩 밀렸다. 여유가 0.006 – 0.03 ns였던 경로가 그만큼을 잃었다.
 - **timing 불확실성 0.10 ns가 주기(GEMM 1.726 ns)의 6 %다.** 클럭 jitter 값으로 모든 경로에서 똑같이 빠진다.
 
+**다시 뽑는 명령** (`vivado2020-build` 안, 빌드 dir에서; checkpoint를 읽기만 한다, 약 5분).
+
+```bash
+X=<tree>/vta-hw-zcu102-systolic/hardware/xilinx
+vivado -mode batch -nojournal -log ta_cr.log  -source $X/scripts/timing_paths.tcl -tclargs c2_incr.dcp cr           # _cr 빌드 dir
+vivado -mode batch -nojournal -log ta_tcf.log -source $X/scripts/timing_paths.tcl -tclargs <_tcf dir>/f_incr.dcp tcf
+grep '^TA' ta_cr.log ta_tcf.log      # 클럭별 "endpoints with slack < x : n" 여섯 줄, 그 뒤 가장 긴 경로 12개
+less ta_cr.cong.rpt                  # 혼잡 창
+```
+
 **정리.** LUT 수는 "들어가느냐"와 혼잡에 영향을 주고, 클럭은 가장 긴 경로 몇십 개가 정한다. 이 설계의 가장 긴 경로는 BRAM 둘레의 배선 길이로 정해져 있어 LUT를 줄여도 그대로다. 다만 줄어든 크기는 배치를 처음부터 다시 할 때 도움이 됐다(§10.7).
 
 ### 10.7 403 MHz로 닫기: 배치를 여러 방식으로
@@ -789,18 +804,49 @@ sudo sh -c "env BIN=vtahw_..._wc512_tcf_cr_398mhz_g572_bn_k2_o2pkh_grqa_rq.bin h
 | `_cr_fr` | 증분, 기준 `_tcf` | +0.007 | −0.019 | × |
 | `_cr_fr` | 증분, 기준 `_cr` 결과 | −0.009 | 0.000 | × |
 | `_cr_fr` | 증분, GEMM의 cell 78,384개만 `_tcf` 자리에 고정 | +0.009 | 0.000 | ○ |
-| `_cr_fr` | 처음부터, placer `ExtraTimingOpt` | +0.009 | 0.000 | **○ (쓴 것)** |
-| `_cr_fr` | 처음부터, `EarlyBlockPlacement` | +0.049 | 0.000 | ○ |
+| `_cr_fr` | 처음부터, placer `ExtraTimingOpt` | +0.009 | 0.000 | ○ (12-19 오전에 쓴 것) |
+| `_cr_fr` | 처음부터, `EarlyBlockPlacement` | +0.049 | 0.000 | **○ (지금 쓰는 것)** |
 | `_cr_fr` | 처음부터, `Explore` | +0.002 | −0.039 | × |
 | `_cr_fr` | 처음부터, `AltSpreadLogic_high` | +0.015 | −0.067 | × |
 | `_cr_fr` | 처음부터, `ExtraNetDelay_low` | +0.049 | −0.081 | × |
 | `_cr_fr` | 처음부터, `ExtraPostPlacementOpt` | +0.012 | −0.082 | × |
 | `_cr_fr` | 처음부터, `AltSpreadLogic_medium` | +0.004 | −0.117 | × |
+| `_cr_fr` | 처음부터, `ExtraNetDelay_high` | +0.024 | −0.073 | × |
 
-- **처음부터 배치한 것 일곱 가운데 둘이 닫혔다.** HLS compute가 있던 `_sp` 판에서는 같은 방법 여덟 개의 최고가 384 / 552 MHz였다(resnet50_optimization.md §5.22). LUT가 22k 적어진 효과다.
+- **처음부터 배치한 것 여덟 가운데 둘이 닫혔다.** HLS compute가 있던 `_sp` 판에서는 같은 방법 여덟 개의 최고가 384 / 552 MHz였다(resnet50_optimization.md §5.22). LUT가 22k 적어진 효과다.
 - **전부 고정하면 더 나쁘다.** compute 밖을 `_tcf` 자리에 묶으면 GEMM 클럭은 닫히지만(+0.005), 새 compute가 남은 빈자리에 끼워져 EVTA 클럭이 −0.16 ns가 된다. GEMM만 묶고 나머지를 풀어 주면 닫힌다.
 - **모든 닫힌 판에서 GEMM 클럭의 여유가 0.000 ns다.** GEMM 클럭 580 MHz가 이 구조의 끝이다. EVTA 클럭은 여유가 가장 큰 판(+0.049)에서도 MMCM의 다음 단계(421 MHz)에는 0.058 ns 모자란다.
-- 닫힌 셋 모두 `CHK Y219 cells 0 nets 0`이다. 보드에서 시험한 것은 `ExtraTimingOpt` 판이고 이것을 쓴다.
+- 닫힌 셋 모두 `CHK Y219 cells 0 nets 0`이다.
+- **닫힌 셋 가운데 `EarlyBlockPlacement` 배치를 쓴다.** EVTA 클럭의 여유가 가장 크다(+0.049 대 +0.009 ns). hold 여유도 크다(WHS 0.007 대 0.001 ns). GEMM 클럭은 셋 다 0.000 ns다. 처음에는 먼저 끝난 `ExtraTimingOpt` 배치를 보드에서 시험해 썼고, 같은 날 `EarlyBlockPlacement` 배치도 15개 모델로 시험해 바꿨다(§11). 두 배치의 출력 byte와 시간은 같다.
+
+**다시 돌리는 명령.**
+
+```bash
+X=<tree>/vta-hw-zcu102-systolic/hardware/xilinx; D=<_cr_fr 빌드 vivado dir>
+# 처음부터, placer directive 8개를 동시에 (host에서; Vivado 8개, 1 – 1.5시간). 끝나면 directive마다 클럭별 여유와 Y219 검사를 한 줄씩 낸다
+$X/scripts/place_variants.sh $D
+$X/scripts/place_variants.sh $D EarlyBlockPlacement ExtraTimingOpt          # 닫힌 둘만
+# 증분 (vivado2020-build 안, $D에서): 기준 checkpoint, 결과 이름, directive, [고정할 cell 패턴], [EVTA 클럭의 엄격한 목표 ns]
+vivado -mode batch -nojournal -log fe.log  -source $X/scripts/incr_impl.tcl -tclargs vta.runs/impl_1/vta_wrapper_opt.dcp <_tcf dir>/f_incr.dcp fe TimingClosure
+vivado -mode batch -nojournal -log fh1.log -source $X/scripts/incr_impl.tcl -tclargs vta.runs/impl_1/vta_wrapper_opt.dcp <_tcf dir>/f_incr.dcp fh1 TimingClosure 'vta_i/gemm_sa_0/*'
+grep '^CHK' s_*.log fe.log fh1.log     # "CHK clk_out1_... WNS" = EVTA 클럭, "clk_out2_..." = GEMM 클럭, "CHK Y219 cells 0 nets 0"
+```
+
+- 표의 증분 줄들은 빌드 dir의 한 번 쓴 스크립트(`incr_fix.tcl`, `incr_fixg.tcl`, `incr_oc.tcl`)로 돌렸다. 그 내용을 `incr_impl.tcl`의 다섯째 / 여섯째 인자로 옮겼고, 옮긴 뒤에는 다시 돌리지 않았다.
+- 같은 checkpoint와 directive로 다시 돌려 같은 여유가 나오는지는 확인하지 않았다(Vivado 2020.1, 기본 thread 8로 돌렸다).
+
+**닫힌 두 배치의 여유 분포** (`scripts/timing_paths.tcl`, §10.6의 명령에 `s_EarlyBlockPlacement.dcp` / `s_ExtraTimingOpt.dcp`).
+
+| 여유가 이 값보다 작은 끝점 수 | `EarlyBlockPlacement`<br>EVTA 클럭 | `EarlyBlockPlacement`<br>GEMM 클럭 | `ExtraTimingOpt`<br>EVTA 클럭 | `ExtraTimingOpt`<br>GEMM 클럭 |
+|---|---|---|---|---|
+| 0 ns (실패) | 0 | 0 | 0 | 0 |
+| 0.010 ns | 0 | 38 | 1 | 21 |
+| 0.030 ns | 0 | 153 | 25 | 109 |
+| 0.050 ns | 1 | 299 | 40 | 291 |
+| 0.100 ns | 110 | 1,240 | 119 | 1,204 |
+
+- `EarlyBlockPlacement` 배치는 EVTA 클럭에서 0.049 ns보다 여유가 작은 끝점이 없다. 가장 긴 경로는 `axi_thin` → 읽기 FIFO의 BRAM(논리 7단, 배선 1.465 ns)이다.
+- GEMM 클럭은 두 배치가 같은 모양이다. 0.01 ns 안에 21 – 38개가 있고 가장 긴 경로는 acc BRAM 둘레의 논리 1 – 3단이다(§10.6과 같은 경로들).
 
 ## 11. fetch도 RTL로 (`FRTL=1`, `_fr`): HLS 블록이 없는 판
 
@@ -829,52 +875,72 @@ sudo sh -c "env BIN=vtahw_..._wc512_tcf_cr_398mhz_g572_bn_k2_o2pkh_grqa_rq.bin h
 
 | 항목 | `_tcf`<br>(HLS compute, fetch) | `_tcf_cr`<br>(398 MHz) | `_tcf_cr_fr` | DPU B4096 | `_cr_fr` / DPU<br>(%) |
 |---|---|---|---|---|---|
-| LUT | 59,354 | 48,473 | 47,856 | 53,540 | 89 |
-| FF | 81,627 | 70,772 | 67,334 | – | – |
+| LUT | 59,354 | 48,473 | 47,731 | 53,540 | 89 |
+| FF | 81,627 | 70,772 | 67,991 | – | – |
 | BRAM36 | 243 | 229.5 | 225.5 | 257 | 88 |
 | DSP | 605 | 593 | 593 | 562 | 106 |
-| fetch의 LUT / FF / BRAM36 | 1,782 / 4,009 / 4 | 같음 | 373 / 558 / 0 | – | – |
-| 여유 (ns), 실패 끝점 | +0.006, 0 | (398 MHz) | 0.000, 0 | – | – |
+| fetch의 LUT | 1,782 | 같음 | 375 | – | – |
+| compute의 LUT | 20,142 | 9,250 | 9,280 | – | – |
+| 여유 (ns)<br>EVTA / GEMM 클럭 | +0.006 / +0.010 | (398 MHz) | +0.049 / 0.000 | – | – |
+| hold 여유 (ns) | – | +0.001 | +0.007 | – | – |
 
-- 전체 LUT는 617개만 줄었다(fetch에서 1,409개가 줄고, 처음부터 한 배치의 후처리가 레지스터 복제 등으로 다른 곳에서 늘렸다).
+- `_tcf_cr_fr` 열은 지금 쓰는 `EarlyBlockPlacement` 배치의 값이다. 같은 netlist의 `ExtraTimingOpt` 배치는 LUT 47,856, FF 67,334, 여유 +0.009 / 0.000 ns다(배치 뒤의 최적화가 달라 LUT가 125개 다르다).
+- 전체 LUT는 `_cr`에서 742개 줄었다(fetch에서 1,407개가 줄고, 처음부터 한 배치의 후처리가 레지스터 복제 등으로 다른 곳에서 늘렸다).
+- 다시 뽑기: `scripts/write_bit.tcl`이 `<out>.utilization.rpt`(전체)와 `<out>.hier_util.rpt`(블록별)를 쓴다. 여유는 `grep '^CHK' s_EarlyBlockPlacement.log`.
 
-**보드 (single EVTA, uint8 입력, 30회, OMP 1).** 같은 실행 파일을 두 bitstream에서 번갈아 쟀다(`frtest.sh`).
+**보드 (single EVTA, uint8 입력, 30회, OMP 1).** 같은 실행 파일을 두 bitstream에서 번갈아 쟀다(`hwtest/bit_compare.sh`). 지금 쓰는 `EarlyBlockPlacement` 배치의 값이다.
 
 | 모델 | `_tcf` (ms) | `_tcf_cr_fr` (ms) | 차이 (%) | fps | conv 출력 dump |
 |---|---|---|---|---|---|
-| Resnet50Tv | 10.101 | 9.979 | −1.2 | 100.2 | 같음 |
-| Resnet18 | 4.123 | 4.074 | −1.2 | 245.5 | 같음 |
-| MobileNetV2Tf | 4.579 | 4.395 | −4.0 | 227.5 | 같음 |
-| Resnet50 | 10.062 | 9.924 | −1.4 | 100.8 | 같음 |
-| MobileNetV2 | 4.478 | 4.392 | −1.9 | 227.7 | 같음 |
-| VGG16 CIFAR-10 | 1.879 | 1.846 | −1.8 | 541.7 | 같음 |
-| DeiT-tiny | 67.095 | 66.766 | −0.5 | 15.0 | 같음 |
-| TF ResNet101 | 18.879 | 18.579 | −1.6 | 53.8 | 같음 |
-| TF ResNet152 | 26.420 | 25.960 | −1.7 | 38.5 | 같음 |
-| TF Inception v1 | 12.249 | 12.022 | −1.9 | 83.2 | 같음 |
-| GoogLeNet | 11.258 | 11.042 | −1.9 | 90.6 | 같음 |
-| torchvision ResNet101 | 17.933 | 17.631 | −1.7 | 56.7 | 같음 |
-| torchvision ResNet152 | 25.899 | 25.516 | −1.5 | 39.2 | 같음 |
-| SqueezeNet 1.1 | 6.791 | 6.674 | −1.7 | 149.8 | 같음 |
-| torchvision VGG16 | 184.582 | 184.003 | −0.3 | 5.4 | 같음 |
+| Resnet50Tv | 10.104 | 9.971 | −1.3 | 100.3 | 같음 |
+| Resnet18 | 4.122 | 4.074 | −1.2 | 245.5 | 같음 |
+| MobileNetV2Tf | 4.486 | 4.395 | −2.0 | 227.5 | 같음 |
+| Resnet50 | 10.061 | 9.924 | −1.4 | 100.8 | 같음 |
+| MobileNetV2 | 4.481 | 4.389 | −2.1 | 227.8 | 같음 |
+| VGG16 CIFAR-10 | 1.878 | 1.846 | −1.7 | 541.7 | 같음 |
+| DeiT-tiny | 67.052 | 66.852 | −0.3 | 15.0 | 같음 |
+| TF ResNet101 | 18.856 | 18.573 | −1.5 | 53.8 | 같음 |
+| TF ResNet152 | 26.401 | 25.957 | −1.7 | 38.5 | 같음 |
+| TF Inception v1 | 12.235 | 12.028 | −1.7 | 83.1 | 같음 |
+| GoogLeNet | 11.258 | 11.065 | −1.7 | 90.4 | 같음 |
+| torchvision ResNet101 | 17.920 | 17.660 | −1.5 | 56.6 | 같음 |
+| torchvision ResNet152 | 25.866 | 25.424 | −1.7 | 39.3 | 같음 |
+| SqueezeNet 1.1 | 6.789 | 6.677 | −1.6 | 149.8 | 같음 |
+| torchvision VGG16 | 184.318 | 183.976 | −0.2 | 5.4 | 같음 |
 
-- 15개 모두 rc 0, 분류와 신뢰도가 같고 `EVTA_DUMP_CONV` 파일 전체의 md5가 같다. 정확도는 `_tcf`의 값 그대로다.
-- 같은 클럭에서 0.3 – 4.0 % 짧다. RTL compute가 명령 사이에 쓰는 clock 수가 HLS보다 적어서다(§10.2).
-- Resnet50Tv 9.979 ms = 100.2 fps = 819 GOPS(8.178 GOP × fps) = DPU S(79.92 fps)의 125 %.
+- 15개 모두 rc 0, 분류와 신뢰도가 같고 `EVTA_DUMP_CONV` 파일 전체의 md5가 같다. 정확도는 `_tcf`의 값 그대로다(Resnet50Tv float 76.15 → int8 75.29 %).
+- **Resnet50Tv 줄:** 비교 실행의 값은 10.041 ms였다. 끝난 뒤 이 판을 싣고 30회를 세 번 더 재니 9.975 / 9.971 / 9.968 ms여서 가운데 값을 적었다. `ExtraTimingOpt` 배치에서 잰 값도 9.979 ms였다. 다른 14개 모델은 두 배치의 값이 0.4 % 안에서 같다(같은 netlist, 같은 클럭이므로 같아야 한다).
+- 같은 클럭에서 0.2 – 2.1 % 짧다. RTL compute가 명령 사이에 쓰는 clock 수가 HLS보다 적어서다(§10.2).
+- Resnet50Tv 9.971 ms = 100.3 fps = 820 GOPS(8.178 GOP × fps) = DPU S(79.92 fps)의 125 %.
 
-**만드는 법.**
+**만드는 법과 확인하는 법.**
 
 ```bash
-# 1) 합성 + opt_design (vivado2020-build 안, 약 20분; HLS 단계 없음)
+X=<tree>/vta-hw-zcu102-systolic/hardware/xilinx
+# 1) 합성 + opt_design (vivado2020-build 안, $X에서, 약 20분; HLS 단계 없음, exit 2로 끝나는 것이 정상)
 export VTA_IMPL_TO_STEP=opt_design
 make bin SYSTOLIC=1 ALUMUL=1 DWU=1 RQACC=1 GEMM=2clka FREQ=403 GFREQ=580 ACCLAT=9 G2ABN=1 DMA=2 LOAD2P=1 INP2P=1 STALT=2 \
     STRES=1 SPOOL=1 K2=1 O2=1 PK=1 GRQA=1 OPG=1 BFOLD=1 WCUT=1 THINC=2 CRTL=1 FRTL=1 IMPL_STRATEGY=Performance_ExtraTimingOpt
-# 2) 처음부터 배치 배선 (약 1시간; 여러 directive를 동시에 돌려 닫힌 것을 고른다)
-vivado -mode batch -source scripts/impl_var.tcl -tclargs <_cr_fr dir>/vta.runs/impl_1/vta_wrapper_opt.dcp s_ExtraTimingOpt ExtraTimingOpt
-# 3) bitstream (<_cr_fr dir>/wb.tcl: open_checkpoint + write_bitstream), .bin으로
-python3 vtabundles_xcmpl/hwtest/bit2bin.py fr_403.bit vtahw_..._wc512_tcf_cr_fr_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin
+D=<tree>/vta-hw-zcu102-systolic/build/hardware/xilinx/vivado/zcu102_..._wc512_tcf_cr_fr_403mhz_g580_bn_k2_o2pkh_grqa
+# 2) 처음부터 배치 배선 (host에서, 약 1시간; 닫힌 둘만 돌릴 때)
+$X/scripts/place_variants.sh $D EarlyBlockPlacement ExtraTimingOpt
+grep '^CHK' $D/s_EarlyBlockPlacement.log        # clk_out1 WNS 0.049, clk_out2 WNS 0.000, Y219 cells 0 nets 0
+# 3) bitstream과 자원 보고서 (vivado2020-build 안, $D에서), .bin으로
+vivado -mode batch -nojournal -log wb.log -source $X/scripts/write_bit.tcl -tclargs s_EarlyBlockPlacement.dcp ebp_403
+python3 <tree>/vtabundles_xcmpl/hwtest/bit2bin.py ebp_403.bit vtahw_zcu102_..._wc512_tcf_cr_fr_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin
+md5sum vtahw_zcu102_..._cr_fr_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin      # 41d7fc3a... (지금 쓰는 파일)
+# 4) 보드: /lib/firmware에 복사한 뒤, vtabundles_xcmpl에서 (15개 모델 × 두 bitstream, 약 25분)
+sudo hwtest/bit_compare.sh vtahw_zcu102_..._wc512_tcf_cr_fr_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin \
+                           vtahw_zcu102_..._wc512_tcf_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin 30
+# 5) 한 모델만 다시 (기본 bitstream = 이 판)
+sudo sh -c "hw/script/run_prof.sh -s _pcsys -n 30 Resnet50TvTest"; grep THROUGHPUT hw/Resnet50TvTest/pcsys.log | tail -1
+# RTL 시험 (host)
+$X/rtl/tb/run_fetch.sh 1 2 3 4 5
 ```
 
-**single `SYS_BIN`을 이 판으로 바꿨다**(`run_all.sh`, `collect_hw_bundles.py`). 실행 파일은 `_wc512` / `_tcf`의 것 그대로다. 보드 보관 dir: `bit/evta_single_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_wc512_tcf_cr_fr_k2_bn_o2pkh_grqa_403MHz_g580_261219/`.
+- `bit_compare.sh`의 출력은 모델마다 한 줄이다: `<모델> | new exit=0 <ms> top-1 <n> | ref exit=0 <ms> top-1 <n> | dump new <md5> n=<파일 수> ref <md5> n=<파일 수>`. 끝에 기준 bitstream을 다시 싣는다.
+- 파일 이름의 `...`은 `1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp`다(전체 이름: [evta_hw_versions.md](evta_hw_versions.md)).
+
+**single `SYS_BIN`을 이 판으로 바꿨다**(`run_all.sh`, `collect_hw_bundles.py`). 실행 파일은 `_wc512` / `_tcf`의 것 그대로다. 보드의 `/lib/firmware`와 보관 dir의 파일은 `EarlyBlockPlacement` 배치(md5 `41d7fc3a`)다. 오전의 `ExtraTimingOpt` 배치(md5 `9c2bfc1f`, 같은 파일 이름)는 host 빌드 dir의 `arch_eto/`에 있다. 보드 보관 dir: `bit/evta_single_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_wc512_tcf_cr_fr_k2_bn_o2pkh_grqa_403MHz_g580_261219/`.
 
 **남은 것.** DSP 593개(DPU 562개보다 31개 많음: compute의 MUL 32개가 후보). GEMM 클럭 580 MHz가 끝이라 클럭으로 더 얻을 것은 없다.

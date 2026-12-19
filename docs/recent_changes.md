@@ -25,6 +25,14 @@
 
 ---
 
+### 2026-12-19 ubuntu2 — `_wc512_tcf_cr_fr`의 `.bin`을 같은 이름의 다른 배치로 바꿈(md5 `41d7fc3a`), 배치 / 분석 / 보드 비교 스크립트
+- **바뀐 것:**
+  - 보드 `/lib/firmware`와 보관 dir의 `..._wc512_tcf_cr_fr_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin`이 placer `EarlyBlockPlacement` 배치(md5 `41d7fc3a`, EVTA 클럭 여유 +0.049 ns, LUT 47,731)다. 오전의 파일(md5 `9c2bfc1f`, `ExtraTimingOpt` 배치, 여유 +0.009 ns)과 소스 / 출력 byte / 시간이 같다.
+  - 새 스크립트: `vta-hw-zcu102-systolic/hardware/xilinx/scripts/place_variants.sh`(placer directive 여럿을 동시에), `timing_paths.tcl`(여유 분포와 가장 긴 경로), `write_bit.tcl`, `incr_impl.tcl`의 인자 둘(고정할 cell 패턴, 엄격한 목표), `vtabundles_xcmpl/hwtest/bit_compare.sh`(보드에서 두 bitstream을 15개 모델로 비교).
+  - 보드 `/lib/firmware`의 398 MHz `_cr` 시험판 `.bin`은 지웠다.
+- **다른 쪽이 할 일:** `pull`만. 이 `.bin`을 따로 복사해 둔 곳이 있으면 md5를 본다(`41d7fc3a`가 지금 것).
+- 자세히: [evta_resource_shrink.md](evta_resource_shrink.md) §10.7, §11, 코드 리뷰 [evta_resource_shrink_code_review.md](evta_resource_shrink_code_review.md).
+
 ### 2026-12-19 ubuntu2 — single 기본 판을 `_wc512_tcf_cr_fr`로(`CRTL=1 FRTL=1`: compute와 fetch를 RTL로): LUT 59,354 → 47,856, 실행 파일 그대로
 - **바뀐 것:**
   - 하드웨어(`vta-hw-zcu102-systolic`): `make ... CRTL=1`은 HLS compute 대신 `rtl/compute_rtl.v` + `alu_lane.v`를, `FRTL=1`은 HLS fetch 대신 `rtl/fetch_rtl.v`를 넣는다(`vivado.tcl`, `Makefile`). 둘 다 `THINC`가 필요하다. `CRTL=1 FRTL=1 DMA=2`이면 HLS 단계 없이 빌드된다. 두 옵션이 0(기본)인 회로는 전과 같다.

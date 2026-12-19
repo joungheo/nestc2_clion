@@ -56,8 +56,9 @@ BIN=${BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_380mhz.bin}
 #### clocks, same bytes, same times (+-0.2 %). The executables of _wc512 run on it as they are.
 #SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_wc512_tcf_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin}
 #### JO changed (2026-12-19, docs/evta_resource_shrink.md 10-11): _tcf + compute and fetch in RTL (CRTL=1 FRTL=1, "_cr_fr": no HLS
-#### block left): LUT 59,354 -> 47,856 (below DPU B4096's 53,540), BRAM36 243 -> 225.5, same clocks, same bytes. The executables of
-#### _tcf / _wc512 run on it as they are.
+#### block left): LUT 59,354 -> 47,731 (below DPU B4096's 53,540), BRAM36 243 -> 225.5, same clocks, same bytes. The executables of
+#### _tcf / _wc512 run on it as they are. The file is the placer EarlyBlockPlacement run (md5 41d7fc3a; until 12-19 noon the
+#### ExtraTimingOpt run of the same netlist, md5 9c2bfc1f, LUT 47,856).
 SYS_BIN=${SYS_BIN:-vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9_opg_bf_dma2_w2i_st03j_sr_sp_wc512_tcf_cr_fr_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin}
 export OMP_NUM_THREADS=${OMP_NUM_THREADS:-1}
 #### JO added (2026-11-10): -t <threads> = OMP_NUM_THREADS; other options (-s ...) belong to run_prof.sh; a Dir that is not a

@@ -148,6 +148,10 @@ ALU는 pool MAX만 남아 EVTA 23.05 ms, 추론 25.49 ms다(그림 15, §7.17).
 - **기본 bitstream(12-05):** single `SYS_BIN`은 `_alux3` 400 MHz 그대로다(DeiT에 ALU 확장이 필요). CNN만 볼 때 빠른 판은 p2c2(EVTA 1개 1장 최단)와
   2-clock B. multi4 기본은 `_amul_dw_dma2` 396 MHz. 판마다의 시간: [evta_perf_latest.md](evta_perf_latest.md) §0.
 
+- **12-17 ~ 12-19 자원을 DPU B4096 아래로(EVTA 1개):** weight 버퍼 절반(`_wc512`), SmartConnect 대신 얇은 연결(`_tcf`), compute와 fetch를 RTL로(`_cr_fr`, HLS 블록 없음).
+  LUT 69,694 → 47,731, BRAM36 303 → 225.5, DSP 605 → 593(DPU 53,540 / 257 / 562), 클럭 403 / 580 MHz 그대로, Resnet50Tv 9.88 → 9.97 ms(DPU S의 125 %).
+  → [evta_resource_shrink.md](evta_resource_shrink.md), [evta_resource_shrink_code_review.md](evta_resource_shrink_code_review.md), [resnet50_optimization.md](resnet50_optimization.md) §5.37–5.39
+
 ## 7. 운영 중 생긴 일
 
 - **PC 갑작스런 꺼짐:** 10-25, 10-28, 11-02 세 번 모두 Vivado가 모든 코어를 쓰던 중에 로그 없이 꺼졌다(MCE, OOM, thermal 로그 없음).

@@ -17,9 +17,11 @@
 // an acc LOAD's zero entries (512 bit) on port A; an acc LOAD's data on port B, one 128-bit AXI beat = four lanes per write
 // (the write the bridge's narrow B path, gemm_2clka BN, was made for). The data of a read presented in cycle c is on
 // acc_b_dout in cycle c + LH.
-// ALU order: a step's write is presented LH + 5 cycles (MUL: + 7) after its dst read, so a step must not read an entry written
-// by the 16 steps before it (the "17-step rule" of the ALU extension holds; vtalib's programs write each dst once).
-// With SHARE = 1 an SHR instruction must have rq_shift 0 (alu_lane.v).
+// ALU order: a step's write is presented LH + 5 cycles (MUL: + 7) after its dst read.
+//#### JO changed (2026-12-19): the first version asked the program not to read an entry written by the 16 steps before; now a
+//#### slot that would do so is held until the write is out (m4 / stall4 below), so any program is right. The window of 16
+//#### slots is for LH = 9 (LH + LL + 2 = 16): widen hz3 / m4 if LH grows.
+// With SHARE = 1 an SHR instruction must have rq_shift 0 (alu_lane.v); the block design uses SHARE = 0 (compute_rtl_bd.v).
 // AXI reads: INCR bursts of at most 16 beats that do not cross 4 KB (what rtl/axi_thin.v was written for).
 `timescale 1ns / 1ps
 
