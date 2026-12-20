@@ -25,6 +25,16 @@
 
 ---
 
+
+
+### 2026-12-20 23:40 ubuntu2 — residual 덧셈 반올림 보정 `-vta-res-round-comp`: ResNet50 / 101 / 152 정확도 +0.3 – 0.8 %p
+- **바뀐 것**: `VTASave.cpp` `convRoundHalf`에 model-compiler 옵션 `-vta-res-round-comp`(기본 꺼짐)를 넣었고, `gen_calib_bundle.sh`가 `Resnet50TvTest`(tvzoo 모델 포함)에 넣는다. bias 값만 바뀐다(시간 같음). ImageNet val: ResNet50 75.29 → 75.56, ResNet101 74.19 → 75.02, ResNet152 74.35 → 75.01 %. [evta_accuracy.md](evta_accuracy.md) §9.
+- **다른 쪽이 할 일**: model-compiler를 다시 빌드하고 `Resnet50TvTest`, `TfResnet101Test`, `TfResnet152Test` bundle을 다시 만든다(§9.3). 보드의 `hw/` 세 Dir은 새 `resnet50.weights.bin`으로 바꿔 두었다(Resnet50Tv는 실행 파일이 그대로, weight만 다름). multi4 bundle(`MultiEVTAResnet50TvTest`)은 그대로다.
+
+### 2026-12-20 19:30 ubuntu2 — TfResnet152Test의 calibration 목록이 바뀜 (정확도 52 → 74 %)
+- **바뀐 것**: TF-slim ResNet152의 int8 정확도가 52.16 %였다(ImageNet val 50,000장). calibration 그림 15장에서 block3의 값이 튀는 것이 원인이라, 그 그림을 뺀 목록 `vtabundles_xcmpl/imagenet_eval/calib_imagenetv2_200_tf152.txt`(185장)로 bundle을 다시 만들었다: 74.35 %, 26.31 ms. 새 스크립트 `imagenet_eval/calib_trim.py`, `layer_cmp.py`, `prep_imagenet_val.py vgg`. [evta_model_zoo.md](evta_model_zoo.md) §6.
+- **다른 쪽이 할 일**: `TfResnet152Test` bundle을 쓰면 다시 만든다(§6.3의 `gen_tvzoo_bundle.sh gen TfResnet152Test <그 목록>`, collect, 빌드). 보드의 `hw/TfResnet152Test/`는 새 실행 파일(`_pcsysQ8`)과 weight로 바꿔 두었다. `TfResnet101Test`와 다른 Dir은 그대로다.
+
 ### 2026-12-19 ubuntu2 — `_wc512_tcf_cr_fr`의 `.bin`을 같은 이름의 다른 배치로 바꿈(md5 `41d7fc3a`), 배치 / 분석 / 보드 비교 스크립트
 - **바뀐 것:**
   - 보드 `/lib/firmware`와 보관 dir의 `..._wc512_tcf_cr_fr_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin`이 placer `EarlyBlockPlacement` 배치(md5 `41d7fc3a`, EVTA 클럭 여유 +0.049 ns, LUT 47,731)다. 오전의 파일(md5 `9c2bfc1f`, `ExtraTimingOpt` 배치, 여유 +0.009 ns)과 소스 / 출력 byte / 시간이 같다.

@@ -188,3 +188,62 @@ Debug2_remote/glow/bin/image-classifier <PNGs> -m=<model.onnx> -model-input-name
 
 - `<image 옵션>`은 `gen_calib_bundle.sh`의 `PF`(Dir마다 layout, 값 범위, 채널 순서)다.
 - 시간은 `sudo hw/script/run_prof.sh -s _pcsystimed -n 25 <Dir>`로 잰다([evta_user_manual.md](evta_user_manual.md)).
+
+## 9. residual 덧셈의 반올림 치우침 (2026-12-20)
+
+**구성.** ZCU102, single 기본 bitstream `_cr_fr`, ImageNet val 50,000장(4코어), float은 PC의 onnxruntime. 양자화는 그대로다(2의 거듭제곱 scale, KL + pow2 MSE, calibration 200장; ResNet152는 185장).
+
+| 모델 | float<br>(%) | int8, 전<br>(%) | int8, 보정<br>(%) | 손실 전 → 뒤<br>(%p) | DPU 손실<br>(%p) | 1장 전 → 뒤<br>(ms) |
+|---|---|---|---|---|---|---|
+| ResNet50 (torchvision) | 76.15 | 75.29 | **75.56** | −0.86 → **−0.59** | −0.1 | 9.97 → 9.97 |
+| ResNet101 (TF-slim) | 76.45 | 74.19 | **75.02** | −2.26 → **−1.43** | −0.8 | 18.58 → 18.57 |
+| ResNet152 (TF-slim) | 76.78 | 74.35 | **75.01** | −2.43 → **−1.77** | −2.18 | 26.31 → 26.31 |
+
+- 바뀌는 것은 bias 값뿐이다(weight 파일). 코드, 하드웨어, EVTA가 하는 일은 같아 시간이 같다.
+- model-compiler `-vta-res-round-comp`(기본 꺼짐). `gen_calib_bundle.sh`가 `Resnet50TvTest`(`gen_tvzoo_bundle.sh`의 모델 포함)에 넣는다. `Resnet18Test`, `Resnet50Test`는 재지 않아 그대로 두었다.
+
+### 9.1 원인
+
+- **residual 덧셈은 반올림을 두 번 한다.** 합쳐진 conv가 먼저 자기 shift에서 반올림해 int8 `v`를 만든다(`-vta-round-shift`, bias에 2^(shift−1)). 그다음 epilogue가 `(v << b) + (t << c)`를 k비트 내리며 다시 반올림한다(round 2: 0에서 먼 쪽으로).
+- **두 번째 반올림이 한쪽으로 치우친다.** 합은 소수 자리가 k비트뿐이다. k = 1이면 절반이 정확히 0.5이고 늘 올라간다. 음수 쪽은 반대로 내려가 대칭이지만, 뒤의 relu가 음수를 잘라 양수 쪽만 남는다. 양수 값은 평균해서 합의 반 단계만큼 커진다(k = 1이면 출력 단계의 +0.25).
+- **블록마다 생기고 residual 줄기를 따라 쌓인다.** k ≥ 1인 블록: ResNet50 16개 중 11개, ResNet101 33개 중 20개, ResNet152 50개 중 41개.
+- **보드에서 보인 것:** 그림 1장의 EVTA 출력을 PC 흉내(값마다 한 번 반올림)와 견주면 블록 출력만 평균 +0.1 – +0.4 단계 높다(`layer_cmp.py`로 scale을 얻고 층별로 견줌).
+
+**PC 흉내로 가른 것** (`res_round_emu.py`, torchvision ResNet50, val 앞 20,000장)
+
+| 방식 | top-1<br>(%) | float 대비<br>(%p) | 보드 실측<br>(%) |
+|---|---|---|---|
+| float | 76.20 | – | – |
+| 값마다 한 번 반올림, 덧셈은 float (`plain`) | 75.76 | −0.44 | – |
+| bundle의 덧셈 그대로 (`board`) | 75.37 | −0.83 | 75.33 |
+| 보정 (`comp`) | 75.73 | −0.47 | 75.73 |
+| 덧셈의 반올림만 짝수 쪽으로 (`even`) | 75.80 | −0.40 | – |
+
+- weight만 int8로 바꾸면 float과 같다(앞 5,000장 76.68 → 76.68 %). weight는 원인이 아니다.
+- 보정은 "한 번 반올림"과 같은 값이 된다. 치우침은 다 없어졌다.
+- **남은 −0.44 %p는 activation의 scale 자체에서 온다.** scale을 모두 2배 / 절반으로 하면 더 나쁘다(앞 5,000장: 76.46 → 76.26 / 74.94 %). 층마다 다르게 고르는 방법이 다음 일이다.
+
+### 9.2 고친 것
+
+- `VTASave.cpp` `convRoundHalf`: relu가 있는 residual 융합에서 덧셈 뒤의 shift가 k ≥ 1이면, 합쳐진 conv의 반올림 항을 2^(shift−1) − 2^(shift−1−b)로 쓴다(합의 반 단계만큼 덜 넣는다).
+- b = 0이면 conv는 버림이 되고, 두 shift를 합치면 conv의 정확한 값을 한 번 반올림한 것과 같다: floor((floor(y) + 2^(k−1)) / 2^k) = floor(y / 2^k + 1/2).
+- relu가 없는 덧셈(MobileNetV2)은 round 2가 대칭이라 그대로 둔다.
+- EVTA와 CPU 기준 계산(`EVTA_RES_CHECK`, `EVTA_EPI_CHECK`)은 여전히 같다(둘 다 같은 bias를 쓴다). Glow Interpreter의 int8 결과와는 달라진다.
+
+### 9.3 다시 하는 법
+
+```bash
+# nestc-build 안, vtabundles_xcmpl/: bundle (옵션은 gen_calib_bundle.sh가 넣는다; 빼려면 스크립트의 MC에서 지운다)
+./gen_calib_bundle.sh Resnet50TvTest ../vta/bundles/Resnet50TvTest/calib/resnet50_tv_calib_n200_b2048.yaml.gz
+OUT=<dir with resnet50.onnx> ./gen_calib_bundle.sh Resnet50TvTest ../Debug2_remote/vta/bundles/TfResnet101Test/resnet50_tv_calib_n.yaml   # TfResnet152Test도 같다
+./collect_hw_bundles.py Resnet50TvTest TfResnet101Test TfResnet152Test; (cd build_pcsysQ8 && make -j12 vtaTfResnet101Bundle vtaTfResnet152Bundle)
+# 보드 (vtabundles_xcmpl/; resnet50.weights.bin과 실행 파일을 hw/<Dir>/에 복사한 뒤)
+sudo /bin/sh -c "imagenet_eval/eval_board.sh hw/Resnet50TvTest/vtaTvResnet50Bundle_pcsys r50_comp 50000"
+sudo /bin/sh -c "imagenet_eval/eval_board.sh hw/TfResnet101Test/vtaTfResnet101Bundle_pcsysQ8 tf101_comp 50000"
+sudo /bin/sh -c "imagenet_eval/eval_board.sh hw/TfResnet152Test/vtaTfResnet152Bundle_pcsysQ8 tf152_comp 50000"
+sudo sh -c "hw/script/run_prof.sh -s _pcsysWC -n 30 Resnet50TvTest"; grep THROUGHPUT hw/Resnet50TvTest/pcsysWC.log | tail -1
+# PC: 층별 비교와 흉내 (보드에서 그림 1장의 EVTA_DUMP_CONV dump를 가져온 뒤)
+P=~/.venvs/onnxeval/bin/python; B=Debug2_remote/vta/bundles/Resnet50TvTest
+$P vtabundles_xcmpl/imagenet_eval/layer_cmp.py $B/resnet50.onnx <png> <dump dir> > lc.txt
+$P vtabundles_xcmpl/imagenet_eval/res_round_emu.py $B/resnet50.onnx $B/resnet50.cpp lc.txt ~/data/imagenet_val_tv224 20000 float plain board comp even
+```

@@ -686,6 +686,7 @@ python3 vtabundles_xcmpl/fold_onnx.py deit_tiny.onnx deit_fold.onnx 1,3,224,224
 | **양자화 / 반올림** | | |
 | `-vta-pow2-ratio` | int8 conv / fc / matmul의 출력 scale을 올려 in × w / out을 2의 거듭제곱으로(`-quantization-schema=symmetric`에서) | deit §6.6 |
 | `-vta-round-shift` (**꺼짐**) | EVTA conv 출력 shift를 반올림(bias에 2^(shift−1)). 켜면 모든 EVTA conv 출력이 바뀐다. MobileNetV2, DeiT만 켬 | §7.20 |
+| `-vta-res-round-comp` (**꺼짐**, `gen_calib_bundle.sh`가 `Resnet50TvTest`에 켬) | relu가 있는 residual 융합에서 덧셈의 반올림 치우침(합의 반 단계)을 conv의 반올림 항에서 뺀다. bias 값만 바뀐다. ResNet50 / 101 / 152 top-1 +0.3 – 0.8 %p | [evta_accuracy.md](evta_accuracy.md) §9 |
 | `-enable-channelwise-depthwise` (꺼짐, quantizer) | depthwise conv만 채널별 scale로 양자화 | §7.20 |
 | **multi-EVTA** | | |
 | `-index-multi-evta=<mask>` | bundle을 EVTA 하나에 고정(1, 2, 4, 8 → EVTA 0..3) | README |
@@ -1073,7 +1074,10 @@ tail -1 imagenet_eval/result/base.log      # 마지막 EVAL 줄에 top-1
 |---|---|---|
 | 이미지 준비 (10,000장 → 224 × 224 PNG, `list.txt`) | PC | `prep_imagenetv2.py <imagenetv2-matched-frequency-format-val> <out>`. 보드 `~xilinx/JO/imagenetv2_png224`로 복사 |
 | bundle top-1 | 보드 | `sudo /bin/sh -c "imagenet_eval/eval_board.sh <exe> <name> [n]"`. 예: `hw/DeiTTest/vtaDeiTBundle_sys base 10000`. 결과 `imagenet_eval/result/<name>.log`. 이미지는 실행 파일 Dir의 셋(`imagenet_eval/eval_sets.txt`; `PNG=<dir>`가 우선), `n` 기본은 셋 전체 |
-| ImageNet val 준비 (DPU 비교, 50,000장) | PC | HF `ILSVRC/imagenet-1k`의 `data/val_images.tar.gz`(로그인과 약관 동의 필요: `~/.venvs/onnxeval/bin/hf auth login`)를 풀고 `prep_imagenet_val.py <tv\|tf> <JPEG dir> <out>` (`tv` torchvision 전처리 → 보드 `~xilinx/JO/imagenet_val_tv224`, `tf` TF-slim 전처리 → `~xilinx/JO/imagenet_val_tf224`) |
+| ImageNet val 준비 (DPU 비교, 50,000장) | PC | HF `ILSVRC/imagenet-1k`의 `data/val_images.tar.gz`(로그인과 약관 동의 필요: `~/.venvs/onnxeval/bin/hf auth login`)를 풀고 `prep_imagenet_val.py <tv\|tf\|vgg> <JPEG dir> <out>` (`tv` torchvision 전처리 → 보드 `~xilinx/JO/imagenet_val_tv224`, `tf` TF-slim inception 전처리 → `~xilinx/JO/imagenet_val_tf224`, `vgg` TF-slim vgg 전처리(ResNet v1, 2026-12-20) → `~xilinx/JO/imagenet_val_vgg224`, [evta_model_zoo.md](evta_model_zoo.md) §6) |
+| 튀는 calibration 그림 빼기 | PC | `imagenet_eval/calib_trim.py <model.onnx> <image list> <image dir> <out list> [factor] [share]` ([evta_model_zoo.md](evta_model_zoo.md) §6.2) |
+| 층별 float / int8 비교 | PC | `imagenet_eval/layer_cmp.py <model.onnx> <png> <dump dir>`: 보드의 `EVTA_DUMP_CONV` dump와 float ONNX의 상관계수, 맞는 scale, 쓰는 단계 수 |
+| residual 덧셈 반올림 흉내 | PC | `imagenet_eval/res_round_emu.py <model.onnx> <bundle.cpp> <layer_cmp 출력> <png dir> <n> <방식 ...>` (방식: float, plain, board, comp, even; [evta_accuracy.md](evta_accuracy.md) §9) |
 | float 기준 | PC | `float_ref.py <model.onnx> <png dir> [n] [out]` (DeiT), `float_ref_cnn.py <resnet18\|resnet50\|vgg16\|mobilenetv2\|deit> <model.onnx> <png dir> [n] [out]` (bundle main과 같은 입력; venv `~/.venvs/onnxeval`) |
 | CIFAR-10 준비 (VGG16) | PC | `prep_cifar10.py <cifar-10-python.tar.gz> <out>`. 보드 `~xilinx/JO/cifar10_png`로 복사 (`Vgg16Cifar10Test`의 셋이라 `PNG=`는 필요 없다) |
 | int8 흉내 (보드 없이 양자화 시도) | PC | `fakequant.py <model.onnx> <png dir> [--n 9000] [--pow2] [--ln-float] [--gelu-float] [--softmax-float] [--skip s]` |

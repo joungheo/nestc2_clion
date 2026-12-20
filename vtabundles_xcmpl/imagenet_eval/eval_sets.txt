@@ -16,3 +16,6 @@ TvResnet152Test      /home/xilinx/JO/imagenet_val_tv224    prep_imagenet_val.py 
 TvVgg16Test          /home/xilinx/JO/imagenet_val_tv224    prep_imagenet_val.py tv
 TvSqueezenet11Test   /home/xilinx/JO/imagenet_val_tv224    prep_imagenet_val.py tv
 TvGooglenetTest      /home/xilinx/JO/imagenet_val_tv224    prep_imagenet_val.py tv
+#### JO added (2026-12-20): TF-slim ResNet v1 (DPU tf_resnetv1_101 / 152's float models): ImageNet val, TF-slim vgg preprocessing
+TfResnet101Test      /home/xilinx/JO/imagenet_val_vgg224   prep_imagenet_val.py vgg (ILSVRC2012 val, 50,000; TF-slim vgg preprocessing)
+TfResnet152Test      /home/xilinx/JO/imagenet_val_vgg224   prep_imagenet_val.py vgg

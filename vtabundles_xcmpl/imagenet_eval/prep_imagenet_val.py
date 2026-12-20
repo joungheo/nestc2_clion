@@ -4,6 +4,9 @@
 #### DPU numbers (the bundle mains only scale the bytes: multi_model.h MODEL_RANGE_*):
 ####   tv: torchvision (Resnet50TvTest): resize the short side to 256 (PIL bilinear, antialiased, as transforms.Resize), centre
 ####       crop 224 (transforms.CenterCrop rounding)
+####   vgg: TF-slim vgg_preprocessing for eval (TfResnet101Test / TfResnet152Test, JO added 2026-12-20): the short side to 256
+####       keeping the aspect (new size = rint(size * 256 / short), tf.image.resize_bilinear, TF 1 legacy, no antialiasing),
+####       central crop 224 (offset (size - 224) // 2). The mean subtraction is inside the ONNX (export_tfslim_model.py)
 ####   tf: TF-slim inception_preprocessing for eval (MobileNetV2TfTest / MobileNetV2ValTest): tf.image.central_crop(0.875) (offset
 ####       h // 16, w // 16), then tf.image.resize_bilinear to 224 x 224 (TF 1 legacy: src = dst * in / out, no antialiasing)
 #### Input: the HF ILSVRC/imagenet-1k validation parquet files (data/validation-*.parquet, columns image {bytes, path} and label =
@@ -14,14 +17,14 @@
 #### torchvision / TF-slim - 1 / ImageNetV2's folders).
 #### Writes <out>/<class>/<name>.png and <out>/list.txt ("<path relative to out> <class>", classes interleaved as prep_imagenetv2.py
 #### so that any prefix covers all classes).
-#### usage: prep_imagenet_val.py <tv|tf> <dir with the val parquet files or JPEGs, searched recursively> <out dir>
+#### usage: prep_imagenet_val.py <tv|tf|vgg> <dir with the val parquet files or JPEGs, searched recursively> <out dir>
 import io, os, re, sys
 from multiprocessing import Pool
 import numpy as np
 from PIL import Image
 
 MODE, SRC, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
-assert MODE in ('tv', 'tf')
+assert MODE in ('tv', 'tf', 'vgg')  #### JO changed (2026-12-20): was ('tv', 'tf')
 SYN = re.compile(r'(n\d{8})')
 
 
@@ -52,6 +55,15 @@ def one(job):
             im = im.resize((nw, nh), Image.BILINEAR)
             t, l = int(round((nh - 224) / 2.0)), int(round((nw - 224) / 2.0))
             im = im.crop((l, t, l + 224, t + 224))
+        #### JO added (2026-12-20): TF-slim vgg_preprocessing (resnet_v1_*, vgg_*)
+        elif MODE == 'vgg':
+            a = np.asarray(im, dtype=np.float32)
+            sc = 256.0 / min(h, w)
+            nh, nw = int(np.rint(h * sc)), int(np.rint(w * sc))
+            a = tf_resize_bilinear(a, nh, nw)
+            oy, ox = (nh - 224) // 2, (nw - 224) // 2
+            a = a[oy:oy + 224, ox:ox + 224]
+            im = Image.fromarray(np.clip(np.rint(a), 0, 255).astype(np.uint8))
         else:
             a = np.asarray(im, dtype=np.float32)
             oy, ox = h // 16, w // 16

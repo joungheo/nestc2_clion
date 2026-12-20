@@ -21,6 +21,7 @@ BUDGET = 95            # display columns of 9 pt text across the A4 text width (
 
 
 def dw(text):
+    text = text.replace('QQRSQQ', '').replace('QQRCQQ', '')   #### JO added (2026-12-20)
     t = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', text).replace('**', '').replace('`', '')
     return sum(2 if unicodedata.east_asian_width(c) in 'WF' else 1 for c in t)
 
@@ -81,6 +82,66 @@ def fix_tables(md):
     return '\n'.join(out)
 
 
+#### JO added (2026-12-20): HTML tables (written in the md for merged cells: <td rowspan="n">) -> pipe tables with
+#### markers, and the markers -> Word vertical merges after pandoc (pandoc 2.5 knows no rowspan and drops raw HTML tables).
+#### A merged cell starts with QQRSQQ, the cells it covers hold QQRCQQ; merged cells are centred.
+def html_tables(md):
+    def conv(m):
+        rows = re.findall(r'<tr>(.*?)</tr>', m.group(0), re.S)
+        grid, hold = [], {}   # hold: column -> rows still covered
+        for r in rows:
+            cells = re.findall(r'<(t[hd])([^>]*)>(.*?)</t[hd]>', r, re.S)
+            line, k, ci = [], 0, 0
+            while ci < len(cells) or hold.get(k, 0) > 0:
+                if hold.get(k, 0) > 0:
+                    hold[k] -= 1; line.append('QQRCQQ'); k += 1; continue
+                _, attr, txt = cells[ci]; ci += 1
+                txt = re.sub(r'</?b>', '**', txt.strip())
+                txt = re.sub(r'</?code>', '`', txt).replace('|', '\\|')
+                # ** must hug the text: bold each <br> part on its own
+                txt = re.sub(r'\*\*(.*?)\*\*', lambda b: '<br>'.join('**' + x + '**' if x else '' for x in b.group(1).split('<br>')), txt)
+                rs = re.search(r'rowspan="(\d+)"', attr)
+                if rs and int(rs.group(1)) > 1:
+                    hold[k] = int(rs.group(1)) - 1; txt = 'QQRSQQ' + txt
+                line.append(txt); k += 1
+            grid.append(line)
+        n = max(len(g) for g in grid)
+        out = ['| ' + ' | '.join(g + [''] * (n - len(g))) + ' |' for g in grid]
+        out.insert(1, '|' + '---|' * n)
+        return '\n'.join(out)
+    return re.sub(r'<table>.*?</table>', conv, md, flags=re.S)
+
+
+def merge_cells(docx):
+    import zipfile, shutil
+    zin = zipfile.ZipFile(docx); items = [(i, zin.read(i.filename)) for i in zin.infolist()]; zin.close()
+    def cell(m):
+        c = m.group(0)
+        if 'QQRSQQ' in c:
+            pr = '<w:vMerge w:val="restart"/><w:vAlign w:val="center"/>'
+        elif 'QQRCQQ' in c:
+            pr = '<w:vMerge/>'
+        else:
+            return c
+        c = c.replace('QQRSQQ', '').replace('QQRCQQ', '')
+        c = c.replace('<w:jc w:val="left" />', '<w:jc w:val="center" />')   # merged cells centred horizontally too
+        if '</w:tcPr>' in c:
+            return c.replace('</w:tcPr>', pr + '</w:tcPr>', 1)
+        if re.search(r'<w:tcPr\s*/>', c):
+            return re.sub(r'<w:tcPr\s*/>', '<w:tcPr>' + pr + '</w:tcPr>', c, 1)
+        return c.replace('<w:tc>', '<w:tc><w:tcPr>' + pr + '</w:tcPr>', 1)
+    tmp = docx + '.tmp'
+    with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as z:
+        for i, data in items:
+            if i.filename == 'word/document.xml':
+                x = data.decode('utf-8')
+                x = re.sub(r'<w:tc>.*?</w:tc>', cell, x, flags=re.S)
+                assert 'QQR' not in x, 'a merge marker is left in the docx'
+                data = x.encode('utf-8')
+            z.writestr(i, data)
+    shutil.move(tmp, docx)
+
+
 def main():
     args = [a for a in sys.argv[1:] if a != '-pdf']
     if not args:
@@ -89,7 +150,7 @@ def main():
     out_dir = os.path.normpath(os.path.join(HERE, '..', '..', 'docs', 'docx'))
     dst = args[1] if len(args) > 1 else os.path.join(out_dir, os.path.splitext(os.path.basename(src))[0] + '.docx')
     os.makedirs(os.path.dirname(os.path.abspath(dst)), exist_ok=True)
-    md = fix_tables(open(src, encoding='utf-8').read())
+    md = fix_tables(html_tables(open(src, encoding='utf-8').read()))   #### JO changed (2026-12-20): html_tables added
     with tempfile.NamedTemporaryFile('w', suffix='.md', delete=False, encoding='utf-8',
                                      dir=os.path.dirname(os.path.abspath(src))) as f:
         f.write(md); tmp = f.name
@@ -100,6 +161,7 @@ def main():
                                '--resource-path', os.path.dirname(os.path.abspath(src)), '-o', dst])
     finally:
         os.unlink(tmp)
+    merge_cells(dst)   #### JO added (2026-12-20)
     print(dst)
     if '-pdf' in sys.argv:
         subprocess.check_call(['soffice', '--headless', '--convert-to', 'pdf', '--outdir',

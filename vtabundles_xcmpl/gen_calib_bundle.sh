@@ -55,7 +55,8 @@ case $D in
     #### JO changed (2026-12-17): SIZE=<n> for a model with another input size (gen_tvzoo_bundle.sh: inception_v3 299)
     #NET=resnet50_tv; M=$O/resnet50.onnx; IN=gpu_0/data_0; SHAPE=[1,3,224,224]
     NET=resnet50_tv; M=$O/resnet50.onnx; IN=gpu_0/data_0; SHAPE=[1,3,${SIZE:-224},${SIZE:-224}]
-    PF="-image-layout=NCHW -image-mode=0to1 -image-channel-order=BGR"; MC="-network-name=resnet50 -vta-round-shift"
+    #### JO changed (2026-12-20, docs/evta_accuracy.md 9): + -vta-res-round-comp (was: MC="-network-name=resnet50 -vta-round-shift")
+    PF="-image-layout=NCHW -image-mode=0to1 -image-channel-order=BGR"; MC="-network-name=resnet50 -vta-round-shift -vta-res-round-comp"
     DEF="-quantization-calibration=KL -quantization-pow2-mse=2" ;;
   MobileNetV2TfTest)
     #### JO changed (2026-11-25): the ONNX is in git (vta/bundles/MobileNetV2TfTest, 14 MB); a copy in $O still wins

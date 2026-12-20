@@ -23,7 +23,7 @@ DPU S의 114 % / 119 %다. VGG16과 Inception v3는 아직 남았다(§4).
 | calibration | ImageNetV2 200장, 2,048 bin, KL + pow2 MSE (Resnet50Tv와 같음) |
 | DPU S | Model Zoo 3.0 ZCU102 표의 B4096 1개 fps |
 
-- 정확도는 아직 재지 않았다. 고양이 그림 1장의 분류(281)가 맞는 것과, 새로 EVTA로 간 연산이 CPU 계산과
+- 정확도는 TF-slim ResNet101 / 152만 쟀다(12-20, §6). 나머지는 아직 재지 않았다. 고양이 그림 1장의 분류(281)가 맞는 것과, 새로 EVTA로 간 연산이 CPU 계산과
   바이트까지 같은 것(`EVTA_RES_CHECK`, `EVTA_EPI_CHECK`: 다른 바이트 0)만 확인했다.
 - TF-slim 모델의 전처리(평균 빼기, 채널 순서)는 ONNX 안에 넣었다. calibration 그림은 torchvision 방식으로 자른 것이다.
 
@@ -110,3 +110,70 @@ sudo sh -c "hw/script/run_prof.sh -s _pcsysQ8 -n 100 TfResnet101Test"
 - 폴더: `vta/bundles/{Tv,Tf}<이름>Test` (main은 Resnet50TvTest의 것을 링크). 새 모델은 폴더를 만들고
   `vtabundles_xcmpl/CMakeLists.txt`의 목록에 이름을 넣는다.
 - 입력이 224가 아닌 모델은 `SIZE=299`를 준다(Inception v3).
+
+## 6. TF-slim ResNet101 / 152의 정확도 (2026-12-20)
+
+**구성.** ZCU102, single 기본 bitstream `_cr_fr`, 실행 파일 `_pcsysQ8`, ImageNet val 50,000장, 4코어(`eval_board.sh` 기본). float은 PC의 onnxruntime으로 같은 PNG를 넣어 쟀다. 속도는 1코어, uint8 입력, 30회 처리량이다.
+
+| 모델 | calibration | float<br>(%) | int8, 보드<br>(%) | 차이<br>(%p) | DPU 표의<br>float → int8 (%) | 1장<br>(ms) | DPU S 대비<br>(%) |
+|---|---|---|---|---|---|---|---|
+| ResNet50 (torchvision, 참고) | 200장 | 76.15 | 75.29 | −0.86 | 76.1 → 76.0 | 9.97 | 125.5 |
+| ResNet101 (TF-slim) | 200장 | 76.45 | 74.19 | −2.26 | 76.4 → 75.6 | 18.58 | 114.3 |
+| ResNet152 (TF-slim), 처음 | 200장 | 76.78 | 52.16 | −24.62 | 76.81 → 74.63 | 25.97 | 120.3 |
+| **ResNet152 (TF-slim), 지금** | 튀는 15장을 뺀 185장 | 76.78 | **74.35** | **−2.43** | 76.81 → 74.63 | **26.31** | **118.7** |
+
+- **12-20 저녁에 세 모델 모두 다시 올랐다:** residual 덧셈의 반올림 치우침을 고친 bundle(`-vta-res-round-comp`, 시간은 같음)로 ResNet50 75.56 %(−0.59 %p), ResNet101 75.02 %(−1.43 %p), ResNet152 75.01 %(−1.77 %p)다([evta_accuracy.md](evta_accuracy.md) §9). 위 표는 그 전의 값이고, 지금 보드와 PC의 bundle은 고친 것이다.
+- **지금 쓰는 bundle:** ResNet101은 처음 그대로, ResNet152는 calibration을 고친 것이다. §1의 표와 다른 문서의 ResNet152 값(26.17 ms, 25.97 ms)은 고치기 전 bundle로 잰 것이다.
+- **테스트 셋:** TF-slim ResNet v1의 전처리(vgg_preprocessing: 짧은 변을 256으로, 가운데 224 자르기)로 새로 만들었다(`prep_imagenet_val.py vgg`, 보드 `/home/xilinx/JO/imagenet_val_vgg224`, 4.5 GB). float 값이 AMD 표와 맞으므로 전처리와 class 순서는 맞다.
+- **하드웨어 문제가 아니었다.** 처음 bundle을 `EVTA_RES_CHECK=1 EVTA_EPI_CHECK=1`로 200장 돌리면 epilogue와 pool 11,200번이 모두 CPU 기준 계산과 같다(0 differ).
+
+### 6.1 ResNet152가 52 %였던 원인
+
+- **어디서 깨지나.** 그림 1장의 EVTA conv 출력(`EVTA_DUMP_CONV`, 159개)을 float ONNX의 같은 층과 견주면, block3(unit 36개)에 들어서며 상관계수가 0.97 → 0.69로 떨어진다. block3의 scale이 값의 범위보다 훨씬 커서 한 층이 127단계 가운데 7 – 20단계만 쓴다(예: unit_11 conv2의 최댓값 3.3에 scale 0.46).
+- **왜 scale이 큰가.** calibration 그림 200장 가운데 14 – 15장에서 block3의 값이 보통의 20 – 40배다. unit_11 conv2 출력의 그림별 최댓값은 중앙값 3.7, 90 % 지점 6.5인데 위 다섯 장은 127 – 194다. 그 그림들이 profile의 범위를 정한다.
+- **weight는 원인이 아니다.** BN을 합친 weight의 채널별 최댓값 비는 가장 큰 층이 18배다.
+
+**확인한 실험** (ResNet152, val 앞 2,000장; 같은 2,000장의 float은 78.2 %)
+
+| bundle | 양자화 | top-1<br>(%) |
+|---|---|---|
+| 처음 | scale 2의 거듭제곱, KL + pow2 MSE, 200장 | 52.55 |
+| A | 같은 schema, KL 없이 (min / max) | 0.55 |
+| B | scale 자유 (`QSCHEMA=symmetric`), KL | 74.35 |
+| C | 처음과 같은 설정, 튀는 13장을 손으로 뺀 187장 | 74.80 |
+
+- B는 residual add 54개가 conv에 합쳐지지 않아 2,000장 시간이 4배였다. 쓰지 않는다.
+- C는 50,000장에서 74.13 %다. 아래 스크립트의 목록(15장을 뺌)으로 만든 bundle이 74.35 %이고, 이것을 쓴다.
+
+### 6.2 고친 것: 튀는 calibration 그림을 뺀다
+
+- `vtabundles_xcmpl/imagenet_eval/calib_trim.py`: float ONNX를 calibration 그림마다 돌려 Relu 출력마다 최댓값을 잰다. 층의 10 % 넘게에서 최댓값이 그 층 중앙값의 3배를 넘는 그림을 목록에서 뺀다.
+- 뺀 수: ResNet152 15장, ResNet101 10장, torchvision ResNet50 0장.
+- ResNet152의 목록은 `imagenet_eval/calib_imagenetv2_200_tf152.txt`(185장)로 git에 넣었다.
+- **ResNet101은 나아지지 않았다.** 10장을 뺀 bundle이 74.10 %로 처음(74.19 %)과 같다. 처음 bundle을 그대로 둔다. ResNet101의 손실 −2.26 %p의 원인은 아직 모른다.
+- **속도:** ResNet152의 새 bundle은 1.3 % 느리다(같은 날 번갈아 두 번: 처음 25.99 / 26.03, 지금 26.32 / 26.36 ms). EVTA producer와 tail의 수는 같고(155개, 50개), scale이 달라진 것이 어디서 시간을 더 쓰는지는 보지 않았다.
+- **남은 점:** 값이 튀는 그림(calibration에서 7 %쯤)은 int8에서 값이 잘린다. 그 영향은 50,000장 값에 들어 있다.
+
+### 6.3 다시 하는 법
+
+```bash
+# PC: 테스트 셋 (HF ILSVRC/imagenet-1k의 validation parquet에서), float
+~/.venvs/onnxeval/bin/python vtabundles_xcmpl/imagenet_eval/prep_imagenet_val.py vgg ~/data/ilsvrc2012 ~/data/imagenet_val_vgg224
+rsync -a ~/data/imagenet_val_vgg224 xilinx@192.168.20.2:/home/xilinx/JO/
+~/.venvs/onnxeval/bin/python vtabundles_xcmpl/imagenet_eval/float_ref_cnn.py resnet50 \
+    Debug2_remote/vta/bundles/TfResnet152Test/resnet50.onnx ~/data/imagenet_val_vgg224 50000 tf152_50k
+# PC: 튀는 calibration 그림 빼기 (ResNet152: 185장이 남는다)
+~/.venvs/onnxeval/bin/python vtabundles_xcmpl/imagenet_eval/calib_trim.py Debug2_remote/vta/bundles/TfResnet152Test/resnet50.onnx \
+    vtabundles_xcmpl/imagenet_eval/calib_imagenetv2_200.txt ~/data/imagenetv2_png224 vtabundles_xcmpl/imagenet_eval/calib_imagenetv2_200_tf152.txt
+# nestc-build 안: profile + bundle (약 10분), 모으고 cross build
+IMGDIR=/home/jerry/data/imagenetv2_png224 vtabundles_xcmpl/gen_tvzoo_bundle.sh gen TfResnet152Test \
+    /home/jerry/npuprg/nestc2_clion/nest-compiler/vtabundles_xcmpl/imagenet_eval/calib_imagenetv2_200_tf152.txt
+cd vtabundles_xcmpl && ./collect_hw_bundles.py TfResnet152Test && cd build_pcsysQ8 && make -j12 vtaTfResnet152Bundle
+# 보드 (vtabundles_xcmpl; 실행 파일과 resnet50.weights.bin을 hw/TfResnet152Test/에 복사한 뒤): 속도, 정확도(모델당 약 30분)
+sudo sh -c "hw/script/run_prof.sh -s _pcsysQ8 -n 30 TfResnet101Test TfResnet152Test"; grep THROUGHPUT hw/TfResnet152Test/pcsysQ8.log | tail -1
+sudo /bin/sh -c "imagenet_eval/eval_board.sh hw/TfResnet101Test/vtaTfResnet101Bundle_pcsysQ8 tf101_cr_fr 50000"
+sudo /bin/sh -c "imagenet_eval/eval_board.sh hw/TfResnet152Test/vtaTfResnet152Bundle_pcsysQ8 tf152_trim_cr_fr 50000"
+# 층별 비교 (원인 찾기): 보드에서 그림 1장의 conv 출력을 남기고 PC에서 float과 견줌
+#   보드: echo "<png> <class>" > /tmp/one.txt; sudo sh -c "env EVTA_DUMP_CONV=/tmp/d EVAL_LIST=/tmp/one.txt ./vtaTfResnet152Bundle_pcsysQ8"
+#   PC:   imagenet_eval/layer_cmp.py <model.onnx> <png> <dump dir>     (층마다 상관계수, 맞는 scale, 쓰는 단계 수)
+```

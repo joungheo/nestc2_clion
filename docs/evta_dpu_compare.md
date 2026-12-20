@@ -359,6 +359,7 @@ EVTA 4개용(`vta/multievta_bundles`):
 | `MobileNetV2ValTest` (QAT) | 70.91 % | **69.24 %** (34,622 / 50,000) | −1.67 %p | (다른 모델) |
 
 - 측정: 보드 `_alux3`, OMP 4, 2026-11-23. 걸린 시간은 4,082 s / 1,516 s / 1,494 s다. PNG 읽기를 포함하고, `imagenet_eval/result/dpu_{r50tv,mbv2tf,mbv2val}.log`에 있다.
+- **12-20:** residual 덧셈의 반올림 치우침을 고쳐 ResNet50은 75.56 %(−0.59 %p)가 됐다([evta_accuracy.md](evta_accuracy.md) §9). 아래는 그 전의 분석이다.
 - **ResNet50:** 손실이 DPU보다 0.76 %p 크다. 같은 거듭제곱 scale이지만 DPU 양자화기는 다음을 쓴다.
   - weight / activation / bias마다 따로 정한 fix position.
   - ImageNet train calibration.
