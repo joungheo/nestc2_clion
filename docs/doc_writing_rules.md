@@ -1,6 +1,6 @@
 # 문서 쓰는 규칙 (2026-11-30)
 
-<style>table { border-collapse: collapse; } th, td { border: 1px solid #888; padding: 3px 6px; }</style>
+<style>table { border-collapse: collapse; } table, th, td { border: 1.5px solid #000 !important; } th, td { padding: 3px 6px; }</style>
 
 `docs/` 아래 문서를 새로 쓰거나 고칠 때 따른다. 보고서·발표 자료로 옮겨 쓸 수 있게 하는 것이 목적이다.
 처음 적용한 문서: [mobilenetv2_optimization.md](mobilenetv2_optimization.md), [resnet18_optimization.md](resnet18_optimization.md).
@@ -24,7 +24,7 @@
 제목(`# ...`) 바로 다음 줄에 넣는다.
 
 ```html
-<style>table { border-collapse: collapse; } th, td { border: 1px solid #888; padding: 3px 6px; }</style>
+<style>table { border-collapse: collapse; } table, th, td { border: 1.5px solid #000 !important; } th, td { padding: 3px 6px; }</style>
 ```
 
 - CLion / VS Code 미리보기, HTML로 바꾼 파일에서 모든 칸에 테두리가 생긴다.
