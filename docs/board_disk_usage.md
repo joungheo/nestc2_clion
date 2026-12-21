@@ -81,3 +81,26 @@ du -xh --max-depth=1 ~/JO 2>/dev/null | sort -h | tail -20
   - 큰 dump(`EVTA_DUMP_CONV`, `EVTA_REPLAY_DUMP`)는 비교가 끝나면 바로 지운다. 시험 dir은 결과를 문서에 옮긴 뒤 지운다.
   - 새 bitstream은 `~/JO/npuprg/bit/<dir>/` 한곳에만 둔다(`/lib/firmware`에는 `.bin`만).
   - journal 상한(A1)을 걸어 두면 로그가 다시 GB 단위로 자라지 않는다.
+
+## 5. 다시 본 상태 (12-22: 59 GB 중 53 GB, 95 %, 남은 3.4 GB)
+
+§1 – 3을 정리한 뒤 다시 찼다. 늘어난 것은 val 세트 하나(`imagenet_val_vgg224`), `/lib/firmware`의 bitstream(46 → 148개), 모델을 늘리며 쌓인 실행 파일이다. 아래 표는 아직 아무것도 지우지 않은 상태다.
+
+| # | 크기<br>(GB) | 위치 | 무엇 | 지워도 되나 | 결정 |
+|---|---|---|---|---|---|
+| C1 | 4.6<br>4.6<br>4.3 | `~/JO/imagenet_val_tf224`<br>`~/JO/imagenet_val_vgg224`<br>`~/JO/imagenet_val_tv224` | ImageNet val 50,000장을<br>세 가지 전처리로 만든 PNG | PC(`~/data/`)에 같은 것이 있어 다시 복사할 수 있다.<br>지우면 그 전처리의 모델은 보드 50,000장 측정을 못 한다.<br>`tv224`: ResNet50 / Resnet18, `vgg224`: TF-slim ResNet101 / 152,<br>`tf224`: MobileNetV2Tf / Inception(최근에 안 씀) | |
+| C2 | 2.9 | `/lib/firmware`의 `.bin` 148개 | 실을 수 있는 bitstream | 76개는 `~/JO/npuprg/bit/`에 같은 이름이 있다.<br>72개는 없다(다른 사용자의 것일 수 있어 목록을 먼저 본다) | |
+| C3 | 2.9 | 보드의 `Debug2_remote` | 보드에서 하던 컴파일러 빌드<br>(`vta` 1.1, `glow` 0.8, `examples` 0.7) | 지금은 PC에서 빌드한다.<br>스크립트가 이 경로의 그림 / 모델을 읽는지 먼저 확인한다 | |
+| C4 | 1.4 | `~/JO/npuprg/nestc3_orig` | §3 B2와 같다 | B2의 결정을 따른다 | |
+| C5 | 1.3 | `~/JO/ubun_wt` | §3 B1과 같다 | B1의 결정을 따른다 | |
+| C6 | 0.9 | `~/JO/imagenetv2_png224` | ImageNetV2 10,000장 | PC에 있다 | |
+| C7 | 0.7 | `~/JO/sched`, `sched_r50m4`,<br>`sched_r50m4b` | conv schedule 탐색의<br>실행 파일과 로그 | 찾은 schedule은 `VTASchedules.h`에 있다 | |
+| C8 | 0.7 | `~/JO/steps` | 단계별 실행 파일 | 결과는 문서에 있다 | |
+| C9 | 0.57 | `vtabundles_xcmpl/hw/`, `hw_multievtax4/`의<br>14일 넘은 실행 파일 607개 | 최적화 단계마다 남긴 실행 파일 | 지금 쓰는 것은 `_pcsys` / `_pcsysWC` / `_pcsysQ8`이다.<br>옛 bitstream용은 `bit/exe_sets/`에 따로 있다 | |
+| C10 | 0.32 | `~/JO/o2dbg`, `skipq0_backup`,<br>`first_r50tv`, `r50tv_old261124` | 디버그 / 백업 | 오래된 것 | |
+| C11 | 0.21 | `~/JO/` 바로 아래의 `.bin` 8개 | bitstream 사본 | `/lib/firmware`나 `bit/`에 같은 것이 있는지 본 뒤 | |
+
+- **건드리지 않는 것:** `~/JO/npuprg/bit/`(4.3 GB, bitstream 보관소와 저장한 실행 파일 세트, 가장 빠른 판 포함), 다른 사용자의 home(`songmi` 7.0, `jinhu` 5.4, `suhyung` 1.2 GB).
+- **권하는 순서:** C1(`tf224`만 지워도 4.6 GB) → C3 → C2. 이 셋으로 9 – 10 GB가 생겨 80 % 아래가 된다.
+- **본 명령(보드):** `df -h /`, `sudo du -xsm /home/xilinx/JO/* | sort -rn | head -25`, `sudo du -xsm /home/* /lib/firmware /var/log | sort -rn`,
+  14일 넘은 실행 파일: `find hw hw_multievtax4 -maxdepth 3 -type f \( -name "*Bundle*" -o -name "*Eval*" \) ! -name "*.cpp" ! -name "*.log*" -mtime +14`.
