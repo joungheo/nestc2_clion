@@ -268,3 +268,31 @@ P=~/.venvs/onnxeval/bin/python; B=Debug2_remote/vta/bundles/Resnet50TvTest; E=vt
 $P $E/scale_search.py $B/resnet50.onnx $B/resnet50.cpp lc.txt $E/calib_imagenetv2_200.txt ~/data/imagenetv2_png224 scales.json ~/data/imagenet_val_tv224 20000 3
 $P $E/bias_corr.py $B/resnet50.onnx $B/resnet50.cpp lc.txt $E/calib_imagenetv2_200.txt ~/data/imagenetv2_png224 out.onnx ~/data/imagenet_val_tv224 20000
 ```
+
+## 11. weight의 올림 / 내림을 층 출력으로 정하기: AdaRound (2026-12-21)
+
+**구성.** ZCU102, single 기본 bitstream `_cr_fr`, torchvision ResNet50(`Resnet50TvTest`), ImageNet val 50,000장(4코어). activation scale, profile, 컴파일러 옵션은 §9와 같다. 바뀌는 것은 weight 파일뿐이라 시간이 같다.
+
+| bundle | float<br>(%) | int8, 보드<br>(%) | 손실<br>(%p) | DPU 손실<br>(%p) | 1장<br>(ms) |
+|---|---|---|---|---|---|
+| §9 (가장 가까운 값으로 반올림) | 76.15 | 75.56 | −0.59 | −0.1 | 9.97 |
+| **+ AdaRound** | 76.15 | **75.84** (37,920) | **−0.31** | −0.1 | 9.97 |
+
+- **무엇을 하나.** weight의 scale과 격자(int8)는 그대로 두고, weight마다 바로 아래 격자로 내릴지 위로 올릴지를 정한다. 가까운 쪽이 아니라 그 층의 출력이 float 층의 출력에 가장 가까워지는 조합을 고른다(Nagel et al. 2020).
+- **어떻게.** weight마다 0 – 1의 변수 h를 두고 weight = (내림 + h) × scale로 층 출력을 계산한다. calibration 그림에서 출력 오차의 기울기로 h를 옮기고, 0.5 근처에 주는 벌점을 점점 키워 0 / 1로 굳힌다. 앞 층부터 하고, 층의 입력은 그때까지 양자화된 망(int8 activation, §9의 덧셈)의 값이다.
+- **설정.** ImageNetV2 1,024장(평가 셋과 겹치지 않음), 층마다 2,000회, batch 32, Adam 0.01, 처음 20 %는 벌점 없음. 54개 층 모두 채택(층 출력 오차 5 – 35 % 감소), weight의 13 – 22 %가 가까운 쪽이 아닌 쪽으로 간다.
+- **PC 흉내(val 앞 20,000장, float 76.19 %):** 75.75 → 76.05 %. 보드는 같은 20,000장에서 75.73 → 75.87 %로 흉내보다 작다. 차이의 원인은 아직 보지 않았다(후보: 컴파일러가 conv0의 weight에 입력 정규화를 합친 뒤 양자화하는 것).
+- **scale을 컴파일러와 같게 골라야 한다.** 처음에는 weight scale을 2^ceil(log2(max / 127))로 두었는데, 컴파일러(`-quantization-pow2-mse=2`)는 54개 층 중 44개에서 1 – 2단계 더 세밀한 것을 쓴다. 그 bundle은 보드 앞 5,000장에서 76.42 → 76.10 %로 나빠졌다. 컴파일러의 규칙으로 고른 scale로 반올림한 ONNX는 컴파일하면 weight 파일이 지금 것과 99.97 % 같다(이것으로 규칙을 확인).
+- **ResNet101 / 152는 아직이다.** 스크립트가 torchvision 모델의 이름과 구조(덧셈의 입력 순서, `downsample`)를 가정한다.
+
+```bash
+# PC: AdaRound (GPU: ~/.venvs/torchgpu, torch 2.4.1+cu121; CPU로는 약 2시간). lc.txt는 §9.3의 layer_cmp.py 출력
+B=Debug2_remote/vta/bundles/Resnet50TvTest
+~/.venvs/torchgpu/bin/python vtabundles_xcmpl/imagenet_eval/adaround.py $B/resnet50.onnx $B/resnet50.cpp lc.txt \
+    ~/data/imagenetv2_png224/list.txt ~/data/imagenetv2_png224 $B/resnet50_ada.onnx 1024 2000 ~/data/imagenet_val_tv224 20000
+# nestc-build 안, vtabundles_xcmpl/: 그 모델 파일로 bundle (ONNX=), 모으기
+ONNX=$PWD/../$B/resnet50_ada.onnx ./gen_calib_bundle.sh Resnet50TvTest ../vta/bundles/Resnet50TvTest/calib/resnet50_tv_calib_n200_b2048.yaml.gz
+./collect_hw_bundles.py Resnet50TvTest          # 실행 파일은 그대로, hw/Resnet50TvTest/resnet50.weights.bin만 보드로 복사
+# 보드
+sudo /bin/sh -c "imagenet_eval/eval_board.sh hw/Resnet50TvTest/vtaTvResnet50Bundle_pcsys r50_ada 50000"
+```

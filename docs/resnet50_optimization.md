@@ -65,7 +65,7 @@ ZCU102 위 SAVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet50 1장을 줄인 과�
 | 연산 속도 (GOPS) | 653.6 | **820** | **125** | 828 |
 | 1장 지연 (ms) | 12.51 | **9.97** | **80**<br>(20 % 짧음) | 9.88 |
 | (참고) int8 입력을 미리 만들어 둘 때<br>1장 ms / fps | – | 9.82 / 101.9 | 127 | 9.74 / 102.7 |
-| top-1 float → int8 (%) | 76.1 → 76.0 | 76.15 → 75.56 | – | 같음 |
+| top-1 float → int8 (%) | 76.1 → 76.0 | 76.15 → 75.84 | – | 같음 |
 | LUT | 53,540 | **47,731** | **89** | 69,694 |
 | BRAM36 | 257 | **225.5** | **88** | 303 |
 | DSP | 562 | 593 | 106 | 605 |
@@ -99,7 +99,7 @@ sudo /bin/sh -c "BIN=vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9
 | Resnet18 | MXNet<br>(DPU 표에 없음) | – | – | – | – | 4.08 | 245.4 | – | – |
 
 - **연산량:** ResNet50 / 101은 우리 bundle이 센 값이고 DPU S에도 같은 값을 썼다. ResNet152는 아직 세지 않아 AMD 표의 값(21.83 GOP)을 양쪽에 썼다.
-- **정확도:** ResNet50은 float 76.15 → int8 75.56 %(−0.59 %p, DPU 76.1 → 76.0 %)다. ResNet101은 float 76.45 → int8 75.02 %(−1.43 %p), ResNet152는 76.78 → 75.01 %(−1.77 %p)다. 세 값은 residual 덧셈의 반올림 치우침을 고친 bundle의 값이다(model-compiler `-vta-res-round-comp`, bias 값만 바뀌고 속도는 같다. 고치기 전 75.29 / 74.19 / 74.35 %, [evta_accuracy.md](evta_accuracy.md) §9). 아래의 ResNet152 calibration 이야기는 그 앞 단계다(12-20, ImageNet val 50,000장, TF-slim 전처리의 테스트 셋). float 값은 AMD 표(76.4 / 76.81 %)와 맞는다. ResNet152는 처음 잰 값이 52.16 %였다. calibration 그림 200장 가운데 15장에서 block3의 값이 20 – 40배로 튀어 scale이 너무 크게 잡힌 것이 원인이었고, 그 그림들을 빼고 calibration한 bundle로 바꿨다([evta_model_zoo.md](evta_model_zoo.md) §6). 그 bundle은 1.3 % 느려(25.97 → 26.31 ms) ResNet152의 속도가 120 → 119 %가 됐다. DPU의 표 값은 ResNet101 76.4 → 75.6 %, ResNet152 76.81 → 74.63 %다.
+- **정확도:** ResNet50은 float 76.15 → int8 75.84 %(−0.31 %p, DPU 76.1 → 76.0 %)다(12-21: weight의 올림 / 내림을 층 출력 오차로 정하는 AdaRound를 더한 값, [evta_accuracy.md](evta_accuracy.md) §11; 그 전 75.56 %). ResNet101은 float 76.45 → int8 75.02 %(−1.43 %p), ResNet152는 76.78 → 75.01 %(−1.77 %p)다. 세 값은 residual 덧셈의 반올림 치우침을 고친 bundle의 값이다(model-compiler `-vta-res-round-comp`, bias 값만 바뀌고 속도는 같다. 고치기 전 75.29 / 74.19 / 74.35 %, [evta_accuracy.md](evta_accuracy.md) §9). 아래의 ResNet152 calibration 이야기는 그 앞 단계다(12-20, ImageNet val 50,000장, TF-slim 전처리의 테스트 셋). float 값은 AMD 표(76.4 / 76.81 %)와 맞는다. ResNet152는 처음 잰 값이 52.16 %였다. calibration 그림 200장 가운데 15장에서 block3의 값이 20 – 40배로 튀어 scale이 너무 크게 잡힌 것이 원인이었고, 그 그림들을 빼고 calibration한 bundle로 바꿨다([evta_model_zoo.md](evta_model_zoo.md) §6). 그 bundle은 1.3 % 느려(25.97 → 26.31 ms) ResNet152의 속도가 120 → 119 %가 됐다. DPU의 표 값은 ResNet101 76.4 → 75.6 %, ResNet152 76.81 → 74.63 %다.
 - **ResNet101 / 152:** bitstream은 그대로이고 컴파일러와 vtalib만 넓혔다. conv schedule은 이 모양에 맞춰 찾지 않았다(기본값). ResNet152는 명령 큐를 8 MB로 줄인 실행 파일이다([evta_model_zoo.md](evta_model_zoo.md) §2 – 3).
 - **가장 빠른 판 `_st03j`에서는** 9.88 / 18.63 / 26.17 / 4.11 ms(127 / 114 / 119 %)였다. ResNet101 / 152는 `_cr_fr`가 조금 더 빠르다(RTL compute가 명령 사이에 쓰는 clock이 적다, §5.39).
 - **재는 명령:** `sudo sh -c "hw/script/run_prof.sh -s _pcsysQ8 -n 30 TfResnet101Test TfResnet152Test"`, `... -s _pcsys -n 30 Resnet50TvTest Resnet18Test`(보드, `vtabundles_xcmpl`). 값은 `hw/<Dir>/pcsys*.log`의 `THROUGHPUT` 줄이다.
@@ -108,7 +108,7 @@ sudo /bin/sh -c "BIN=vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9
 
 | 모델 | 항목 | DPU S<br>(B4096 1개) | **SAVTA 1개**<br>(`_cr_fr`) | DPU S 대비<br>(%) | 정확도<br>top-1 float → int8 (%) | 비고: 자원<br>SAVTA / DPU (%) |
 |---|---|---|---|---|---|---|
-| ResNet50 | 연산 속도<br>(GOPS) | 653.6 | **820** | **125.5** | DPU 76.1 → 76.0 (−0.1)<br>SAVTA 76.15 → 75.56 (−0.59) | LUT<br>47,731 / 53,540 (89 %) |
+| ResNet50 | 연산 속도<br>(GOPS) | 653.6 | **820** | **125.5** | DPU 76.1 → 76.0 (−0.1)<br>SAVTA 76.15 → 75.84 (−0.31) | LUT<br>47,731 / 53,540 (89 %) |
 | | 처리량<br>(fps) | 79.92 | **100.3** | **125.5** | | BRAM36<br>225.5 / 257 (88 %) |
 | | 1장 지연<br>(ms) | 12.51 | **9.97** | **79.7**<br>(20.3 % 짧음) | | DSP<br>593 / 562 (106 %) |
 | ResNet101 | 연산 속도<br>(GOPS) | 681.0 | **778** | **114.3** | DPU 76.4 → 75.6 (−0.8)<br>SAVTA 76.45 → 75.02 (−1.43) | 자원은 위와 같다<br>(같은 bitstream) |
@@ -119,7 +119,7 @@ sudo /bin/sh -c "BIN=vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9
 | | 1장 지연<br>(ms) | 31.24 | **26.31** | **84.2**<br>(15.8 % 짧음) | | |
 
 - **DPU S 대비 열:** 연산 속도와 처리량은 우리 값 / DPU S 값이라 100보다 크면 좋고, 지연은 우리 ms / DPU S ms라 100보다 작으면 좋다.
-- **정확도:** ImageNet val 50,000장의 top-1이다. DPU 값은 AMD model zoo 표의 값이다. 괄호 안은 float에서 int8로 가며 떨어진 값(%p)이다. 손실은 ResNet50이 DPU보다 0.49 %p, ResNet101이 0.63 %p 크고, ResNet152는 DPU보다 0.41 %p 작다(12-20에 잼. ResNet152의 calibration: [evta_model_zoo.md](evta_model_zoo.md) §6, residual 덧셈의 반올림 보정: [evta_accuracy.md](evta_accuracy.md) §9).
+- **정확도:** ImageNet val 50,000장의 top-1이다. DPU 값은 AMD model zoo 표의 값이다. 괄호 안은 float에서 int8로 가며 떨어진 값(%p)이다. 손실은 ResNet50이 DPU보다 0.21 %p, ResNet101이 0.63 %p 크고, ResNet152는 DPU보다 0.41 %p 작다(12-20에 잼. ResNet152의 calibration: [evta_model_zoo.md](evta_model_zoo.md) §6, residual 덧셈의 반올림 보정: [evta_accuracy.md](evta_accuracy.md) §9).
 - **비고의 자원:** 배선이 끝난 판의 보고서 값 / DPU B4096 1개(PG338) 값이다. LUT와 BRAM은 DPU보다 적고 DSP만 6 % 많다. 세 모델을 같은 bitstream으로 돌리므로 모델마다 같다.
 - **수준별로 보면:** 1단계 수준은 DPU S보다 5 % 넘게(105 % 이상, 지연은 95.2 % 이하), 2단계 수준은 20 % 넘게다.
 - **1단계 수준(5 %)은 세 모델, 세 항목 아홉 칸이 모두 넘는다.** 1단계 목표에 없는 처리량과 지연도 같은 수준을 넘었다.
@@ -176,7 +176,7 @@ sudo /bin/sh -c "BIN=vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_amul_dw_rqa_2clka9
 - **DSP가 DPU S보다 많다.** 593 대 562개(106 %)다. LUT(89 %)와 BRAM(88 %)은 더 적다. 속도가 125 %이므로 LUT당 속도는 DPU의 141 %다. 남은 31개는 ALU의 곱셈기(32개)가 후보다([evta_resource_shrink.md](evta_resource_shrink.md) §11).
 - **SAVTA 1개의 밖 클럭이 높다.** 밖 / GEMM 403.1 / 579.4 MHz 대 DPU 281 / 562 MHz다. GEMM 클럭은 3 % 차이지만 load / store / 명령은 우리가 1.43배 빠른 클럭에서 돈다.
 - **HP 포트를 2개 쓴다**(HP0, HP3). `_sp`까지는 3개였다(§5.34).
-- **양자화 손실이 크다**(−0.86 대 −0.1 %p; 12-20에 residual 덧셈의 반올림을 고쳐 −0.59 %p, [evta_accuracy.md](evta_accuracy.md) §9). DPU 양자화기의 반올림, per-channel이 아닌 거듭제곱 scale 등 차이는 [evta_dpu_compare.md](evta_dpu_compare.md) §5에 있다.
+- **양자화 손실이 크다**(−0.86 대 −0.1 %p; 12-20에 residual 덧셈의 반올림을 고쳐 −0.59 %p, 12-21에 AdaRound로 −0.31 %p, [evta_accuracy.md](evta_accuracy.md) §9, §11). DPU 양자화기의 반올림, per-channel이 아닌 거듭제곱 scale 등 차이는 [evta_dpu_compare.md](evta_dpu_compare.md) §5에 있다.
 - **DPU T(B4096 3개, 189.7 fps)에는 SAVTA 1개 53 %, SAVTA 4개 47 %다.**
 
 **관련 문서**
@@ -2794,7 +2794,7 @@ sudo /bin/sh -c "hw_multievtax4/script/run_prof.sh -s _sysprof -n 25 -l -r Multi
 
 <table>
 <tr><th>항목</th><th>모델</th><th>DPU S<br>(B4096 1개)</th><th>SAVTA 1개<br>(<code>_cr_fr</code>)</th><th>DPU S 대비<br>(%)</th><th>정확도<br>top-1 float → int8 (%)</th><th>자원<br>SAVTA / DPU (%)</th></tr>
-<tr><td rowspan="3" align="center">연산 속도<br>(GOPS)</td><td>ResNet50</td><td>653.6</td><td><b>820</b></td><td><b>125.5<br>(목표 5 % 이상 향상: 달성)</b></td><td>DPU 76.1 → 76.0 (−0.1 %p)<br>SAVTA 76.15 → 75.56 (−0.59 %p)</td><td rowspan="9" align="center">LUT<br>47,731 / 53,540 (89 %)<br><br>BRAM36<br>225.5 / 257 (88 %)<br><br>DSP<br>593 / 562 (106 %)<br><br>(세 모델이 같은 bitstream)</td></tr>
+<tr><td rowspan="3" align="center">연산 속도<br>(GOPS)</td><td>ResNet50</td><td>653.6</td><td><b>820</b></td><td><b>125.5<br>(목표 5 % 이상 향상: 달성)</b></td><td>DPU 76.1 → 76.0 (−0.1 %p)<br>SAVTA 76.15 → 75.84 (−0.31 %p)</td><td rowspan="9" align="center">LUT<br>47,731 / 53,540 (89 %)<br><br>BRAM36<br>225.5 / 257 (88 %)<br><br>DSP<br>593 / 562 (106 %)<br><br>(세 모델이 같은 bitstream)</td></tr>
 <tr><td>ResNet101</td><td>681.0</td><td><b>778</b></td><td><b>114.3<br>(목표 5 % 이상 향상: 달성)</b></td><td>DPU 76.4 → 75.6 (−0.8 %p)<br>SAVTA 76.45 → 75.02 (−1.43 %p)</td></tr>
 <tr><td>ResNet152</td><td>698.8</td><td><b>830</b></td><td><b>118.7<br>(목표 5 % 이상 향상: 달성)</b></td><td>DPU 76.81 → 74.63 (−2.18 %p)<br>SAVTA 76.78 → 75.01 (−1.77 %p)</td></tr>
 <tr><td rowspan="3" align="center">처리량<br>(fps)</td><td>ResNet50</td><td>79.92</td><td><b>100.3</b></td><td><b>125.5</b></td><td rowspan="3" align="center">위와 같음</td></tr>
