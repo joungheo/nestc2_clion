@@ -28,9 +28,9 @@
 
 
 
-### 2026-12-21 16:30 ubuntu2 — Resnet50TvTest의 weight를 AdaRound로 (ImageNet val 75.56 -> 75.84 %)
-- **바뀐 것**: `imagenet_eval/adaround.py`가 weight의 올림 / 내림을 층 출력 오차로 정한 모델 파일(`Debug2_remote/vta/bundles/Resnet50TvTest/resnet50_ada.onnx`, git 밖)을 만들고, `gen_calib_bundle.sh`가 `ONNX=<file>`로 그것을 받는다. weight 파일만 바뀐다(실행 파일, 시간 같음). [evta_accuracy.md](evta_accuracy.md) §11.
-- **다른 쪽이 할 일**: `Resnet50TvTest` bundle을 다시 만들 때 §11의 명령으로 `resnet50_ada.onnx`를 먼저 만든다(없이 만들면 75.56 %의 bundle이 된다). 보드의 `hw/Resnet50TvTest/resnet50.weights.bin`은 새 것으로 바꿔 두었다.
+### 2026-12-21 20:30 ubuntu2 — ResNet50 / 101 / 152, Resnet18의 weight를 AdaRound로 (ImageNet val 75.93 / 76.16 / 76.46 / 69.96 %)
+- **바뀐 것**: `imagenet_eval/adaround.py`(GPU; torchvision / TF-slim / MXNet 구조; 입력 / 평균 pool / fc의 int8도 흉내)가 weight의 올림 / 내림을 층 출력 오차로 정한 모델 파일(git 밖: `Debug2_remote/vta/bundles/<Dir>/resnet50_ada.onnx`, Resnet18은 `Resnet18Test/ada/mxnet_exported_resnet18.onnx`)을 만들고, `gen_calib_bundle.sh`가 `ONNX=<file>`로 그것을 받는다. weight 파일만 바뀐다(실행 파일, 시간 같음). 그 전 75.56 / 75.02 / 75.01 / 68.71 %. `Resnet18Test`는 `-vta-res-round-comp`도 켠 bundle이다. [evta_accuracy.md](evta_accuracy.md) §11, 코드 리뷰 [evta_accuracy_code_review.md](evta_accuracy_code_review.md).
+- **다른 쪽이 할 일**: `Resnet50TvTest` / `TfResnet101Test` / `TfResnet152Test` / `Resnet18Test` bundle을 다시 만들 때 §11의 명령으로 AdaRound 모델 파일을 먼저 만든다(없이 만들면 오류 없이 그 전 정확도의 bundle이 된다). 보드의 `hw/<Dir>/*.weights.bin`은 새 것으로 바꿔 두었다. torch는 GPU 판을 쓴다(`~/.venvs/torchgpu`).
 
 ### 2026-12-20 23:40 ubuntu2 — residual 덧셈 반올림 보정 `-vta-res-round-comp`: ResNet50 / 101 / 152 정확도 +0.3 – 0.8 %p
 - **바뀐 것**: `VTASave.cpp` `convRoundHalf`에 model-compiler 옵션 `-vta-res-round-comp`(기본 꺼짐)를 넣었고, `gen_calib_bundle.sh`가 `Resnet50TvTest`(tvzoo 모델 포함)에 넣는다. bias 값만 바뀐다(시간 같음). ImageNet val: ResNet50 75.29 → 75.56, ResNet101 74.19 → 75.02, ResNet152 74.35 → 75.01 %. [evta_accuracy.md](evta_accuracy.md) §9.

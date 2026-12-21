@@ -151,6 +151,10 @@ ALU는 pool MAX만 남아 EVTA 23.05 ms, 추론 25.49 ms다(그림 15, §7.17).
 - **12-17 ~ 12-19 자원을 DPU B4096 아래로(EVTA 1개):** weight 버퍼 절반(`_wc512`), SmartConnect 대신 얇은 연결(`_tcf`), compute와 fetch를 RTL로(`_cr_fr`, HLS 블록 없음).
   LUT 69,694 → 47,731, BRAM36 303 → 225.5, DSP 605 → 593(DPU 53,540 / 257 / 562), 클럭 403 / 580 MHz 그대로, Resnet50Tv 9.88 → 9.97 ms(DPU S의 125 %).
   → [evta_resource_shrink.md](evta_resource_shrink.md), [evta_resource_shrink_code_review.md](evta_resource_shrink_code_review.md), [resnet50_optimization.md](resnet50_optimization.md) §5.37–5.39
+- **12-20 ~ 12-21 int8 정확도(하드웨어, 속도 그대로, weight 파일만):** ResNet152의 calibration 그림에서 activation이 폭주하는 것 빼기(52 → 74.35 %),
+  residual 덧셈의 반올림 치우침 보정(`-vta-res-round-comp`), weight의 올림 / 내림을 층 출력 오차로 정하기(AdaRound, PC의 GPU).
+  ImageNet val 50,000장 float 대비 손실: ResNet50 / 101 / 152 −0.86 / −2.26 / −2.43 → −0.22 / −0.29 / −0.32 %p(DPU −0.1 / −0.8 / −2.18), Resnet18 −1.97 → −0.72 %p.
+  → [evta_accuracy.md](evta_accuracy.md) §9–11, [evta_accuracy_code_review.md](evta_accuracy_code_review.md), [evta_model_zoo.md](evta_model_zoo.md) §6
 
 ## 7. 운영 중 생긴 일
 

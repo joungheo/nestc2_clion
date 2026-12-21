@@ -8,10 +8,19 @@ from PIL import Image
 model, png, dd = sys.argv[1:4]
 m = onnx.load(model)
 names = [o for n in m.graph.node for o in n.output]
+#### JO added (2026-12-21): MXNet exports BatchNormalization with spatial = 0 (opset 7); onnxruntime then wants per-position
+#### statistics unless it folds the node into the conv, which it cannot once the conv output is a graph output. The statistics are
+#### per channel: drop the attribute.
+for n in m.graph.node:
+    if n.op_type == 'BatchNormalization':
+        for a in [a for a in n.attribute if a.name == 'spatial']: n.attribute.remove(a)
 for o in names:
     m.graph.output.append(onnx.helper.make_tensor_value_info(o, onnx.TensorProto.FLOAT, None))
 s = ort.InferenceSession(m.SerializeToString(), providers=['CPUExecutionProvider'])
-x = np.asarray(Image.open(png).convert('RGB'), np.float32).transpose(2, 0, 1)[::-1] / 255.0
+#### JO changed (2026-12-21): an NHWC input ([1, H, W, 3], Resnet18Test's MXNet model) gets RGB 0..255 as its main feeds it;
+#### NCHW inputs BGR 0..1 as before (Resnet50TvTest / Tf*Test / Tv*Test)
+x = np.asarray(Image.open(png).convert('RGB'), np.float32)
+x = x if s.get_inputs()[0].shape[-1] == 3 else x.transpose(2, 0, 1)[::-1] / 255.0
 outs = s.run(names, {s.get_inputs()[0].name: np.ascontiguousarray(x[None])})
 fl = {n: o[0] for n, o in zip(names, outs) if o.ndim == 4}
 order = {n: i for i, n in enumerate(names)}

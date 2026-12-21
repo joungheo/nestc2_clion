@@ -122,7 +122,7 @@ sudo sh -c "hw/script/run_prof.sh -s _pcsysQ8 -n 100 TfResnet101Test"
 | ResNet152 (TF-slim), 처음 | 200장 | 76.78 | 52.16 | −24.62 | 76.81 → 74.63 | 25.97 | 120.3 |
 | **ResNet152 (TF-slim), 지금** | 튀는 15장을 뺀 185장 | 76.78 | **74.35** | **−2.43** | 76.81 → 74.63 | **26.31** | **118.7** |
 
-- **12-20 저녁에 세 모델 모두 다시 올랐다:** residual 덧셈의 반올림 치우침을 고친 bundle(`-vta-res-round-comp`, 시간은 같음)로 ResNet50 75.56 %(−0.59 %p), ResNet101 75.02 %(−1.43 %p), ResNet152 75.01 %(−1.77 %p)다([evta_accuracy.md](evta_accuracy.md) §9). 위 표는 그 전의 값이고, 지금 보드와 PC의 bundle은 고친 것이다.
+- **12-20 저녁에 세 모델 모두 다시 올랐다:** residual 덧셈의 반올림 치우침을 고친 bundle(`-vta-res-round-comp`, 시간은 같음)로 ResNet50 75.56 %(−0.59 %p), ResNet101 75.02 %(−1.43 %p), ResNet152 75.01 %(−1.77 %p)다([evta_accuracy.md](evta_accuracy.md) §9). 위 표는 그 전의 값이고, 지금 보드와 PC의 bundle은 고친 것이다. 12-21에 weight의 올림 / 내림을 AdaRound로 정해 75.93 %(−0.22 %p) / 76.16 %(−0.29 %p) / 76.46 %(−0.32 %p)가 됐다([evta_accuracy.md](evta_accuracy.md) §11, weight 파일만 바뀜).
 - **지금 쓰는 bundle:** ResNet101은 처음 그대로, ResNet152는 calibration을 고친 것이다. §1의 표와 다른 문서의 ResNet152 값(26.17 ms, 25.97 ms)은 고치기 전 bundle로 잰 것이다.
 - **테스트 셋:** TF-slim ResNet v1의 전처리(vgg_preprocessing: 짧은 변을 256으로, 가운데 224 자르기)로 새로 만들었다(`prep_imagenet_val.py vgg`, 보드 `/home/xilinx/JO/imagenet_val_vgg224`, 4.5 GB). float 값이 AMD 표와 맞으므로 전처리와 class 순서는 맞다.
 - **하드웨어 문제가 아니었다.** 처음 bundle을 `EVTA_RES_CHECK=1 EVTA_EPI_CHECK=1`로 200장 돌리면 epilogue와 pool 11,200번이 모두 CPU 기준 계산과 같다(0 differ).

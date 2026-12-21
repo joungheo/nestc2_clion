@@ -40,7 +40,7 @@ DEF=
 QC=${QCAL:+-quantization-calibration=$QCAL}
 case $D in
   Resnet18Test)
-    NET=mxnet_exported_resnet18; M=$B/models/mxnet_exported_resnet18.onnx; IN=data; SHAPE=[1,224,224,3]
+    NET=mxnet_exported_resnet18; M=${ONNX:-$B/models/mxnet_exported_resnet18.onnx}; IN=data; SHAPE=[1,224,224,3]     #### JO (2026-12-21): ONNX= as Resnet50TvTest
     PF="-image-layout=NHWC -image-mode=0to255 -image-channel-order=RGB"; MC="-vta-round-shift" ;;
   Resnet50Test)
     #### R50=tv: torchvision ResNet-50 (export_tv_resnet50.py -> $O/tv/resnet50.onnx; same input / output as the Caffe2 one)
