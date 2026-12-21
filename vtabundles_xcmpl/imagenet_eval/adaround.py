@@ -94,7 +94,7 @@ if 'in' in QP and k and k2:
     xs = np.arange(128) / qin; ref = (xs[None] - mean[:, None]) / std[:, None]; tv = lut[:, 128:]
     ok = (np.abs(tv) < 127) & (xs[None] <= (255.0 if NHWC else 1.0))
     s_in = 2.0 ** round(float(np.log2((ref[ok] * tv[ok]).sum() / (tv[ok] ** 2).sum())))
-    LUT = (torch.from_numpy(lut[:, 128:] * s_in), qin, norm_out); print('input: 1/%g steps, table scale 2^%d' % (qin, np.log2(s_in)))
+    LUT = (torch.from_numpy(lut[:, 128:] * s_in), qin, norm_out, s_in); print('input: 1/%g steps, table scale 2^%d' % (qin, np.log2(s_in)))
 k = re.search(r'avgpool_evta\([^,]+, 1\.0/([\d.]+), [^,]+, 1\.0/([\d.]+),', src_cpp)
 if 'avg' in QP and k: extra[[nd for nd in G.node if nd.op_type == 'GlobalAveragePool'][0].output[0]] = 1.0 / float(k.group(2)); print('avgpool out scale 1/%s' % k.group(2))
 k = re.findall(r'dequantize\([^,]+, [^,]+, \d+, 1/([\d.]+), 0 \)', src_cpp)
@@ -130,7 +130,9 @@ def forward(x, W, quant, stop=None, tap=None):
         elif t == 'Softmax': y = F.softmax(g(nd.input[0]), a.get('axis', -1))
         else: raise SystemExit('op ' + t)
         o = nd.output[0]
-        if quant and LUT is not None and o == LUT[2]:
+        if quant and LUT is not None and o == LUT[2] and 'in8' in QP:     # what a table over the 8-bit pixel would give: the exact normalized value on the table's grid
+            y = torch.clamp(torch.floor(y / LUT[3] + 0.5), -128, 127) * LUT[3]
+        elif quant and LUT is not None and o == LUT[2]:
             kx = torch.clamp(torch.floor((x.permute(0, 3, 1, 2) if NHWC else x) * LUT[1] + 0.5), 0, 127).long(); tb = LUT[0].to(x.device)      # std::round (pixels >= 0)
             y = torch.stack([tb[c][kx[:, c]] for c in range(kx.shape[1])], 1)
         if quant and o in extra and o not in sc:

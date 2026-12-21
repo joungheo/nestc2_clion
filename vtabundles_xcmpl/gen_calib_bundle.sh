@@ -41,7 +41,13 @@ QC=${QCAL:+-quantization-calibration=$QCAL}
 case $D in
   Resnet18Test)
     NET=mxnet_exported_resnet18; M=${ONNX:-$B/models/mxnet_exported_resnet18.onnx}; IN=data; SHAPE=[1,224,224,3]     #### JO (2026-12-21): ONNX= as Resnet50TvTest
-    PF="-image-layout=NHWC -image-mode=0to255 -image-channel-order=RGB"; MC="-vta-round-shift" ;;
+    #### JO changed (2026-12-21, docs/evta_accuracy.md 11.0): KL + pow2 MSE scales and -vta-res-round-comp as Resnet50TvTest
+    #### (ImageNet val 68.71 -> 69.94 %, with AdaRound 70.43 %; the shifts in the .cpp change: executables of the old bundle
+    #### need the old weights, hw/Resnet18Test/old_cfg/). Needs a profile with BINS=2048 (calib/..._n200_b2048.yaml.gz).
+    #### The old bundle: OLDCFG=1 gen_calib_bundle.sh Resnet18Test <..._calib_n200.yaml> (an option cannot be given twice)
+    # PF="-image-layout=NHWC -image-mode=0to255 -image-channel-order=RGB"; MC="-vta-round-shift" ;;
+    PF="-image-layout=NHWC -image-mode=0to255 -image-channel-order=RGB"; MC="-vta-round-shift"
+    [ -n "${OLDCFG:-}" ] || { MC="$MC -vta-res-round-comp"; DEF="-quantization-calibration=KL -quantization-pow2-mse=2"; } ;;
   Resnet50Test)
     #### R50=tv: torchvision ResNet-50 (export_tv_resnet50.py -> $O/tv/resnet50.onnx; same input / output as the Caffe2 one)
     NET=resnet50; M=$O/${R50:+$R50/}resnet50.onnx; IN=gpu_0/data_0; SHAPE=[1,3,224,224]

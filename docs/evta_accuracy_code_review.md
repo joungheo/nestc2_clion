@@ -6,7 +6,7 @@
 - commit 셋(`e22ebfb`, `0d1e99e`, `8daff41`)과 그 뒤 작업 트리에 더한 것(TF-slim / MXNet 구조, GPU, 흉내의 int8 지점)
 - 하드웨어와 vtalib는 바뀌지 않았다. 컴파일러 옵션 하나와 PC 스크립트들이다. bundle은 weight 파일만 바뀐다
 
-float에서 int8로 가며 잃는 top-1이 ResNet50 / 101 / 152에서 −0.86 / −2.26 / −2.43 %p였다(ResNet152는 처음에 52 %). 이 기간에 **−0.22 / −0.29 / −0.32 %p**가 됐다(DPU −0.1 / −0.8 / −2.18 %p). Resnet18은 −1.97 → −0.72 %p다.
+float에서 int8로 가며 잃는 top-1이 ResNet50 / 101 / 152에서 −0.86 / −2.26 / −2.43 %p였다(ResNet152는 처음에 52 %). 이 기간에 **−0.22 / −0.29 / −0.32 %p**가 됐다(DPU −0.1 / −0.8 / −2.18 %p). Resnet18은 −1.97 → −0.25 %p다(scale 방식을 ResNet50과 같게 바꾼 것 포함, [evta_accuracy.md](evta_accuracy.md) §11.0).
 
 기능마다 다음을 적는다.
 - 무엇을 왜 넣었나
@@ -42,7 +42,8 @@ float에서 int8로 가며 잃는 top-1이 ResNet50 / 101 / 152에서 −0.86 / 
 | 폭주하는 calibration 그림 빼기<br>`calib_trim.py` (§1) | `e22ebfb` | PC 스크립트 | – | – | 74.35 | – | 중 2 |
 | residual 덧셈 반올림 보정<br>`-vta-res-round-comp` (§2) | `e22ebfb` | 컴파일러 `VTASave.cpp`,<br>`gen_calib_bundle.sh` | 75.56 | 75.02 | 75.01 | 68.98 | 중 2, 하 1 |
 | 층별 비교 `layer_cmp.py` (§3) | `e22ebfb` | PC 스크립트 | – | – | – | – | 중 2 |
-| AdaRound `adaround.py`와<br>보드 흉내 (§4 – 5) | `8daff41`,<br>작업 트리 | PC 스크립트,<br>`gen_calib_bundle.sh` `ONNX=` | **75.93** | **76.16** | **76.46** | **69.96** | 상 2, 중 4, 하 3 |
+| AdaRound `adaround.py`와<br>보드 흉내 (§4 – 5) | `8daff41`,<br>작업 트리 | PC 스크립트,<br>`gen_calib_bundle.sh` `ONNX=` | **75.93** | **76.16** | **76.46** | 69.96 | 상 2, 중 4, 하 3 |
+| Resnet18의 scale을 KL + pow2-mse로<br>(`gen_calib_bundle.sh`, 새 실행 파일) + AdaRound | 작업 트리 | 스크립트 옵션 | – | – | – | **70.43** | 중 1 (§4.5) |
 | 써 보고 넣지 않은 것 (§6)<br>scale 탐색, bias 보정 | `0d1e99e` | PC 스크립트 | 이득 없음 | – | – | – | – |
 
 - Resnet18(`Resnet18Test`, MXNet 모델)은 이 Dir의 평가 셋(ImageNetV2)이 아니라 다른 셋 모델과 같은 ImageNet val로 잰 값이다(`PNG=<val dir>`).
@@ -211,6 +212,8 @@ if i.name in bnf: f_ = bnf[i.name]; w_ = torch.where(f_.abs()[:, None, None, Non
 ### 4.5 bundle 만들기
 
 `vtabundles_xcmpl/gen_calib_bundle.sh`: `ONNX=<file>`이 `Resnet50TvTest`(TF-slim 모델 포함)와 `Resnet18Test`의 모델 파일을 바꾼다. profile은 있던 것을 그대로 준다(activation scale이 바뀌지 않게).
+
+2026-12-21 밤: `Resnet18Test`의 기본 옵션을 `Resnet50TvTest`와 같게 했다(KL + `-quantization-pow2-mse=2` + `-vta-res-round-comp`; `OLDCFG=1`이 그 전 것). 이 경우는 scale이 바뀌어 `.cpp`의 shift가 달라지므로 실행 파일을 다시 빌드한다. 그 전 실행 파일과 weight는 `hw/Resnet18Test/old_cfg/`에 같이 둔다(**중**: 한 Dir의 실행 파일들이 weight 파일 하나를 같이 읽으므로, `.cpp`가 바뀌는 변경은 옛 실행 파일을 오류 없이 틀리게 만든다. 실행 파일이 weight 파일과 짝인지 확인하는 것이 없다).
 
 **확인.**
 - 모든 층에서 층 출력 오차가 가까운 쪽 반올림보다 작았다(네 모델, `NOT kept` 0줄).

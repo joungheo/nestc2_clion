@@ -293,12 +293,15 @@ $P $E/bias_corr.py $B/resnet50.onnx $B/resnet50.cpp lc.txt $E/calib_imagenetv2_2
 | float | 70.68 | – | 58.16 | – |
 | 그 전 (12-11의 bundle) | 68.71 (34,357) | −1.97 | 55.67 | 4.11 |
 | + `-vta-res-round-comp` | 68.98 (34,488) | −1.70 | – | 4.11 |
-| **+ AdaRound** | **69.96** (34,980) | **−0.72** | 57.63 | 4.11 |
+| + AdaRound | 69.96 (34,980) | −0.72 | 57.63 | 4.11 |
+| scale을 KL + pow2-mse로 (새 실행 파일),<br>반올림 보정 | 69.94 (34,970) | −0.74 | – | 4.06 |
+| **그 위에 AdaRound** | **70.43** (35,213) | **−0.25** | – | 4.06 |
 
 - 세 bundle은 `.cpp`가 같고 weight 파일만 다르다(보정 1,703 byte, AdaRound는 19.1 %가 ±1).
 - ImageNetV2 값은 참고다. AdaRound의 calibration 1,024장이 그 10,000장에서 뽑은 것이라 10 %가 겹친다.
 - PC 흉내(val 앞 20,000장): 68.86 → 69.97 %(float 70.66 %). 보드의 같은 20,000장은 13,778 → 13,992개로 흉내(13,773 → 13,994)와 같다.
-- **남은 −0.72 %p.** 이 bundle은 다른 세 모델과 설정이 다르다. 입력을 1/4 단계(64단계, 6비트)로 양자화하고, scale을 KL + `-quantization-pow2-mse=2` 없이 최댓값으로 정해 중간 층이 127단계 중 32 – 85단계만 쓴다. 그 옵션으로 다시 만들면 shift 값이 바뀌어 실행 파일도 다시 빌드해야 한다. 아직 하지 않았다.
+- **scale 방식을 다른 세 모델과 같게(아래 두 줄).** 위 네 줄의 bundle은 입력을 1/4 단계(64단계)로 양자화하고 scale을 최댓값으로 정해 중간 층이 127단계 중 32 – 85단계만 썼다. `-quantization-calibration=KL -quantization-pow2-mse=2`(profile은 bin 2,048개의 `..._calib_n200_b2048.yaml`)로 만들면 입력이 128단계(양수만 있는 값에서 int8의 끝), 중간 층 scale이 4배 세밀해지고 float과의 층별 상관이 0.89 – 0.98에서 0.98 – 0.999가 된다. shift 값이 바뀌므로 실행 파일을 다시 빌드한다. 4.06 ms는 같은 때 나란히 잰 값이고 그 전 실행 파일도 4.06 ms였다(위의 4.11은 다른 때의 값).
+- **새 설정이 이 Dir의 기본이다(12-21 밤부터).** `gen_calib_bundle.sh Resnet18Test`가 KL + pow2-mse + `-vta-res-round-comp`로 만들고(profile은 `..._calib_n200_b2048.yaml`), 보드와 PC의 `hw/Resnet18Test/`에는 새 `.cpp`로 빌드한 `_pcsys` / `_pcsysWC` 실행 파일과 새 weight가 있다. 그 전 설정의 실행 파일 전부와 그 weight / `.cpp`는 `hw/Resnet18Test/old_cfg/`로 옮겼다(그 안에서 돌리면 69.96 %의 weight를 읽는다; 새 weight와 섞으면 오류 없이 틀린 결과). 그 전 bundle을 다시 만들려면 `OLDCFG=1 gen_calib_bundle.sh Resnet18Test <..._calib_n200.yaml>`이다. 4-EVTA용 `MultiEVTAResnet18Test`는 그 전 설정 그대로다.
 - 스크립트: 이 모델은 conv 뒤에 BatchNorm이 남아 있어 합친 뒤 고르고 저장할 때 되돌린다. weight scale은 `WSCALE=max`로 준다. bundle 이름이 모델 파일 이름을 따르므로 AdaRound 모델 파일도 `mxnet_exported_resnet18.onnx`여야 한다(`Debug2_remote/vta/bundles/Resnet18Test/ada/`).
 
 ```bash
@@ -315,6 +318,12 @@ ONNX=$B/ada/mxnet_exported_resnet18.onnx ./gen_calib_bundle.sh Resnet18Test $B/m
 sudo /bin/sh -c "env PNG=/home/xilinx/JO/imagenet_val_tv224 imagenet_eval/eval_board.sh hw/Resnet18Test/vtaMxnetResnet18Bundle_pcsys r18_val_ada 50000"
 sudo /bin/sh -c "imagenet_eval/eval_board.sh hw/Resnet18Test/vtaMxnetResnet18Bundle_pcsys r18_v2_ada 10000"
 sudo sh -c "hw/script/run_prof.sh -s _pcsysWC -n 30 Resnet18Test"; grep THROUGHPUT hw/Resnet18Test/pcsysWC.log | tail -1
+# 새 설정 (지금 기본; 위는 OLDCFG=1을 붙인 그 전 설정의 명령이다): profile ..._calib_n200_b2048.yaml, 옵션 없이, WSCALE=max 없이
+./gen_calib_bundle.sh Resnet18Test $B/mxnet_exported_resnet18_calib_n200_b2048.yaml       # 가까운 쪽 반올림의 bundle (69.94 %)
+#   보드 dump -> layer_cmp.py -> adaround.py ... $B/ada/mxnet_exported_resnet18.onnx ... (위와 같음)
+ONNX=$B/ada/mxnet_exported_resnet18.onnx ./gen_calib_bundle.sh Resnet18Test $B/mxnet_exported_resnet18_calib_n200_b2048.yaml
+./collect_hw_bundles.py Resnet18Test; (cd build_pcsysWC && make -j12 vtaMxnetResnet18Bundle vtaMxnetResnet18Eval)    # 실행 파일도 보드로
+sudo /bin/sh -c "env PNG=/home/xilinx/JO/imagenet_val_tv224 imagenet_eval/eval_board.sh hw/Resnet18Test/vtaMxnetResnet18Bundle_pcsys r18_val_kl_ada 50000"
 # PC: float 기준
 ~/.venvs/onnxeval/bin/python imagenet_eval/float_ref_cnn.py resnet18 ../Debug2_remote/models/mxnet_exported_resnet18.onnx ~/data/imagenet_val_tv224 50000
 ```

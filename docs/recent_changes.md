@@ -28,6 +28,11 @@
 
 
 
+
+### 2026-12-21 23:20 ubuntu2 — Resnet18Test의 scale 방식 변경: 실행 파일을 다시 빌드해야 한다 (ImageNet val 69.96 -> 70.43 %)
+- **바뀐 것**: `gen_calib_bundle.sh Resnet18Test`의 기본이 KL + `-quantization-pow2-mse=2` + `-vta-res-round-comp`가 됐다(profile `..._calib_n200_b2048.yaml`). bundle `.cpp`의 shift 값이 바뀐다. 보드와 ubuntu2의 `hw/Resnet18Test/`는 새 `_pcsys` / `_pcsysWC` 실행 파일 + 새 weight이고, 그 전 실행 파일 전부와 그 weight는 `hw/Resnet18Test/old_cfg/`에 있다. [evta_accuracy.md](evta_accuracy.md) §11.0.
+- **다른 쪽이 할 일**: `Resnet18Test` bundle을 다시 만들고(§11.0의 명령, AdaRound 모델 파일 포함) 실행 파일을 다시 빌드한다. 그 전 `.cpp`로 빌드한 실행 파일을 새 weight 파일과 같이 쓰면 오류 없이 틀린 결과가 나온다. 그 전 bundle이 필요하면 `OLDCFG=1`.
+
 ### 2026-12-21 20:30 ubuntu2 — ResNet50 / 101 / 152, Resnet18의 weight를 AdaRound로 (ImageNet val 75.93 / 76.16 / 76.46 / 69.96 %)
 - **바뀐 것**: `imagenet_eval/adaround.py`(GPU; torchvision / TF-slim / MXNet 구조; 입력 / 평균 pool / fc의 int8도 흉내)가 weight의 올림 / 내림을 층 출력 오차로 정한 모델 파일(git 밖: `Debug2_remote/vta/bundles/<Dir>/resnet50_ada.onnx`, Resnet18은 `Resnet18Test/ada/mxnet_exported_resnet18.onnx`)을 만들고, `gen_calib_bundle.sh`가 `ONNX=<file>`로 그것을 받는다. weight 파일만 바뀐다(실행 파일, 시간 같음). 그 전 75.56 / 75.02 / 75.01 / 68.71 %. `Resnet18Test`는 `-vta-res-round-comp`도 켠 bundle이다. [evta_accuracy.md](evta_accuracy.md) §11, 코드 리뷰 [evta_accuracy_code_review.md](evta_accuracy_code_review.md).
 - **다른 쪽이 할 일**: `Resnet50TvTest` / `TfResnet101Test` / `TfResnet152Test` / `Resnet18Test` bundle을 다시 만들 때 §11의 명령으로 AdaRound 모델 파일을 먼저 만든다(없이 만들면 오류 없이 그 전 정확도의 bundle이 된다). 보드의 `hw/<Dir>/*.weights.bin`은 새 것으로 바꿔 두었다. torch는 GPU 판을 쓴다(`~/.venvs/torchgpu`).
