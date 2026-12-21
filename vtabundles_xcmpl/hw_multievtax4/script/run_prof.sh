@@ -264,6 +264,11 @@ for D in "$@"; do
     if [ "$(grep -c '^SUM: ' $D/$LOG.runs)" = 1 ]; then t="$t; $(sed -n 's/^SUM: //p' $D/$LOG.runs)"
     else more=$(sed -n 's/^SUM: /    /p' $D/$LOG.runs); fi
   fi
+  #### JO added (2026-12-22): executables without timing code (_sys / _pcsys*): GOPS = the main's THROUGHPUT fps x the
+  #### ops of one inference from the bundle .cpp (../fps_gops.py; nothing rebuilt, the .cpp beside the executable is read)
+  if ! grep -q 'per statement and run:\|VTA_SYNC' $D/$LOG && grep -q '^THROUGHPUT ' $D/$LOG; then
+    g=$(python3 ../fps_gops.py $D $D/$LOG 2>/dev/null | sed -n 's/^SUM: //p'); [ -n "$g" ] && { echo "  $g"; t="$t; $g"; }
+  fi
   #### JO changed: executable column, end of the per-line loop
   # printf "%-30s exit=%-3s %-10s %s\n" $D $rc "$res" "$t" >> $SUM
   #### JO changed (2026-10-31): + omp=<OMP_NUM_THREADS>

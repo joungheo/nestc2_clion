@@ -153,6 +153,9 @@ def call_args(stmt, name):
 FIRST_CONV = {}
 FIRST_INPUT_CALLS = {  # name: (index of C, of KH, of KW), None = the conv's own kernel
     'preprocess_conv0pack': (5, 10, 11),
+    #### JO added (2026-12-22): the streamed copy (same arguments); without it the packed conv0 was counted with its
+    #### packed kernel (Resnet50Tv 8.251 instead of 8.178 GOP)
+    'preprocess_conv0pack_stream': (5, 10, 11),
     'conv0pack_nhwc2vtaio': (5, 6, 7),
     'preprocess_nhwc2vtaio_zerofill': (5, None, None),
     'transpose_nhwc2vtaio_zerofill': (5, None, None),

@@ -1037,6 +1037,7 @@ sudo /bin/sh -c "BIN=vtahw_zcu102_1x16_i8w8a32_16_16_19_18_sa_alux3_400mhz_rq.bi
   - 로그는 `hw/<Dir>/<suffix에서 앞의 _를 뺀 이름>.log`다. 예: `-s _systimed` → `hw/DeiTTest/systimed.log`. 한 Dir에 실행 파일이 여럿이면 `systimed_<실행 파일>.log`.
   - `_prof` 로그에는 `prof_summary.py` 요약(`<log>.sum`, conv마다 시간과 GOPS)이 붙는다.
   - `_timed` 로그에는 `run_times.py` 요약(추론마다 시간, 중앙값, GOPS)이 붙고, 문장별 시간은 `timing.csv`에 남는다.
+  - 측정 코드가 없는 실행 파일(`_sys`, `_pcsys*`)의 로그에는 `fps_gops.py` 요약이 붙는다: main의 `THROUGHPUT` 줄의 fps × bundle `.cpp`에서 센 한 장의 연산량(GOP) = GOPS. Dir에 bundle `.cpp`가 있어야 한다(다시 빌드할 것은 없다).
   - Dir마다 한 줄씩 `hw/result/<suffix>_summary.txt`에 남는다(exit, golden, 전체 시간).
   - `_timed` / `_systimed`의 요약 줄(2026-11-22부터):
     - 1장의 연산량과 fps: `whole run median 22.537 ms, 164.19 GOPS (3.700 GOP), 44.4 fps`
@@ -1341,6 +1342,7 @@ sudo ./gemmprobe ident                         # 새 bitstream의 GEMM 기본 �
 | 문서를 보고서용 Word로 (표가 본문 폭에 맞음) | PC (pandoc, LibreOffice) | `utils/md2docx/md2docx.py docs/<문서>.md [out.docx] [-pdf]` (기본 출력 `docs/docx/<문서>.docx`) ([doc_writing_rules.md](doc_writing_rules.md) §1.2) |
 | bundle 문장마다 시간 재는 사본 | (CMake가 부름) | `vtabundles_xcmpl/timed_bundle.py <in.cpp> <out.cpp> [csv]` |
 | `_timed` 로그 요약 | (run_prof.sh가 부름) | `vtabundles_xcmpl/run_times.py <Dir> <log>` |
+| 측정 코드 없는 실행 파일의 GOPS | (run_prof.sh가 부름) | `vtabundles_xcmpl/fps_gops.py <Dir> <log>` |
 | PC 온도 기록 | 첫 PC | `nohup /home/ubuntu/npuprg/templog/templog.sh &` → `templog/temp_<날짜_시각>.log` |
 
 넣을 것:

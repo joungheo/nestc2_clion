@@ -32,8 +32,8 @@ DPU S의 114 % / 119 %다. VGG16과 Inception v3는 아직 남았다(§4).
 | 모델 | float 모델 | 연산량<br>(GOP) | 처음<br>(ms) | 지금<br>(ms) | 지금<br>(fps) | DPU S<br>(fps) | DPU S 대비<br>(%) |
 |---|---|---|---|---|---|---|---|
 | ResNet50 (참고) | torchvision = DPU | 8.18 | – | 9.88 | 101.2 | 79.92 | 127 |
-| ResNet101 | TF-slim = DPU | 14.46 | 26.1 | 18.63 | 53.7 | 47.09 | 114 |
-| ResNet152 | TF-slim = DPU | 21.83 | – | 26.17 | 38.2 | 32.01 | 119 |
+| ResNet101 | TF-slim = DPU | 14.39 | 26.1 | 18.63 | 53.7 | 47.09 | 114 |
+| ResNet152 | TF-slim = DPU | 21.81 | – | 26.17 | 38.2 | 32.01 | 119 |
 | ResNet101 | torchvision | 15.68 | 47.7 | 17.68 | 56.6 | (47.09) | (120) |
 | ResNet152 | torchvision | 약 23 | 38.5 | 25.62 | 39.0 | (32.01) | (122) |
 | Inception v1 | TF-slim = DPU | 3.0 | – | 12.27 | 81.5 | 192.6 | 42 |
