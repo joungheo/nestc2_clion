@@ -247,3 +247,24 @@ P=~/.venvs/onnxeval/bin/python; B=Debug2_remote/vta/bundles/Resnet50TvTest
 $P vtabundles_xcmpl/imagenet_eval/layer_cmp.py $B/resnet50.onnx <png> <dump dir> > lc.txt
 $P vtabundles_xcmpl/imagenet_eval/res_round_emu.py $B/resnet50.onnx $B/resnet50.cpp lc.txt ~/data/imagenet_val_tv224 20000 float plain board comp even
 ```
+
+## 10. 남은 손실을 줄이려는 두 시도: 층별 scale 탐색, bias 보정 (2026-12-21, 둘 다 효과 없음)
+
+**구성.** PC 흉내(onnxruntime), torchvision ResNet50, scale은 §9의 bundle 것, residual 덧셈은 §9의 보정을 넣은 방식. calibration은 ImageNetV2 200장, 검증은 ImageNet val 앞 20,000장(float 76.20 %). 보드에서는 재지 않았다.
+
+| 방식 | top-1<br>(%) | float 대비<br>(%p) |
+|---|---|---|
+| 지금 (§9의 bundle과 같은 계산) | 75.73 | −0.47 |
+| 층별 scale 탐색 (6개 tensor의 지수가 바뀜) | 75.75 | −0.45 |
+| bias 보정 | 74.38 | −1.82 |
+
+- **층별 scale 탐색(`scale_search.py`):** int8 tensor 69개를 하나씩 scale × 2, ÷ 2로 바꿔 보고, calibration 그림에서 softmax가 float에 가까워지면(KL) 채택한다. calibration의 KL은 0.0487 → 0.0420으로 줄지만 검증 정확도는 그대로다. 지금의 고르기(KL + 거듭제곱 MSE)로 충분하다.
+  - 반올림 보정을 넣지 않은 흉내로 먼저 돌리면 21개가 바뀌고 75.38 → 75.68 %가 된다. residual에 들어가는 conv의 scale을 키워 §9의 치우침을 피한 것이라 §9와 겹친다.
+- **bias 보정(`bias_corr.py`):** conv마다 출력의 채널별 평균이 float과 어긋난 만큼 bias에서 뺀다(앞 층부터). 정확도가 1.3 %p 떨어진다. 뒤쪽 층에서 평균 오차가 float 평균만큼 크다(layer4: rms 0.07 대 0.07 – 0.19). 큰 값 몇 개를 127에서 자른 것이 평균을 끌어내린 것인데, 그것을 모든 화소의 bias로 메우면 보통 값이 틀어진다.
+- **결론:** 남은 −0.45 %p는 지수 고르기나 평균 어긋남이 아니라 8비트로 값을 반올림하고 자르는 것 자체에서 온다. 남은 후보는 weight의 반올림 방향을 층 출력 오차가 작아지게 정하는 것(AdaRound 계열, DPU 양자화기의 fast finetune에 해당)과 scale을 정수 배율로 두는 것(requantize에 lane별 곱셈기가 필요한 하드웨어 변경, [evta_todo.md](evta_todo.md))이다.
+
+```bash
+P=~/.venvs/onnxeval/bin/python; B=Debug2_remote/vta/bundles/Resnet50TvTest; E=vtabundles_xcmpl/imagenet_eval   # lc.txt: §9.3의 layer_cmp.py 출력
+$P $E/scale_search.py $B/resnet50.onnx $B/resnet50.cpp lc.txt $E/calib_imagenetv2_200.txt ~/data/imagenetv2_png224 scales.json ~/data/imagenet_val_tv224 20000 3
+$P $E/bias_corr.py $B/resnet50.onnx $B/resnet50.cpp lc.txt $E/calib_imagenetv2_200.txt ~/data/imagenetv2_png224 out.onnx ~/data/imagenet_val_tv224 20000
+```

@@ -72,6 +72,7 @@ CNN은 CPU에 남은 일이 거의 없다. 더 빨라지려면 EVTA 자체(sched
 | H8 배열만 2배 클럭 (DPU 방식) | | GEMM 최대 2배 | 남음 (`evta_systolic.md` 후보 C) |
 | INT8 2-MAC packing | DSP 하나에 곱 2개 (WP486) | 같은 DSP로 MAC 2배 | 남음 (`evta_systolic.md` 후보 D) |
 | KV260 이식 | 제품 후보 보드, 약 300 MHz | 제품화 | 합성 안 함 |
+| requantize에 정수 배율 (2026-12-21) | scale을 2의 거듭제곱이 아닌 값으로: `(x × M) >> n`, M은 8 – 16비트. GEMM / ALU / STORE의 requantize에 lane마다 곱셈기(32개), residual 덧셈의 두 입력에도 배율 | 양자화 손실(ResNet50 −0.59 %p, DPU −0.1 %p)을 줄일 후보. DPU도 거듭제곱만 쓰므로 꼭 필요한지는 미확인 | 나중에 고려. DSP가 이미 DPU의 106 % (`evta_accuracy.md` §10) |
 
 host PC 냉각이 고쳐질 때까지 그 PC에서는 모든 코어를 쓰는 합성을 하지 않는다(`host_pc_shutdown.md`). 합성은 `ubuntu2`에서 한다.
 
