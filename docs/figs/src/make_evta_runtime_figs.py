@@ -22,6 +22,111 @@ def fig(num, name):
     return deco
 
 
+#### JO added (2026-12-23): the five layers with their functions / files, and the steps of one conv beside them
+@fig(0, "five_layers")
+def f0():
+    s = Svg(1240, 1104, "Vertune 소프트웨어 / 하드웨어 5층 구조와 conv 하나의 실행 순서",
+            ["왼쪽: 다섯 층이 맡은 일과 대표 함수 / 파일.  오른쪽: 번들의 conv 하나가 각 층에서 거치는 단계 (①~⑧).",
+             "runtime 계열 파일은 vtalib-zcu102-systolic/ 기준이다."])
+    LX, LW, RX, RW = 84, 656, 780, 400
+    s.text(LX, 112, "층: 역할, 함수, 파일", 15, weight="bold", color="#333333")
+    s.text(RX, 112, "conv 하나가 실행되는 순서", 15, weight="bold", color="#333333")
+    H, GAP, Y0 = 142, 34, 124
+    layers = [
+        ("cpu", "1. 컴파일러", "Glow + NEST-C VTA backend",
+         ["모델(ONNX)을 int8로 양자화하고 연산을 합친 뒤(fusion),",
+          "어떤 커널을 어떤 인자로 부를지 정해 C++ 번들로 쓴다."],
+         "findResidualFusions,  findPoolFusions   (실행 파일: model-compiler)",
+         "lib/Backends/VTA/VTA.cpp,  VTASave.cpp,  VTASchedules.h",
+         "번들: <net>.cpp (함수 호출과 인자)  +  <net>.weights.bin"),
+        ("new", "2. 커널 라이브러리", "번들 라이브러리 = 연산 커널",
+         ["연산 하나(conv, pool, add …)를 SAVTA에서 돌리는 함수 모음.",
+          "SRAM 크기에 맞게 타일로 나누고 명령의 순서를 정한다."],
+         "convolution_wo_tr,  maxpool_evta,  elemadd_evta,  conv_kernel",
+         "lib/Bundle/VTABundle.cpp,  include/Bundle/VTABundle.h",
+         "low level API 호출"),
+        ("evta", "3. VTA runtime", "low level API (TVM VTA에서 온 C API)",
+         ["API 호출을 256비트 명령과 uop(명령이 반복하는 작은 연산)로",
+          "바꿔 큐에 쌓는다. 버퍼 관리와 명령 재사용(replay)도 맡는다."],
+         "VTALoadBuffer2D,  VTAPushGEMMOp,  VTAPushALUOp,  VTASynchronize",
+         "include/zcu102/vta/runtime.h,  cmd_queue.h,  lib/zcu102/api.cc",
+         "명령 열의 물리 주소와 개수"),
+        ("mem", "4. 드라이버", "사용자 공간 드라이버 (커널 모듈 아님)",
+         ["레지스터를 써서 SAVTA를 시작하고 끝났는지 확인한다.",
+          "연속 메모리(CMA) 할당과 cache flush / invalidate를 맡는다."],
+         "VTADeviceRun,  VTAMemAlloc,  VTAFlushCache",
+         "include/zcu102/vta/driver.h,  lib/zcu102/pynq_driver.cc",
+         "레지스터 쓰기 (AXI-Lite),  명령과 데이터는 DRAM으로"),
+        ("hls", "5. SAVTA", "NPU 하드웨어 (FPGA)",
+         ["fetch / load / compute / store 네 블록이 따로 돌며 token으로",
+          "순서를 맞춘다. compute = 32×32 systolic GEMM + 16-lane ALU."],
+         "fetch,  load,  compute (GEMM, ALU),  store",
+         "vta-hw-zcu102-systolic/hardware/xilinx/rtl/*.v", None),
+    ]
+    steps = [
+        [("①", "PC에서 한 번: conv의 타일 크기와 shift를 정해"), ("", "번들에 convolution_wo_tr(...) 호출문을 쓴다."),
+         ("", "번들은 vtalib과 함께 보드용 실행 파일로 빌드한다.")],
+        [("②", "추론마다 번들이 convolution_wo_tr을 부른다."),
+         ("③", "출력을 타일로 나누고, conv_kernel이 타일마다"), ("", "LOAD → GEMM → (ALU) → STORE 순서를 정한다."),
+         ("", "relu, 잔차 add, max pool도 이 안에서 처리한다.")],
+        [("④", "명령과 uop을 큐(CMA 메모리)에 쌓는다."), ("", "VTADepPush / Pop이 블록 사이 token을 넣는다."),
+         ("⑤", "VTASynchronize: 끝에 FINISH 명령을 붙이고"), ("", "큐를 cache flush한 뒤 드라이버를 부른다.")],
+        [("⑥", "VTADeviceRun: fetch 레지스터에 명령 주소와"), ("", "개수를 쓰고 START를 쓴다."),
+         ("", "그 뒤 done 레지스터를 읽으며 기다린다(polling).")],
+        [("⑦", "fetch가 명령을 읽어 세 블록에 나눠 준다."), ("", "load: 입력과 weight를 DRAM → SRAM"),
+         ("", "compute: 곱셈 누적, int8로 변환   store: → DRAM"), ("⑧", "FINISH에서 done이 켜지고 CPU가 다음으로 간다.")],
+    ]
+    ys = [Y0 + i * (H + GAP) for i in range(5)]
+    for (kind, name, sub, desc, fn, files, down), st, y in zip(layers, steps, ys):
+        fill, stroke = C[kind]
+        s.rect(LX, y, LW, H, fill, stroke, 1.6, 8)
+        s.text(LX + 14, y + 26, name, 17, weight="bold", color="#111111")
+        s.text(LX + LW - 14, y + 26, sub, 13.5, anchor="end", weight="bold", color=stroke if kind != "mem" else "#555555")
+        s.lines(LX + 14, y + 51, desc, 13.5, lh=20)
+        s.line(LX + 14, y + 82, LX + LW - 14, y + 82, color=stroke, sw=0.8)
+        s.text(LX + 14, y + 104, "함수" if kind != "hls" else "블록", 12.5, weight="bold", color="#555555")
+        s.text(LX + 54, y + 104, fn, 12.5, mono=True)
+        s.text(LX + 14, y + 127, "파일", 12.5, weight="bold", color="#555555")
+        s.text(LX + 54, y + 127, files, 12.5, mono=True)
+        if down:
+            s.arrow(LX + 60, y + H, LX + 60, y + H + GAP - 2, "a", 2)
+            s.text(LX + 74, y + H + 22, down, 12.5, color="#333333")
+        # the steps of the conv beside the layer
+        s.rect(RX, y, RW, H, "#ffffff", stroke, 1.4, 8)
+        s.line(LX + LW, y + H / 2, RX, y + H / 2, color=stroke, sw=1.2, dash="4,3")
+        lh = 27
+        ty = y + H / 2 - (len(st) - 1) * lh / 2 + 5
+        for i, (n, t) in enumerate(st):
+            if n:
+                s.text(RX + 12, ty + i * lh, n, 17, weight="bold", color="#c0392b")
+            s.text(RX + 38, ty + i * lh, t, 13.5)
+        if down:
+            s.arrow(RX + 60, y + H, RX + 60, y + H + GAP - 2, "a", 2)
+    # where each layer runs
+    for y1, y2, label in [(ys[0], ys[0] + H, "PC"), (ys[1], ys[3] + H, "보드 CPU (Arm A53)"), (ys[4], ys[4] + H, "FPGA (PL)")]:
+        s.rect(36, y1, 32, y2 - y1, "#f3f6fa", "#8a99ab", 1.2, 4)
+        cy = (y1 + y2) / 2
+        s.add(f'<g transform="rotate(-90 57 {cy:.1f})">')
+        s.text(57, cy, label, 13.5, anchor="middle", weight="bold", color="#44505e")
+        s.add('</g>')
+    # replay: from the second call with the same arguments
+    R = RX + RW
+    a, b = ys[1] + 30, ys[3] + 45
+    s.path(f"M{R},{a} H{R + 24} V{b} H{R + 3}", "g", 2.2, arrow="g", dash="7,4")
+    s.add(f'<g transform="rotate(90 {R + 34} {(a + b) / 2:.1f})">')
+    s.text(R + 34, (a + b) / 2, "같은 인자의 두 번째 호출부터: ③~⑤를 건너뜀 (replay)", 13, anchor="middle", weight="bold",
+           color="#3c8a35")
+    s.add('</g>')
+    y = ys[4] + H + 22
+    s.rect(36, y, R - 36, 92, "#f6fbf4", "#3c8a35", 1.2, 6)
+    s.text(50, y + 25, "반복 호출은 더 짧다 (replay)", 14, weight="bold", color="#3c8a35")
+    s.lines(50, y + 48, [
+        "첫 호출이 만든 명령을 기록해 두고, 같은 인자로 다시 부르면 버퍼 주소만 맞춰 그대로 실행한다 (cmd_queue.h, VTAReplayBegin).",
+        "EVTA가 하나인 bitstream에서는 ⑧을 기다리지 않고 다음 연산의 명령을 이어서 넘긴다 (EVTA_ASYNC, EVTA_CHAIN 기본 켜짐)."],
+        13, lh=22)
+    return s
+
+
 @fig(1, "layers")
 def f1():
     s = Svg(1240, 1010, "그림 1. EVTA software 계층: 생성된 bundle부터 레지스터까지",
@@ -345,6 +450,57 @@ def f6():
         "copy 0 혼자: multi4 bitstream의 HP register slice 때문에 single bitstream보다 +1.1 %.",
         "EVTA 둘이 같이: DDR 컨트롤러 공유로 copy마다 +0.9 ms (HP1+HP2는 같은 DDR 포트라 +1.25 ms). 대역폭이 아니라 지연.",
         "CPU 쪽: 폴링 thread 4개가 A53 4코어를 나눔 (OMP_NUM_THREADS=1 권장)."])
+    return s
+
+
+#### JO added (2026-12-23): five_layers in short, 16:9 for slides (no figure number in the title: the user's rule since 12-23)
+@fig(7, "five_layers_short")
+def f7():
+    s = Svg(1200, 675, "Vertune 5층 구조와 conv 하나의 실행 순서")
+    LX, LW, RX, RW, H, GAP, Y0 = 80, 640, 752, 384, 102, 16, 84
+    s.text(LX, 73, "층: 하는 일과 대표 함수", 14.5, weight="bold", color="#555555")
+    s.text(RX, 73, "conv 하나의 실행 순서", 14.5, weight="bold", color="#555555")
+    rows = [
+        ("cpu", "컴파일러", "Glow + NEST-C VTA backend", "모델을 int8로 양자화하고 연산을 합쳐 C++ 번들과 weight 파일로 쓴다",
+         "model-compiler, VTASave.cpp", "①", "conv를 커널 호출문으로 쓴다", "타일 크기와 shift도 이때 정한다 (한 번)"),
+        ("new", "커널 라이브러리", "번들 라이브러리", "conv, pool, add 같은 연산을 SRAM 크기에 맞게 나눠 실행한다",
+         "convolution_wo_tr, maxpool_evta, elemadd_evta", "②", "타일로 나누고 순서를 정한다",
+         "relu, 잔차 add, pool도 함께 처리한다"),
+        ("evta", "VTA runtime", "low level API", "API 호출을 256비트 명령과 uop으로 바꾸고, 만든 명령을 재사용한다",
+         "VTALoadBuffer2D, VTAPushGEMMOp, VTASynchronize", "③", "명령을 만들어 큐에 쌓는다", "블록 사이 순서를 맞추는 token도 넣는다"),
+        ("mem", "드라이버", "사용자 공간", "레지스터로 시작시키고 끝을 확인한다. 연속 메모리(CMA)를 관리한다",
+         "VTADeviceRun, VTAMemAlloc, VTAFlushCache", "④", "명령 주소와 개수를 주고 시작시킨다", "done 레지스터를 읽어 끝을 확인한다"),
+        ("hls", "SAVTA", "NPU 하드웨어", "네 블록이 동시에 돈다. 32×32 systolic GEMM과 16-lane ALU로 계산한다",
+         "fetch, load, compute, store", "⑤", "LOAD → GEMM / ALU → STORE", "입력, weight는 DRAM에서, 결과는 DRAM으로"),
+    ]
+    ys = [Y0 + i * (H + GAP) for i in range(5)]
+    for i, ((kind, name, sub, role, fn, n, step, more), y) in enumerate(zip(rows, ys)):
+        fill, stroke = C[kind]
+        s.rect(LX, y, LW, H, fill, stroke, 1.8, 8)
+        s.text(LX + 16, y + 32, f"{i + 1}. {name}", 20, weight="bold", color="#111111")
+        s.text(LX + LW - 16, y + 31, sub, 15, anchor="end", weight="bold", color=stroke if kind != "mem" else "#555555")
+        s.text(LX + 16, y + 60, role, 15, color="#222222")
+        s.text(LX + 16, y + 86, fn, 14, mono=True, color="#333333")
+        s.line(LX + LW, y + H / 2, RX, y + H / 2, color=stroke, sw=1.2, dash="4,3")
+        s.rect(RX, y, RW, H, "#ffffff", stroke, 1.6, 8)
+        s.text(RX + 14, y + H / 2 + 9, n, 25, weight="bold", color="#c0392b")
+        s.text(RX + 52, y + 45, step, 17, weight="bold", color="#111111")
+        s.text(RX + 52, y + 73, more, 14.5, color="#444444")
+        if i < 4:
+            s.arrow(LX + LW / 2, y + H, LX + LW / 2, y + H + GAP - 1, "a", 2.2)
+            s.arrow(RX + RW / 2, y + H, RX + RW / 2, y + H + GAP - 1, "a", 2.2)
+    for y1, y2, label in [(ys[0], ys[0] + H, "PC"), (ys[1], ys[3] + H, "보드 CPU (Arm A53)"), (ys[4], ys[4] + H, "FPGA")]:
+        s.rect(30, y1, 36, y2 - y1, "#f3f6fa", "#8a99ab", 1.2, 4)
+        cy = (y1 + y2) / 2
+        s.add(f'<g transform="rotate(-90 54 {cy:.1f})">')
+        s.text(54, cy, label, 15, anchor="middle", weight="bold", color="#44505e")
+        s.add('</g>')
+    # replay: the recorded instructions go straight to the driver
+    R, a, b = RX + RW, ys[1] + 24, ys[3] + H / 2
+    s.path(f"M{R},{a} H{R + 20} V{b} H{R + 3}", "g", 2.4, arrow="g", dash="7,4")
+    s.add(f'<g transform="rotate(90 {R + 32} {(a + b) / 2:.1f})">')
+    s.text(R + 32, (a + b) / 2, "두 번째 호출부터 명령 재사용 (replay)", 14, anchor="middle", weight="bold", color="#3c8a35")
+    s.add('</g>')
     return s
 
 

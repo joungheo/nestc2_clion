@@ -1,4 +1,4 @@
-# EVTA 소프트웨어 스택 한눈에: 모델 파일에서 EVTA 레지스터까지 (그림 11장)
+# EVTA 소프트웨어 스택 한눈에: 모델 파일에서 EVTA 레지스터까지 (그림 13장)
 
 NEST-C 컴파일러와 EVTA runtime 전체를 그림 순서대로 설명하는 입구 문서다. VTA, Glow, NEST-C를 처음 보는 사람(다른 컴파일러·runtime과
 비교하려는 세션 포함)이 이 문서 하나로 구조를 잡고, 자세한 내용은 각 절의 링크로 들어가면 된다.
@@ -16,7 +16,7 @@ NEST-C 컴파일러와 EVTA runtime 전체를 그림 순서대로 설명하는 �
 - 기준: 2026-11-07 `main`.
 - 그림 생성:
   - `python3 docs/figs/src/make_evta_compiler_figs.py` (C1 ~ C5)
-  - `python3 docs/figs/src/make_evta_runtime_figs.py` (1 ~ 6)
+  - `python3 docs/figs/src/make_evta_runtime_figs.py` (1 ~ 6, §0.1의 두 그림은 인자 0, 7)
 - 숫자는 ZCU102 보드 실측이다(A53 1.2 GHz × 4, EVTA 400 MHz systolic `_rq` bitstream, OMP 1).
 
 ## 0. 세 줄 요약
@@ -31,6 +31,24 @@ NEST-C 컴파일러와 EVTA runtime 전체를 그림 순서대로 설명하는 �
 3. **Resnet18 한 번 24.07 ms 중 97 %가 EVTA 시간이다.**
    - 컴파일러가 층 사이 데이터를 EVTA layout으로 묶어 두고 연산을 합쳐 놓은 덕이다.
    - 반대로 EVTA가 못 하는 연산(MobileNetV2의 depthwise 등)은 CPU의 단순 루프로 가서 전체를 지배한다(1110 ms 중 97 %).
+
+## 0.1 다섯 층과 conv 하나의 실행 순서
+
+요약:
+
+![Vertune 5층 구조 요약](figs/evta_rt_07_five_layers_short.svg)
+
+자세히:
+
+![Vertune 5층 구조와 conv 하나의 실행 순서](figs/evta_rt_00_five_layers.svg)
+
+- **전체 기술(컴파일러부터 하드웨어까지 다섯 층)의 이름은 Vertune(벌튠)이고, SAVTA는 그중 하드웨어 IP(5층)의 이름이다.** 코드와 파일 이름은 EVTA 그대로다.
+- **low level API는 3층(VTA runtime)의 C API다.** 명령을 만드는 가장 낮은 층의 함수들이고, 드라이버 API는 시작, 대기, 메모리만 맡는다.
+- **커널은 2층(번들 라이브러리)의 연산 함수다.**
+  - 원래 TVM은 컴파일러가 커널 코드를 모델마다 생성한다. 여기서는 사람이 짠 함수를 두고, 컴파일러는 부를 함수와 인자를 정한다.
+  - Linux 커널이나 conv의 kernel(필터 weight)과는 다른 뜻이다.
+- **자세한 그림의 ⑥의 대기와 ⑧은 첫 호출 기준이다.** 반복 호출은 기록한 명령을 바로 실행한다(replay, 그림 아래 상자).
+- 그림만 다시 만들기: `python3 docs/figs/src/make_evta_runtime_figs.py 0 7`
 
 ## 1. 큰 흐름: 두 번의 컴파일러 실행과 보드 빌드
 

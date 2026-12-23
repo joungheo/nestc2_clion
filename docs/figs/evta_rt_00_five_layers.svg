@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="1104" viewBox="0 0 1240 1104" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif">
+<title>Vertune 소프트웨어 / 하드웨어 5층 구조와 conv 하나의 실행 순서</title>
+<defs>
+<marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker>
+<marker id="arb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f5f98"/></marker>
+<marker id="aro" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c06a10"/></marker>
+<marker id="arg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3c8a35"/></marker>
+<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker>
+<marker id="arp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6d4596"/></marker>
+<marker id="ary" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a7b00"/></marker>
+<marker id="ark" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888888"/></marker>
+</defs>
+<rect x="0.0" y="0.0" width="1240.0" height="1104.0" rx="0" fill="#ffffff" stroke="none" stroke-width="1.2"/>
+<text x="24.0" y="38.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="22" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">Vertune 소프트웨어 / 하드웨어 5층 구조와 conv 하나의 실행 순서</text>
+<text x="24.0" y="64.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">왼쪽: 다섯 층이 맡은 일과 대표 함수 / 파일.  오른쪽: 번들의 conv 하나가 각 층에서 거치는 단계 (①~⑧).</text>
+<text x="24.0" y="84.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">runtime 계열 파일은 vtalib-zcu102-systolic/ 기준이다.</text>
+<text x="84.0" y="112.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15" text-anchor="start" font-weight="bold" fill="#333333" xml:space="preserve">층: 역할, 함수, 파일</text>
+<text x="780.0" y="112.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15" text-anchor="start" font-weight="bold" fill="#333333" xml:space="preserve">conv 하나가 실행되는 순서</text>
+<rect x="84.0" y="124.0" width="656.0" height="142.0" rx="8" fill="#fde5cc" stroke="#c06a10" stroke-width="1.6"/>
+<text x="98.0" y="150.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="17" text-anchor="start" font-weight="bold" fill="#111111" xml:space="preserve">1. 컴파일러</text>
+<text x="726.0" y="150.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="end" font-weight="bold" fill="#c06a10" xml:space="preserve">Glow + NEST-C VTA backend</text>
+<text x="98.0" y="175.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">모델(ONNX)을 int8로 양자화하고 연산을 합친 뒤(fusion),</text>
+<text x="98.0" y="195.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">어떤 커널을 어떤 인자로 부를지 정해 C++ 번들로 쓴다.</text>
+<line x1="98.0" y1="206.0" x2="726.0" y2="206.0" stroke="#c06a10" stroke-width="0.8"/>
+<text x="98.0" y="228.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="bold" fill="#555555" xml:space="preserve">함수</text>
+<text x="138.0" y="228.0" font-family="'DejaVu Sans Mono', Consolas, monospace" font-size="12.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">findResidualFusions,  findPoolFusions   (실행 파일: model-compiler)</text>
+<text x="98.0" y="251.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="bold" fill="#555555" xml:space="preserve">파일</text>
+<text x="138.0" y="251.0" font-family="'DejaVu Sans Mono', Consolas, monospace" font-size="12.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">lib/Backends/VTA/VTA.cpp,  VTASave.cpp,  VTASchedules.h</text>
+<line x1="144.0" y1="266.0" x2="144.0" y2="298.0" stroke="#333333" stroke-width="2" marker-end="url(#ara)"/>
+<text x="158.0" y="288.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">번들: &lt;net&gt;.cpp (함수 호출과 인자)  +  &lt;net&gt;.weights.bin</text>
+<rect x="780.0" y="124.0" width="400.0" height="142.0" rx="8" fill="#ffffff" stroke="#c06a10" stroke-width="1.4"/>
+<line x1="740.0" y1="195.0" x2="780.0" y2="195.0" stroke="#c06a10" stroke-width="1.2" stroke-dasharray="4,3"/>
+<text x="792.0" y="173.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="17" text-anchor="start" font-weight="bold" fill="#c0392b" xml:space="preserve">①</text>
+<text x="818.0" y="173.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">PC에서 한 번: conv의 타일 크기와 shift를 정해</text>
+<text x="818.0" y="200.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">번들에 convolution_wo_tr(...) 호출문을 쓴다.</text>
+<text x="818.0" y="227.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">번들은 vtalib과 함께 보드용 실행 파일로 빌드한다.</text>
+<line x1="840.0" y1="266.0" x2="840.0" y2="298.0" stroke="#333333" stroke-width="2" marker-end="url(#ara)"/>
+<rect x="84.0" y="300.0" width="656.0" height="142.0" rx="8" fill="#dcefd6" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="98.0" y="326.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="17" text-anchor="start" font-weight="bold" fill="#111111" xml:space="preserve">2. 커널 라이브러리</text>
+<text x="726.0" y="326.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="end" font-weight="bold" fill="#3c8a35" xml:space="preserve">번들 라이브러리 = 연산 커널</text>
+<text x="98.0" y="351.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">연산 하나(conv, pool, add …)를 SAVTA에서 돌리는 함수 모음.</text>
+<text x="98.0" y="371.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">SRAM 크기에 맞게 타일로 나누고 명령의 순서를 정한다.</text>
+<line x1="98.0" y1="382.0" x2="726.0" y2="382.0" stroke="#3c8a35" stroke-width="0.8"/>
+<text x="98.0" y="404.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="bold" fill="#555555" xml:space="preserve">함수</text>
+<text x="138.0" y="404.0" font-family="'DejaVu Sans Mono', Consolas, monospace" font-size="12.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">convolution_wo_tr,  maxpool_evta,  elemadd_evta,  conv_kernel</text>
+<text x="98.0" y="427.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="bold" fill="#555555" xml:space="preserve">파일</text>
+<text x="138.0" y="427.0" font-family="'DejaVu Sans Mono', Consolas, monospace" font-size="12.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">lib/Bundle/VTABundle.cpp,  include/Bundle/VTABundle.h</text>
+<line x1="144.0" y1="442.0" x2="144.0" y2="474.0" stroke="#333333" stroke-width="2" marker-end="url(#ara)"/>
+<text x="158.0" y="464.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">low level API 호출</text>
+<rect x="780.0" y="300.0" width="400.0" height="142.0" rx="8" fill="#ffffff" stroke="#3c8a35" stroke-width="1.4"/>
+<line x1="740.0" y1="371.0" x2="780.0" y2="371.0" stroke="#3c8a35" stroke-width="1.2" stroke-dasharray="4,3"/>
+<text x="792.0" y="335.5" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="17" text-anchor="start" font-weight="bold" fill="#c0392b" xml:space="preserve">②</text>
+<text x="818.0" y="335.5" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">추론마다 번들이 convolution_wo_tr을 부른다.</text>
+<text x="792.0" y="362.5" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="17" text-anchor="start" font-weight="bold" fill="#c0392b" xml:space="preserve">③</text>
+<text x="818.0" y="362.5" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">출력을 타일로 나누고, conv_kernel이 타일마다</text>
+<text x="818.0" y="389.5" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">LOAD → GEMM → (ALU) → STORE 순서를 정한다.</text>
+<text x="818.0" y="416.5" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">relu, 잔차 add, max pool도 이 안에서 처리한다.</text>
+<line x1="840.0" y1="442.0" x2="840.0" y2="474.0" stroke="#333333" stroke-width="2" marker-end="url(#ara)"/>
+<rect x="84.0" y="476.0" width="656.0" height="142.0" rx="8" fill="#dce8f5" stroke="#2f5f98" stroke-width="1.6"/>
+<text x="98.0" y="502.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="17" text-anchor="start" font-weight="bold" fill="#111111" xml:space="preserve">3. VTA runtime</text>
+<text x="726.0" y="502.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="end" font-weight="bold" fill="#2f5f98" xml:space="preserve">low level API (TVM VTA에서 온 C API)</text>
+<text x="98.0" y="527.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">API 호출을 256비트 명령과 uop(명령이 반복하는 작은 연산)로</text>
+<text x="98.0" y="547.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">바꿔 큐에 쌓는다. 버퍼 관리와 명령 재사용(replay)도 맡는다.</text>
+<line x1="98.0" y1="558.0" x2="726.0" y2="558.0" stroke="#2f5f98" stroke-width="0.8"/>
+<text x="98.0" y="580.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="bold" fill="#555555" xml:space="preserve">함수</text>
+<text x="138.0" y="580.0" font-family="'DejaVu Sans Mono', Consolas, monospace" font-size="12.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">VTALoadBuffer2D,  VTAPushGEMMOp,  VTAPushALUOp,  VTASynchronize</text>
+<text x="98.0" y="603.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="bold" fill="#555555" xml:space="preserve">파일</text>
+<text x="138.0" y="603.0" font-family="'DejaVu Sans Mono', Consolas, monospace" font-size="12.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">include/zcu102/vta/runtime.h,  cmd_queue.h,  lib/zcu102/api.cc</text>
+<line x1="144.0" y1="618.0" x2="144.0" y2="650.0" stroke="#333333" stroke-width="2" marker-end="url(#ara)"/>
+<text x="158.0" y="640.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">명령 열의 물리 주소와 개수</text>
+<rect x="780.0" y="476.0" width="400.0" height="142.0" rx="8" fill="#ffffff" stroke="#2f5f98" stroke-width="1.4"/>
+<line x1="740.0" y1="547.0" x2="780.0" y2="547.0" stroke="#2f5f98" stroke-width="1.2" stroke-dasharray="4,3"/>
+<text x="792.0" y="511.5" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="17" text-anchor="start" font-weight="bold" fill="#c0392b" xml:space="preserve">④</text>
+<text x="818.0" y="511.5" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">명령과 uop을 큐(CMA 메모리)에 쌓는다.</text>
+<text x="818.0" y="538.5" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">VTADepPush / Pop이 블록 사이 token을 넣는다.</text>
+<text x="792.0" y="565.5" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="17" text-anchor="start" font-weight="bold" fill="#c0392b" xml:space="preserve">⑤</text>
+<text x="818.0" y="565.5" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">VTASynchronize: 끝에 FINISH 명령을 붙이고</text>
+<text x="818.0" y="592.5" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">큐를 cache flush한 뒤 드라이버를 부른다.</text>
+<line x1="840.0" y1="618.0" x2="840.0" y2="650.0" stroke="#333333" stroke-width="2" marker-end="url(#ara)"/>
+<rect x="84.0" y="652.0" width="656.0" height="142.0" rx="8" fill="#eeeeee" stroke="#777777" stroke-width="1.6"/>
+<text x="98.0" y="678.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="17" text-anchor="start" font-weight="bold" fill="#111111" xml:space="preserve">4. 드라이버</text>
+<text x="726.0" y="678.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="end" font-weight="bold" fill="#555555" xml:space="preserve">사용자 공간 드라이버 (커널 모듈 아님)</text>
+<text x="98.0" y="703.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">레지스터를 써서 SAVTA를 시작하고 끝났는지 확인한다.</text>
+<text x="98.0" y="723.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">연속 메모리(CMA) 할당과 cache flush / invalidate를 맡는다.</text>
+<line x1="98.0" y1="734.0" x2="726.0" y2="734.0" stroke="#777777" stroke-width="0.8"/>
+<text x="98.0" y="756.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="bold" fill="#555555" xml:space="preserve">함수</text>
+<text x="138.0" y="756.0" font-family="'DejaVu Sans Mono', Consolas, monospace" font-size="12.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">VTADeviceRun,  VTAMemAlloc,  VTAFlushCache</text>
+<text x="98.0" y="779.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="bold" fill="#555555" xml:space="preserve">파일</text>
+<text x="138.0" y="779.0" font-family="'DejaVu Sans Mono', Consolas, monospace" font-size="12.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">include/zcu102/vta/driver.h,  lib/zcu102/pynq_driver.cc</text>
+<line x1="144.0" y1="794.0" x2="144.0" y2="826.0" stroke="#333333" stroke-width="2" marker-end="url(#ara)"/>
+<text x="158.0" y="816.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">레지스터 쓰기 (AXI-Lite),  명령과 데이터는 DRAM으로</text>
+<rect x="780.0" y="652.0" width="400.0" height="142.0" rx="8" fill="#ffffff" stroke="#777777" stroke-width="1.4"/>
+<line x1="740.0" y1="723.0" x2="780.0" y2="723.0" stroke="#777777" stroke-width="1.2" stroke-dasharray="4,3"/>
+<text x="792.0" y="701.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="17" text-anchor="start" font-weight="bold" fill="#c0392b" xml:space="preserve">⑥</text>
+<text x="818.0" y="701.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">VTADeviceRun: fetch 레지스터에 명령 주소와</text>
+<text x="818.0" y="728.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">개수를 쓰고 START를 쓴다.</text>
+<text x="818.0" y="755.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">그 뒤 done 레지스터를 읽으며 기다린다(polling).</text>
+<line x1="840.0" y1="794.0" x2="840.0" y2="826.0" stroke="#333333" stroke-width="2" marker-end="url(#ara)"/>
+<rect x="84.0" y="828.0" width="656.0" height="142.0" rx="8" fill="#ece2f4" stroke="#6d4596" stroke-width="1.6"/>
+<text x="98.0" y="854.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="17" text-anchor="start" font-weight="bold" fill="#111111" xml:space="preserve">5. SAVTA</text>
+<text x="726.0" y="854.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="end" font-weight="bold" fill="#6d4596" xml:space="preserve">NPU 하드웨어 (FPGA)</text>
+<text x="98.0" y="879.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">fetch / load / compute / store 네 블록이 따로 돌며 token으로</text>
+<text x="98.0" y="899.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">순서를 맞춘다. compute = 32×32 systolic GEMM + 16-lane ALU.</text>
+<line x1="98.0" y1="910.0" x2="726.0" y2="910.0" stroke="#6d4596" stroke-width="0.8"/>
+<text x="98.0" y="932.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="bold" fill="#555555" xml:space="preserve">블록</text>
+<text x="138.0" y="932.0" font-family="'DejaVu Sans Mono', Consolas, monospace" font-size="12.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">fetch,  load,  compute (GEMM, ALU),  store</text>
+<text x="98.0" y="955.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="bold" fill="#555555" xml:space="preserve">파일</text>
+<text x="138.0" y="955.0" font-family="'DejaVu Sans Mono', Consolas, monospace" font-size="12.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">vta-hw-zcu102-systolic/hardware/xilinx/rtl/*.v</text>
+<rect x="780.0" y="828.0" width="400.0" height="142.0" rx="8" fill="#ffffff" stroke="#6d4596" stroke-width="1.4"/>
+<line x1="740.0" y1="899.0" x2="780.0" y2="899.0" stroke="#6d4596" stroke-width="1.2" stroke-dasharray="4,3"/>
+<text x="792.0" y="863.5" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="17" text-anchor="start" font-weight="bold" fill="#c0392b" xml:space="preserve">⑦</text>
+<text x="818.0" y="863.5" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">fetch가 명령을 읽어 세 블록에 나눠 준다.</text>
+<text x="818.0" y="890.5" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">load: 입력과 weight를 DRAM → SRAM</text>
+<text x="818.0" y="917.5" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">compute: 곱셈 누적, int8로 변환   store: → DRAM</text>
+<text x="792.0" y="944.5" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="17" text-anchor="start" font-weight="bold" fill="#c0392b" xml:space="preserve">⑧</text>
+<text x="818.0" y="944.5" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">FINISH에서 done이 켜지고 CPU가 다음으로 간다.</text>
+<rect x="36.0" y="124.0" width="32.0" height="142.0" rx="4" fill="#f3f6fa" stroke="#8a99ab" stroke-width="1.2"/>
+<g transform="rotate(-90 57 195.0)">
+<text x="57.0" y="195.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#44505e" xml:space="preserve">PC</text>
+</g>
+<rect x="36.0" y="300.0" width="32.0" height="494.0" rx="4" fill="#f3f6fa" stroke="#8a99ab" stroke-width="1.2"/>
+<g transform="rotate(-90 57 547.0)">
+<text x="57.0" y="547.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#44505e" xml:space="preserve">보드 CPU (Arm A53)</text>
+</g>
+<rect x="36.0" y="828.0" width="32.0" height="142.0" rx="4" fill="#f3f6fa" stroke="#8a99ab" stroke-width="1.2"/>
+<g transform="rotate(-90 57 899.0)">
+<text x="57.0" y="899.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#44505e" xml:space="preserve">FPGA (PL)</text>
+</g>
+<path d="M1180,330 H1204 V697 H1183" fill="none" stroke="#3c8a35" stroke-width="2.2" marker-end="url(#arg)" stroke-dasharray="7,4"/>
+<g transform="rotate(90 1214 513.5)">
+<text x="1214.0" y="513.5" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="middle" font-weight="bold" fill="#3c8a35" xml:space="preserve">같은 인자의 두 번째 호출부터: ③~⑤를 건너뜀 (replay)</text>
+</g>
+<rect x="36.0" y="992.0" width="1144.0" height="92.0" rx="6" fill="#f6fbf4" stroke="#3c8a35" stroke-width="1.2"/>
+<text x="50.0" y="1017.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14" text-anchor="start" font-weight="bold" fill="#3c8a35" xml:space="preserve">반복 호출은 더 짧다 (replay)</text>
+<text x="50.0" y="1040.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">첫 호출이 만든 명령을 기록해 두고, 같은 인자로 다시 부르면 버퍼 주소만 맞춰 그대로 실행한다 (cmd_queue.h, VTAReplayBegin).</text>
+<text x="50.0" y="1062.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">EVTA가 하나인 bitstream에서는 ⑧을 기다리지 않고 다음 연산의 명령을 이어서 넘긴다 (EVTA_ASYNC, EVTA_CHAIN 기본 켜짐).</text>
+</svg>

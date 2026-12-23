@@ -1324,6 +1324,7 @@ sudo ./gemmprobe ident                         # 새 bitstream의 GEMM 기본 �
 | `sudo ./nocpuidle.sh` | JTAG 전에 cpuidle 끄기(부팅마다) |
 | `bit2bin.py <x>.bit` | `.bit` → fpga_manager용 `.bin` |
 | `sudo hwtest/bit_compare.sh <새 .bin> <기준 .bin> [횟수 30] [dump dir]` | single EVTA의 새 bitstream을 기준 bitstream과 번갈아 돌려 모델마다 한 줄:<br>종료 값, 1장 ms, top-1, conv 출력 dump 전체의 md5(2026-12-19).<br>`vtabundles_xcmpl`에서 실행, 기본 15개 모델(`MODELS="<suffix> <Dir>;..."`로 바꿈), 약 25분.<br>dump dir은 끝나면 지우고 기준 bitstream을 다시 싣는다 |
+| `hwtest/power_mon.sh [초 0] [간격 1]` | ZCU102의 전원 센서(INA226 18개, hwmon)를 읽어 간격마다 한 줄: 합계, PL, PS, VCCINT, VCCBRAM, PSINTFP, PSDDR 전력(W).<br>읽기만 하고 sudo가 필요 없다. 0초면 Ctrl-C까지. 센서가 없는 팬, 12 V 변환 손실은 빠진다 |
 | `brambist/brambist.py all\|columns\|load <s>` | BRAM self test(결함 행 찾기). `stuckchk.py`, `cfgdiff.py`, `sramscan_analyse.py`, `regtest.py`, `regpat.py`는 같은 조사용 |
 
 결함 행(Y219) 조사와 multi4 route는 `log/BOARD_TODO.md`, `vta-hw-zcu102-multi4/hardware/xilinx/scripts/y219route/README.md`에 있다.

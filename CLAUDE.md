@@ -598,5 +598,8 @@ unit-test failure.
   follow the one in the submodule (`glow/.clang-format`, LLVM style) for code under `lib/`, `include/`, `tools/`.
 - Documentation and design docs under `docs/nestc/` are partly in Korean; the code and comments are English.
 - **Docs under `docs/`: follow [docs/doc_writing_rules.md](docs/doc_writing_rules.md)** (2026-11-30): tables within the text width, long cells on several lines (`<br>`), units only in the header, the configuration first, a `<style>` line for cell borders, perf tables with op/clk (MAC), real 1-image ms, fps, GOPS and float -> int8 accuracy; optimization docs start with the three goals.
+- **Names** (2026-12-23): the whole technology (compiler, kernel library, runtime, driver, hardware) is **Vertune** (벌튠); **SAVTA** is the
+  hardware NPU IP only (bitstream, RTL, LUT / BRAM / DSP); ETRI's original is EVTA. Use these in docs, figures and replies. Code identifiers,
+  file names, options and environment variables stay EVTA; older docs are changed when they are edited ([docs/doc_writing_rules.md](docs/doc_writing_rules.md) §5).
 - Commits are DCO-signed in this project's upstream CI (`check-dco`, currently commented out in
   [.gitlab-ci.yml](.gitlab-ci.yml)) — use `git commit -s`.
