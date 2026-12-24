@@ -8,6 +8,8 @@ ZCU102 위 SAVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet50 1장을 줄인 과�
 
 **SAVTA의 중요한 방법.** 632 → 9.97 ms와 LUT 89 %를 만든 것들이다. 굵은 것이 다른 VTA 계열에서 찾지 못한 것이다(조사의 한계는 [evta_ip_naming.md](evta_ip_naming.md) §4).
 
+하드웨어 (SAVTA)
+
 | 번호 | 방법 | 내용 | 얻은 것 | 절 |
 |---|---|---|---|---|
 | 1 | systolic GEMM | HLS 곱셈 루프를 weight가 머무는<br>RTL 배열로 | 클럭 400 MHz | [evta_systolic.md](evta_systolic.md) |
@@ -16,12 +18,25 @@ ZCU102 위 SAVTA(VTA 계열 int8 NPU)와 NEST-C로 Resnet50 1장을 줄인 과�
 | 4 | **GEMM만 빠른 클럭에** | 밖 403 MHz, GEMM 580 MHz(비동기).<br>버퍼 BRAM이 클럭 경계 | GEMM 클럭<br>400 → 580 MHz | [evta_gemm_2clk.md](evta_gemm_2clk.md) |
 | 5 | **32 × 32 GEMM** | 입력 블록 짝 + DSP 하나에 곱 둘.<br>클럭당 2,048 MAC(DPU B4096과 같음) | 41.3 → 21.3 ms | [evta_gemm_32x32.md](evta_gemm_32x32.md) |
 | 6 | **STORE에서 합치기** | residual 더하기와 max pool을<br>store DMA가 DRAM에 쓰면서 함 | 15.1 → 14.2 ms,<br>11.1 → 10.5 ms | §5.13, §5.22 |
-| 7 | **token을 앞당겨 겹치기**<br>(runtime) | 입력 LOAD를 두 블록 앞서 보내기,<br>STORE ping-pong, out 두 page, weight 고리,<br>run 잇기, run 끝 STORE를 다음 run과 겹치기 | 14.2 → 9.8 ms의<br>대부분 | §5.12 – 5.31 |
-| 8 | 자원 줄이기 | weight 버퍼 절반, 얇은 연결,<br>compute / fetch를 RTL로(HLS 블록 없음) | LUT 69.7k → 47.7k,<br>BRAM 303 → 225.5 | §5.37 – 5.39 |
-| 9 | 컴파일러와 runtime | 층 사이를 SAVTA 배치 그대로,<br>conv + residual + relu + pool 한 호출,<br>기록 / 재생, 첫 conv 묶기, schedule 탐색 | 632 → 62 ms<br>(1, 2번 포함) | §2 – 4 |
+| 7 | 자원 줄이기 | weight 버퍼 절반, 얇은 연결,<br>compute / fetch를 RTL로(HLS 블록 없음) | LUT 69.7k → 47.7k,<br>BRAM 303 → 225.5 | §5.37 – 5.39 |
 
+runtime과 컴파일러
+
+| 번호 | 방법 | 내용 | 얻은 것 | 절 |
+|---|---|---|---|---|
+| 8 | 층 사이를 SAVTA 배치 그대로 | transpose 없이 다음 층으로 넘김.<br>conv + residual + relu + pool을 한 호출로 | Resnet18:<br>73.6 → 56.4 ms (배치),<br>90.9 → 67.1 ms (residual) | [resnet18_optimization.md](resnet18_optimization.md) |
+| 9 | 기록 / 재생 | 첫 호출의 명령을 기록해 두고<br>다음부터는 복사본만 돌림 | Resnet18:<br>37.1 → 34.5 ms | [evta_runtime_aot.md](evta_runtime_aot.md) §5.4 |
+| 10 | **token을 앞당겨 겹치기** | 입력 LOAD를 두 블록 앞서 보내기,<br>STORE ping-pong, out 두 page, weight 고리,<br>run 잇기, run 끝 STORE를 다음 run과 겹치기 | 14.2 → 9.8 ms의<br>대부분 | §5.12 – 5.31 |
+| 11 | 첫 conv 묶기 | 7 × 7 stride 2를 채널로 접어<br>4 × 1로 돌림 | Resnet18:<br>34.5 → 29.2 ms | [resnet18_optimization.md](resnet18_optimization.md) |
+| 12 | conv schedule 탐색 | 모양마다 tile과 thread를<br>보드에서 찾음 | 65.5 → 64.2 ms | [evta_sched_search.md](evta_sched_search.md) |
+
+- 8, 9, 11, 12번과 1, 2번을 합쳐 632 → 62 ms다(§2 – 4). "Resnet18:"로 적은 값은 그 방법을 처음 넣을 때 Resnet18에서 잰 값이다.
 - **한 문장으로:** systolic GEMM을 따로 빠른 클럭에 두고, 뒤처리를 STORE에 합치고, token으로 전송과 연산을 겹쳐, 같은 MAC 수의 DPU보다 빠르고(125 %) 작다(LUT 89 %, BRAM 88 %).
 - **"얻은 것" 열의 ms**는 Resnet50Tv 1장이고, 단계마다 그때의 판으로 잰 값이다(아래 표와 각 절). 한 방법만의 몫으로 나눈 값이 아니다.
+
+1번(systolic GEMM)과 4, 5번(32 × 32)의 구조는 아래 그림과 같다. 칸이 이웃 칸과만 이어져서 array를 키워도 가장 긴 배선이 늘지 않고, 그래서 16 × 16(DSP 256)과 32 × 32(DSP 512)가 같은 579.41 MHz로 돈다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §3에 있다.
+
+![Systolic array GEMM: weight는 칸에 두고 입력을 흘린다](figs/savta_11_systolic_gemm.svg)
 
 **지나온 값.** 날짜 순서다.
 - **비교의 시작(맨 처음 판 + 첫 conv를 EVTA로):** Resnet50Tv 1장이 **632 ms**(1.58 fps)다. 이 작업 전의 컴파일러 · runtime · ETRI 원본 EVTA에, 첫 conv를 EVTA로 보내는 고침 하나(10-29, 8줄)만 얹은 것이다. 12-17에 처음 commit의 소스로 다시 만들어 쟀다(§2.0).

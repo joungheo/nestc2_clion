@@ -1238,6 +1238,7 @@ diff -r /tmp/dumpA /tmp/dumpB && echo same; sudo rm -rf /tmp/dumpA /tmp/dumpB   
 |---|---|
 | `EVTA_DUMP_CONV=<dir>` | EVTA conv와 maxpool 출력을 모두 `conv_<n>.bin`으로. 변경 전후 byte 비교용(`_CHECK` 변수 없이 비교한다) |
 | `EVTA_REPLAY_LOG=1\|2` | `1`: 기록 목록. `2`: replay된 run마다 `EVTA_RUN` 줄(GEMM/ALU 반복, DRAM 바이트, µs) |
+| `EVTA_TRACE=<파일>` | vtalib-systolic 드라이버(2026-12-24): run을 시작한 시각, 끝 확인을 시작한 / 끝낸 시각을 메모리에 적었다가 끝날 때 파일로 쓴다. `vtabundles_xcmpl/trace_gaps.py <파일>`이 SAVTA가 CPU를 기다린 시간을 더한다([savta_performance_analysis.md](savta_performance_analysis.md) §2.3) |
 | `EVTA_REPLAY_DUMP=<dir>` | 기록된 run마다 명령과 uop을 텍스트로(`rec_<id>_<seg>.txt`). `hazard_dump.py`의 입력(§8) |
 | `EVTA_LN_TIME=1`, `EVTA_SM_TIME=1`, `EVTA_MATMUL_TIME=1` | layer norm / softmax / matmul 시간 분해 |
 
@@ -1325,6 +1326,7 @@ sudo ./gemmprobe ident                         # 새 bitstream의 GEMM 기본 �
 | `bit2bin.py <x>.bit` | `.bit` → fpga_manager용 `.bin` |
 | `sudo hwtest/bit_compare.sh <새 .bin> <기준 .bin> [횟수 30] [dump dir]` | single EVTA의 새 bitstream을 기준 bitstream과 번갈아 돌려 모델마다 한 줄:<br>종료 값, 1장 ms, top-1, conv 출력 dump 전체의 md5(2026-12-19).<br>`vtabundles_xcmpl`에서 실행, 기본 15개 모델(`MODELS="<suffix> <Dir>;..."`로 바꿈), 약 25분.<br>dump dir은 끝나면 지우고 기준 bitstream을 다시 싣는다 |
 | `hwtest/power_mon.sh [초 0] [간격 1]` | ZCU102의 전원 센서(INA226 18개, hwmon)를 읽어 간격마다 한 줄: 합계, PL, PS, VCCINT, VCCBRAM, PSINTFP, PSDDR 전력(W).<br>읽기만 하고 sudo가 필요 없다. 0초면 Ctrl-C까지. 센서가 없는 팬, 12 V 변환 손실은 빠진다 |
+| `./overlap_measure.sh <Dir> [suffix _pcsys] [기록 dir]`<br>`./overlap_summary.py <기록 dir> [-g 이름:run수,...]` | (`vtabundles_xcmpl/`에서, root 아님) load만 / store만 / compute만 남긴 run의 시간을 재고, 구간별로 얼마나 겹치는지 표로 낸다. 시간만 잼(결과 틀림).<br>[savta_performance_analysis.md](savta_performance_analysis.md) §2 |
 | `brambist/brambist.py all\|columns\|load <s>` | BRAM self test(결함 행 찾기). `stuckchk.py`, `cfgdiff.py`, `sramscan_analyse.py`, `regtest.py`, `regpat.py`는 같은 조사용 |
 
 결함 행(Y219) 조사와 multi4 route는 `log/BOARD_TODO.md`, `vta-hw-zcu102-multi4/hardware/xilinx/scripts/y219route/README.md`에 있다.

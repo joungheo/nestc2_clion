@@ -117,6 +117,40 @@ uint32_t VTAReadMappedReg(void* base_addr, uint32_t offset) {
 }
 
 
+//#### JO added (2026-12-24): EVTA_TRACE=<file>: the times (ns, CLOCK_MONOTONIC) the driver starts a run and waits for one, kept
+//#### in memory and written at exit, one line "<kind> <ns> <insn_count>" per event: S a run started (RunStart), c / C a chained
+//#### run asked for / handed to fetch (ChainStart), F a chain's FINISH asked for (ChainFence), W / D the wait for the done
+//#### begins / the done seen (RunWait). Between a D and the next S or C the EVTA has no instruction: it waits for the CPU.
+//#### vtabundles_xcmpl/trace_gaps.py sums these per image. Off (one getenv at the first run) without the variable.
+struct EvtaTraceEv { char k; uint32_t n; uint64_t ns; };
+static EvtaTraceEv *gTrace = nullptr;
+static size_t gTraceN = 0;
+static const size_t kTraceMax = 1u << 20;
+static const char *gTraceFile = nullptr;
+static void EvtaTraceDump() {
+  FILE *fp = gTraceFile ? fopen(gTraceFile, "w") : nullptr;
+  if (!fp) return;
+  for (size_t i = 0; i < gTraceN; i++)
+    fprintf(fp, "%c %llu %u\n", gTrace[i].k, (unsigned long long)gTrace[i].ns, gTrace[i].n);
+  fclose(fp);
+}
+static inline void EvtaTrace(char k, uint32_t n) {
+  static const bool on = [] {
+    gTraceFile = getenv("EVTA_TRACE");
+    if (!gTraceFile || !*gTraceFile) return false;
+    gTrace = static_cast<EvtaTraceEv *>(malloc(kTraceMax * sizeof(EvtaTraceEv)));
+    if (!gTrace) return false;
+    memset(gTrace, 0, kTraceMax * sizeof(EvtaTraceEv));   // pages touched now, not in the timed part
+    atexit(EvtaTraceDump);
+    return true;
+  }();
+  if (!on || gTraceN >= kTraceMax) return;
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  gTrace[gTraceN].k = k; gTrace[gTraceN].n = n; gTrace[gTraceN].ns = (uint64_t)ts.tv_sec * 1000000000ull + ts.tv_nsec;
+  gTraceN++;
+}
+
 struct ProfileEvent {
   enum class EventType {
     DEFAULT = 0,
@@ -466,6 +500,7 @@ class VTADevice {
     VTAWriteMappedReg(vta_compute_handle_, 0x0, VTA_AUTORESTART);
     VTAWriteMappedReg(vta_store_handle_, 0x0, VTA_AUTORESTART);
 
+    EvtaTrace('S', insn_count);   //#### JO added (2026-12-24)
     gettimeofday(&run_start_, nullptr);
     run_count_++;
     in_run_ = true;
@@ -475,6 +510,7 @@ class VTADevice {
 
   int RunWait(uint32_t wait_cycles) {
     struct timeval start_time = run_start_, stop_time;
+    EvtaTrace('W', insn_count_);   //#### JO added (2026-12-24)
     // Loop until the VTA is done
     //#### JO changed (2026-10-23): done race. compute's done_o register (0x18) keeps the 1 of the previous
     //#### run's FINISH: compute (vta.cc) pops the instruction, then blocks on the l2g/s2g dependence pops, and
@@ -522,6 +558,7 @@ class VTADevice {
         std::this_thread::yield();
     }
     in_run_ = false;
+    EvtaTrace('D', insn_count_);   //#### JO added (2026-12-24)
     gettimeofday(&stop_time, nullptr);
 
 
@@ -615,10 +652,12 @@ class VTADevice {
       chain_active_ = true;
       return 0;
     }
+    EvtaTrace('c', insn_count);   //#### JO added (2026-12-24)
     if (WaitFetchIdle()) return 1;
     VTAWriteMappedReg(vta_fetch_handle_, VTA_FETCH_INSN_COUNT_OFFSET, insn_count);
     VTAWriteMappedReg(vta_fetch_handle_, VTA_FETCH_INSN_ADDR_OFFSET, insn_phy_addr);
     VTAWriteMappedReg(vta_fetch_handle_, 0x0, VTA_START);
+    EvtaTrace('C', insn_count);   //#### JO added (2026-12-24)
     run_count_++;
     insn_count_ = insn_count;
     insn_phy_ = insn_phy_addr;
@@ -634,6 +673,7 @@ class VTADevice {
       finish_phy_ = VTAMemGetPhyAddr(finish_insn_);
       VTAFlushCache(finish_insn_, finish_phy_, sizeof(VTAGenericInsn));
     }
+    EvtaTrace('F', 1);   //#### JO added (2026-12-24)
     if (WaitFetchIdle()) {
       in_run_ = false;
       return 1;

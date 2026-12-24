@@ -9,7 +9,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from svglib import Svg, C  # noqa: E402
+from svglib import Svg, C, tw  # noqa: E402
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 FIGS = {}
@@ -504,11 +504,399 @@ def f7():
     return s
 
 
+#### JO added (2026-12-24): ResNet50 on the default single bitstream: per stage the run time now and the time load / store /
+#### compute take alone (time-only runs: EVTA_TIME_NO_LG / EVTA_MEMEXP with EVTA_ASYNC=0 EVTA_REPLAY_LOG=2, 7.5 us per run
+#### taken off as start / end). Colors: Okabe-Ito blue / orange / green (apart for color-blind readers), values as labels.
+@fig(8, "resnet50_overlap")
+def f8():
+    s = Svg(1200, 675, "ResNet50 한 장: load, store, compute가 겹치는 정도 (SAVTA 기본판)")
+    X0, PX, Y0, GH, BH = 250, 262.0, 104, 84, 13
+    COL = {"load": "#0072B2", "store": "#E69F00", "compute": "#009E73"}
+    rows = [  # name, sub, now, load, store, compute, their sum, overlap (ms; sum / overlap from the unrounded values)
+        #### conv0: measured with EVTA_INPUT_STREAM=0 (the CPU packs the input before the one run); its pooling STORE cannot be
+        #### shrunk, so the load is only known as <= the load + store run (0.17) and compute is the GEMM-only run with the store
+        ("conv0 + max pool", "conv 1개, run 1개 (입력을 미리 묶음)", 0.52, 0.17, 0.17, 0.43, 0.76, 0.24),
+        ("layer1", "conv 10개, run 10개", 1.63, 0.55, 0.77, 1.17, 2.49, 0.86),
+        ("layer2", "conv 13개, run 13개", 1.96, 0.80, 0.51, 1.76, 3.07, 1.11),
+        ("layer3", "conv 19개, run 19개", 2.92, 1.34, 0.43, 2.52, 4.28, 1.37),
+        ("layer4", "conv 10개, run 10개", 2.17, 1.96, 0.35, 1.39, 3.70, 1.53),
+        ("avg pool + fc", "fc 1개, run 2개", 0.28, 0.23, 0.04, 0.13, 0.40, 0.12),
+    ]
+    # legend and axis
+    lx = X0
+    for k, lab in (("now", "지금 걸리는 시간"), ("load", "load만 (입력, weight 읽기)"), ("store", "store만 (결과 쓰기, 잔차 add, pool)"),
+                   ("compute", "compute만 (GEMM, ALU)")):
+        s.rect(lx, 62, 16, 12, "#c9ced6" if k == "now" else COL[k], "none", 0, 2)
+        s.text(lx + 22, 73, lab, 13.5, color="#333333")
+        lx += 40 + tw(lab, 13.5)
+    s.text(1170, 73, "겹친 시간", 13.5, anchor="end", weight="bold", color="#333333")
+    yb = Y0 + GH * len(rows) - 6
+    for i in range(7):
+        x = X0 + i * 0.5 * PX
+        s.line(x, Y0 - 8, x, yb, "#e3e6ea", 1)
+        s.text(x, yb + 17, f"{i * 0.5:.1f}", 12.5, anchor="middle", color="#666666")
+    s.text(X0 + 3.0 * PX + 26, yb + 17, "ms", 12.5, color="#666666")
+    for r, (name, sub, now, ld, st, cp, tot, ov) in enumerate(rows):
+        y = Y0 + r * GH
+        s.text(30, y + 26, name, 16, weight="bold")
+        s.text(30, y + 46, sub, 12.5, color="#666666")
+        s.rect(X0, y, now * PX, BH, "#c9ced6", "none", 0, 3)
+        s.text(X0 + now * PX + 7, y + 11, f"{now:.2f}", 13, weight="bold", color="#333333")
+        if now > 0.5:
+            s.line(X0 + now * PX, y + BH, X0 + now * PX, y + 4 * (BH + 3) - 3, "#8a929c", 1, dash="3,3")
+        for j, (k, v) in enumerate((("load", ld), ("store", st), ("compute", cp))):
+            yy = y + (j + 1) * (BH + 3)
+            s.rect(X0, yy, max(v * PX, 2), BH, COL[k], "none", 0, 3)
+            s.text(X0 + v * PX + 7, yy + 11, ("≤ " if r == 0 and k == "load" else "") + f"{v:.2f}", 12.5, color="#333333")
+        s.text(1170, y + 22, ("≤ " if r == 0 else "") + f"{ov:.2f} ms", 16, anchor="end", weight="bold")
+        s.text(1170, y + 41, f"셋의 합 {tot:.2f} − 지금 {now:.2f}", 12, anchor="end", color="#666666")
+    s.text(30, 656, "run 55개의 합: 지금 9.47 ms, load 5.04 + store 2.27 + compute 7.39 = 14.70 ms, 겹친 시간 5.23 ms. "
+           "막대는 각 모듈만 남긴 run의 시간이다. conv0의 load는 store와 나눌 수 없어 위쪽 한계다.", 13, color="#333333")
+    return s
+
+
+#### JO added (2026-12-24): the same measurement as a time line: the 55 runs of one image in order (EVTA_INPUT_STREAM=0
+#### EVTA_ASYNC=0: conv0 one run, runs one after another), per run the run time and the time of the load-only / compute-only /
+#### store-only run (us, 7.5 us per run taken off). Only the lengths are measured: inside a run the load is drawn from the
+#### run's start, the store up to its end and the compute in the middle.
+RN50_RUNS = [(527, 170, 428, 165, 170), (53, 28, 21, 29, 49), (223, 44, 204, 31, 56), (139, 32, 90, 127, 142), (182,
+             34, 90, 153, 172), (152, 125, 87, 32, 125), (223, 44, 204, 31, 56), (181, 34, 90, 152, 172), (151, 125,
+             87, 32, 125), (223, 44, 204, 31, 56), (182, 35, 90, 153, 172), (207, 132, 174, 65, 132), (222, 121, 205,
+             20, 123), (106, 24, 87, 62, 68), (210, 109, 174, 71, 144), (112, 70, 85, 16, 75), (219, 44, 200, 15, 44),
+             (106, 24, 87, 67, 83), (112, 70, 85, 17, 75), (219, 44, 200, 15, 44), (106, 24, 87, 67, 83), (112, 70,
+             85, 16, 75), (219, 44, 200, 15, 44), (106, 24, 87, 67, 83), (200, 82, 173, 35, 88), (214, 141, 199, 10,
+             143), (110, 52, 89, 31, 60), (240, 198, 176, 48, 222), (126, 56, 86, 10, 57), (219, 65, 201, 13, 68),
+             (115, 52, 89, 39, 78), (126, 56, 86, 10, 57), (219, 65, 201, 13, 68), (114, 52, 89, 37, 76), (126, 56,
+             86, 10, 57), (218, 65, 201, 13, 68), (114, 52, 89, 38, 76), (126, 56, 86, 10, 57), (219, 65, 201, 13,
+             68), (114, 52, 89, 38, 76), (126, 56, 86, 10, 57), (219, 65, 201, 12, 68), (115, 52, 89, 39, 78), (191,
+             108, 173, 26, 111), (260, 241, 196, 4, 242), (140, 121, 88, 25, 124), (435, 405, 182, 87, 422), (207,
+             188, 90, 70, 190), (252, 232, 196, 4, 234), (148, 121, 89, 31, 137), (207, 188, 91, 70, 190), (251, 232,
+             196, 4, 233), (149, 121, 89, 31, 138), (73, 32, 52, 30, 33), (218, 199, 79, 5, 199)]
+
+
+#### JO changed (2026-12-24): one function draws both time lines: per run (fig 9) and with the runs of a stage added up into
+#### one piece (fig 10, grouped: easier to read); three ratios against the compute time in a second row of boxes
+def _rn50_tl(grouped=False):
+    s = Svg(1200, 884, "ResNet50 한 장의 시간 선" + (" (묶음별 합)" if grouped else "")
+            + ": compute 위에 load와 store가 겹친다 (SAVTA 기본판)")
+    X0, W, LH = 96, 1076.0, 34
+    #### JO changed (2026-12-24): the whole line is the real time per image (9.98 ms, run_prof.sh, 25 runs). The runs' own time
+    #### (their sum less 7.5 us each) is 9.47 ms. Of the 0.51 ms left, 0.19 ms is measured: the SAVTA has no instruction and waits
+    #### for the CPU (EVTA_TRACE, vtabundles_xcmpl/trace_gaps.py: the time from a done to the next start, 0.08 ms between two
+    #### images and about 20 pieces of 3 - 16 us); the other 0.32 ms is what remains (handing a run over, the FINISH and its
+    #### poll, conv0's runs waiting for the CPU's row packing). Both are scattered over the image and drawn as one piece each.
+    #### JO changed (2026-12-24): TAILW = the store of a run overlapping the next run's weight LOADs (EVTA_RUN_TAIL; one image
+    #### 10.20 ms with EVTA_RUN_TAIL=0 against 9.98). The per-run values were logged with it off (EVTA_REPLAY_LOG=2 turns the
+    #### run chain off), so every run but the last is drawn TAIL us shorter with its store reaching TAIL us into the next run,
+    #### and the run gap is what remains: 9.98 - (9.47 - 0.22) - 0.19 = 0.54 ms
+    FIX, WALL, CPUW, TAILW = 7.5, 9980.0, 190.0, 220.0
+    GAP = WALL - sum(r[0] - FIX for r in RN50_RUNS) + TAILW
+    px = W / WALL
+    COL = {"load": "#0072B2", "store": "#E69F00", "compute": "#009E73"}
+    groups = [("conv0", 1), ("layer1", 10), ("layer2", 13), ("layer3", 19), ("layer4", 10), ("fc", 2)]
+    YG, YT, YW, YR, YL, YC, YS = 86, 112, 162, 212, 276, 326, 376
+    CW, CR = "#8e6bb0", "#c0504d"
+    for y, lab, sub in ((YT, "전체", "9.98 ms"), (YW, "CPU", "기다림"), (YR, "run 사이", "틈"), (YL, "load", ""), (YC, "compute", ""), (YS, "store", "")):
+        s.text(X0 - 12, y + 16 + (0 if sub else 5), lab, 15, anchor="end", weight="bold")
+        if sub:
+            s.text(X0 - 12, y + 31, sub, 12.5 if y == YT else 11.5, anchor="end", color="#111111" if y == YT else "#666666",
+                   weight="bold" if y == YT else "normal")
+        if y != YT:
+            s.rect(X0, y, W, LH, "#f4f5f7", "none", 0, 3)
+    # runs
+    #### JO changed (2026-12-24): the two are drawn where they are, before each run: the CPU wait 78 us before the image's first
+    #### run and the rest of it spread evenly over the other runs (about 20 pieces of 3 - 16 us, which runs was not looked at),
+    #### the run gap as the same piece before every run (0.32 ms / 55 = 5.8 us; its real split over the runs is not known)
+    NR = len(RN50_RUNS)
+    CPU0, CPUE, RGAP, TAIL = 78.0, (CPUW - 78.0) / (NR - 1), (GAP - CPUW) / NR, TAILW / (NR - 1)
+    if not grouped:
+        s.text(X0 + W, YW + 22, f"합 {CPUW / 1000:.2f} ms (잰 값): 두 장 사이 0.08 ms, 그 밖에는 run을 넘길 때 3 – 16 µs씩 약 20번",
+               12.5, anchor="end", color="#444444")
+        s.text(X0 + W, YR + 22, f"합 {(GAP - CPUW) / 1000:.2f} ms (뺀 값): run마다 평균 {RGAP:.1f} µs",
+               12.5, anchor="end", color="#444444")
+    else:
+        # grouped: the sums beside the lane names (the pieces of a stage are one piece here)
+        s.text(X0 + 82, YW + 22, f"합 {CPUW / 1000:.2f} ms (잰 값)", 12.5, color="#444444")
+        s.text(X0 + 82, YR + 22, f"합 {(GAP - CPUW) / 1000:.2f} ms (뺀 값)", 12.5, color="#444444")
+    t0, i = 0.0, 0
+    for g, (gname, n) in enumerate(groups):
+        gx = X0 + t0 * px
+        items = []
+        for k in range(n):
+            T, L, Cc, St, LSt = RN50_RUNS[i]
+            tl = TAIL if i < NR - 1 else 0.0
+            items.append([CPU0 if i == 0 else CPUE, RGAP, T - FIX - tl, L, Cc, St, tl, LSt])
+            i += 1
+        if grouped:
+            items = [[sum(it[j] for it in items) for j in range(8)]]
+        for k, (dc, dg, T, L, Cc, St, tl, LSt) in enumerate(items):
+            for yy, col, d in ((YW, CW, dc), (YR, CR, dg)):
+                x = X0 + t0 * px
+                s.rect(x, YT, d * px, LH, col, "none", 0, 0, opacity=0.6)
+                s.rect(x, yy, d * px, LH, col, "none", 0, 0)
+                t0 += d
+            x = X0 + t0 * px
+            alt = (g if grouped else i - n + k) % 2 == 0
+            s.rect(x + 0.6, YT, T * px - 1.2, LH, "#c9ced6" if alt else "#dfe2e7", "none", 0, 2)
+            #### JO changed (2026-12-24): where the three are inside a run was not measured (they alternate tile by tile): load
+            #### drawn at the start, compute in the middle, store at the end, so the picture shows less load / store overlap
+            #### than there is (LSt, load and store together, is not used for the placement). The store's last tl us are
+            #### drawn past the run's end (the run-to-run overlap)
+            lw = min(L, T) * px
+            s.rect(x + 0.6, YL, max(lw - 1.2, 1), LH, COL["load"], "none", 0, 2)
+            cw = min(Cc, T) * px
+            cx = x + (T * px - cw) / 2
+            s.rect(cx + 0.6, YC, max(cw - 1.2, 1), LH, COL["compute"], "none", 0, 2)
+            sw_ = min(St - tl, T) * px
+            sx = x + T * px - sw_
+            s.rect(sx + 0.6, YS, max(sw_ - 1.2, 1), LH, COL["store"], "none", 0, 2)
+            if tl:
+                s.rect(x + T * px - 0.6, YS, max(tl * px, 1), LH, "#9a5b00", "none", 0, 0)
+            if grouped:
+                # the sums in ms on the pieces that are wide enough
+                # (the whole lane's number is the runs' measured sum, as the tables: the piece is drawn less the run-to-run overlap)
+                for yy, xc, wd, v, col in ((YT, x + T * px / 2, T * px, T + tl, "#222222"), (YL, x + lw / 2, lw, L, "#ffffff"),
+                                           (YC, cx + cw / 2, cw, Cc, "#ffffff"), (YS, sx + sw_ / 2, sw_ + tl * px, St, "#222222")):
+                    if wd >= 36:
+                        s.text(xc, yy + 22, f"{v / 1000:.2f}", 13.5, anchor="middle", weight="bold", color=col)
+            t0 += T
+        gx2 = X0 + t0 * px
+        s.line(gx + 2, YG + 14, gx2 - 2, YG + 14, "#555555", 1.4)
+        s.line(gx + 2, YG + 10, gx + 2, YG + 18, "#555555", 1.4)
+        s.line(gx2 - 2, YG + 10, gx2 - 2, YG + 18, "#555555", 1.4)
+        s.text((gx + gx2) / 2, YG + 6, gname, 13.5, anchor="middle", weight="bold", color="#333333")
+        if g:
+            s.line(gx, YT - 4, gx, YS + LH + 4, "#8a929c", 1, dash="3,3")
+    # axis
+    ya = YS + LH + 10
+    s.line(X0, ya, X0 + W, ya, "#8a929c", 1)
+    for m in range(0, 10):
+        x = X0 + m * 1000 * px
+        s.line(x, ya, x, ya + 5, "#8a929c", 1)
+        s.text(x, ya + 20, f"{m}", 12.5, anchor="middle", color="#666666")
+    s.text(X0 + W, ya + 20, "ms", 12.5, anchor="end", color="#666666")
+    s.text(X0, ya + 44, ("묶음 안 run들의 시간을 더해 한 막대로 그렸다 (숫자는 ms). 위치는 재지 못해 load는 처음, compute는 가운데, store는 끝에 그렸다: 실제로는 tile마다 번갈아 돌아 더 많이 겹친다."
+                         if grouped else
+                         "위치는 재지 못해 run 안에서 load는 처음, compute는 가운데, store는 끝에 그렸다 (실제로는 tile마다 번갈아 돌아 더 많이 겹친다). run 사이 틈은 모든 run 앞에 같은 길이로 나눠 그렸다."),
+           12.5, color="#666666")
+    s.rect(X0, ya + 56, 14, 12, "#9a5b00", "none", 0, 0)
+    s.text(X0 + 20, ya + 67, f"store의 진한 끝: 다음 run의 load와 겹친 몫 (run 사이 겹침, 합 {TAILW / 1000:.2f} ms). "
+           + ("묶음 안의 것을 더해 묶음 끝에 그렸다." if grouped else f"run마다 평균 {TAIL:.1f} µs로 나눠 그렸다."), 12.5, color="#666666")
+    # the three numbers
+    bx, by, bw, bh = 96, 534, 344, 144
+    #### JO changed (2026-12-24): the first box is the real time per image (was the runs' own 9.47 ms), the sequential time
+    #### with the same CPU wait and run gap, and the hidden share with the run-to-run overlap: (5.23 + 0.22) / 7.31
+    boxes = [("지금 한 장 (겹쳐서)", "9.98 ms", ("SAVTA가 일한 9.25 (run 안 9.47 − run 사이 겹침 0.22)",
+                                          "+ CPU 기다림 0.19 + run 사이 틈 0.54")),
+             ("겹치지 않고 차례로 했다면", "15.43 ms", ("load 5.04 + store 2.27 + compute 7.39 = 14.70",
+                                              "+ CPU 0.19 + 틈 0.54. 지금이 35 % 짧다")),
+             ("load, store가 가려진 정도", "75 %", ("load + store 7.31 ms 가운데 5.45 ms가 겹침",
+                                             "(run 안 5.23 + run 사이 0.22)"))]
+    for k, (a, b, c) in enumerate(boxes):
+        x = bx + k * (bw + 22)
+        s.rect(x, by, bw, bh, "#ffffff", "#b9c0c9", 1.2, 8)
+        s.text(x + 20, by + 32, a, 14.5, color="#444444")
+        s.text(x + 20, by + 78, b, 34, weight="bold")
+        for m, line in enumerate(c):
+            s.text(x + 20, by + 106 + 19 * m, line, 13, color="#555555")
+    # the ratios against the compute time: how well the three overlap and what is left to shorten
+    by2, bh2, bw2 = by + bh + 16, 122, (3 * bw + 44 - 3 * 18) / 4.0
+    ratios = [("compute / 한 장 시간", "74 %", ("7.39 / 9.98 ms", "100 %면 compute가 쉬지 않는다")),
+              ("load / compute", "68 %", ("5.04 / 7.39 ms", "100 % 아래면 다 가려질 수 있다")),
+              ("store / compute", "31 %", ("2.27 / 7.39 ms", "100 % 아래면 다 가려질 수 있다")),
+              ("store와 load의 겹침 / store", "61 %", ("1.39 / 2.27 ms", "run 안 1.17 + run 사이 0.22"))]
+    for k, (a, b, c) in enumerate(ratios):
+        x = bx + k * (bw2 + 18)
+        s.rect(x, by2, bw2, bh2, "#ffffff", "#b9c0c9", 1.2, 8)
+        s.text(x + 16, by2 + 28, a, 14, color="#444444")
+        s.text(x + 16, by2 + 66, b, 29, weight="bold")
+        for m, line in enumerate(c):
+            s.text(x + 16, by2 + 90 + 18 * m, line, 12.5, color="#555555")
+    s.text(bx, by2 + bh2 + 30, "compute 7.39 = GEMM 7.20 (97 %) + ALU 0.02 + 기타 0.17", 15, weight="bold", color="#333333")
+    return s
+
+
+@fig(9, "resnet50_timeline")
+def f9():
+    return _rn50_tl(False)
+
+
+@fig(10, "resnet50_timeline_groups")
+def f10():
+    return _rn50_tl(True)
+
+
+#### JO added (2026-12-24): the systolic GEMM in one picture: left the principle on a 4 x 4 array (weights stay in the cells,
+#### the pixels flow), right today's size (two 16 x 16 arrays, two products per DSP = 32 x 32, on its own clock)
+@fig(11, "systolic_gemm")
+def f11():
+    s = Svg(1200, 1040, "Systolic array GEMM: weight는 칸에 두고 입력을 흘린다 (SAVTA 기본판)")
+    BL, BD = C["evta"]
+    GR = "#3c8a35"
+    OR = "#c06a10"
+    # ---------------- left: the principle
+    s.rect(24, 62, 566, 768, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(44, 92, "원리 (4 × 4로 줄여 그림. 실제는 16 × 16)", 16.5, weight="bold")
+    GX, GY, CW, CH, GP = 186, 150, 74, 58, 22
+    for j in range(4):
+        s.text(GX + j * (CW + GP) + CW / 2, GY - 14, f"출력 채널 {j}", 12.5, anchor="middle", color="#444444")
+    for i in range(4):
+        y = GY + i * (CH + GP)
+        #### JO changed (2026-12-24): the input skew: x[i] enters i clocks late (the sum reaches row i one clock per row)
+        s.text(GX - 104, y + CH / 2 - 3, f"x[{i}]", 14.5, anchor="end", weight="bold", color=GR)
+        s.text(GX - 104, y + CH / 2 + 14, f"입력 채널 {i}", 11.5, anchor="end", color="#666666")
+        if i:
+            s.arrow(GX - 100, y + CH / 2, GX - 83, y + CH / 2, "g", 2)
+            s.rect(GX - 80, y + CH / 2 - 14, 56, 28, "#e4f1df", GR, 1.4, 4)
+            s.text(GX - 52, y + CH / 2 + 5, f"지연 {i}", 12.5, anchor="middle", weight="bold", color="#2c6a26")
+            s.arrow(GX - 24, y + CH / 2, GX - 3, y + CH / 2, "g", 2)
+        else:
+            s.arrow(GX - 100, y + CH / 2, GX - 3, y + CH / 2, "g", 2)
+        for j in range(4):
+            x = GX + j * (CW + GP)
+            s.rect(x, y, CW, CH, BL, BD, 1.4, 6)
+            s.text(x + CW / 2, y + 24, f"w[{i}][{j}]", 13, anchor="middle", weight="bold", color="#1d3f6b")
+            s.text(x + CW / 2, y + 44, "× 그리고 +", 11.5, anchor="middle", color="#444444")
+            if j < 3:
+                s.arrow(x + CW + 2, y + CH / 2, x + CW + GP - 3, y + CH / 2, "g", 2)
+            if i < 3:
+                s.arrow(x + CW / 2, y + CH + 2, x + CW / 2, y + CH + GP - 3, "o", 2)
+    yb = GY + 4 * (CH + GP) - GP
+    #### JO changed (2026-12-24): the output deskew: column j's sum comes out j clocks late, so it is delayed 3 - j more and
+    #### the four reach the acc buffer in the same clock
+    for j in range(4):
+        x = GX + j * (CW + GP) + CW / 2
+        if j < 3:
+            s.arrow(x, yb + 2, x, yb + 15, "o", 2)
+            s.rect(x - 28, yb + 17, 56, 26, "#fde5cc", OR, 1.4, 4)
+            s.text(x, yb + 35, f"지연 {3 - j}", 12.5, anchor="middle", weight="bold", color="#8a4a08")
+            s.arrow(x, yb + 43, x, yb + 59, "o", 2)
+        else:
+            s.arrow(x, yb + 2, x, yb + 59, "o", 2)
+        s.text(x + 10, yb + 56, f"y[{j}]", 12.5, weight="bold", color=OR)
+    gw = 4 * CW + 3 * GP
+    s.rect(GX, yb + 61, gw, 30, "#eeeeee", "#777777", 1.4, 5)
+    s.text(GX + gw / 2, yb + 81, "acc buffer: y[0] – y[3]이 같은 clock에 들어간다", 12.5, anchor="middle", weight="bold")
+    s.text(44, yb + 114, "y[j] = x[0]·w[0][j] + x[1]·w[1][j] + x[2]·w[2][j] + x[3]·w[3][j]   (지연의 단위는 clock)", 12.5, color="#444444")
+    yb += 44
+    s.line(60, yb + 92, 70, yb + 92, GR, 2.4)
+    s.text(76, yb + 96, "입력: 옆 칸으로 한 clock에 한 칸", 12.5, color="#444444")
+    s.line(300, yb + 92, 310, yb + 92, OR, 2.4)
+    s.text(316, yb + 96, "합: 아래 칸으로 내려가며 더해진다", 12.5, color="#444444")
+    # one cell
+    py = yb + 116
+    s.text(44, py, "계산 칸 하나 = DSP 하나", 14.5, weight="bold")
+    s.rect(210, py + 34, 150, 74, BL, BD, 1.6, 8)
+    s.text(285, py + 62, "w (넣어 둔 weight)", 12.5, anchor="middle", weight="bold", color="#1d3f6b")
+    s.text(285, py + 84, "합 + x · w", 14, anchor="middle", weight="bold")
+    s.arrow(110, py + 71, 207, py + 71, "g", 2)
+    s.text(106, py + 76, "x", 14, anchor="end", weight="bold", color=GR)
+    s.arrow(362, py + 71, 440, py + 71, "g", 2)
+    s.text(446, py + 76, "x (한 clock 뒤, 옆 칸으로)", 12.5, color=GR)
+    s.arrow(285, py + 10, 285, py + 31, "o", 2)
+    s.text(295, py + 20, "위 칸의 합", 12.5, color=OR)
+    s.arrow(285, py + 110, 285, py + 132, "o", 2)
+    s.text(295, py + 130, "아래 칸으로", 12.5, color=OR)
+    s.lines(44, py + 158, ["· 합이 한 clock에 한 줄씩 내려가므로 x[i]는 i clock 늦게 넣는다. 열 j의 합은 j clock 늦게 나온다",
+                           "· weight는 칸마다 미리 넣어 두고(약 21 clock), 그 뒤에는 픽셀만 흘린다",
+                           "· clock마다 새 픽셀이 들어간다: 모든 칸이 동시에 일한다",
+                           "· 곱, 더하기, register가 DSP 안에 있고 이웃 칸과만 이어진다: 배선이 짧아 clock이 빠르다"],
+            12.5, color="#333333", lh=19)
+    # ---------------- right: today's size
+    RX = 610
+    s.rect(RX, 62, 566, 768, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(RX + 20, 92, "지금 크기: 16 × 16 array 넷 = 32 × 32", 16.5, weight="bold")
+    AX, AW, AH = RX + 190, 150, 118
+    for k, (yy, blk) in enumerate(((128, "c"), (310, "c + 1"))):
+        s.rect(AX + 16, yy + 14, AW, AH, "#eef3fa", BD, 1.3, 6, dash="5,4")
+        s.rect(AX, yy, AW, AH, BL, BD, 1.6, 6)
+        s.text(AX + AW / 2, yy + 46, "16 × 16 array", 14.5, anchor="middle", weight="bold", color="#1d3f6b")
+        s.text(AX + AW / 2, yy + 68, "DSP 256개", 12.5, anchor="middle", color="#333333")
+        s.text(AX + AW / 2, yy + 88, f"출력 블록 k", 12, anchor="middle", color="#333333")
+        s.text(AX + 16, yy + AH + 32, "점선: 출력 블록 k + 1 (같은 DSP의 둘째 곱)", 12, color="#2f5f98")
+        s.arrow(RX + 138, yy + AH / 2, AX - 4, yy + AH / 2, "g", 2.2)
+        s.text(RX + 20, yy + AH / 2 - 8, f"입력 블록 {blk}", 13.5, weight="bold", color=GR)
+        s.text(RX + 20, yy + AH / 2 + 10, "16 채널", 12, color="#666666")
+    s.text(RX + 20, 282, "픽셀 하나의", 12, color="#666666")
+    s.text(RX + 20, 299, "입력 32 채널", 12, color="#666666")
+    # sums joined
+    jx = AX + AW + 150
+    s.path(f"M{AX + AW + 18},{128 + AH / 2} L{jx},{128 + AH / 2} L{jx},{263}", OR, 2, arrow="o")
+    s.path(f"M{AX + AW + 18},{310 + AH / 2} L{jx},{310 + AH / 2} L{jx},{297}", OR, 2, arrow="o")
+    s.add(f'<circle cx="{jx}" cy="279" r="15" fill="#fde5cc" stroke="{OR}" stroke-width="1.6"/>')
+    s.text(jx, 285, "+", 19, anchor="middle", weight="bold", color=OR)
+    s.arrow(jx + 16, 279, jx + 50, 279, "o", 2)
+    s.text(jx + 20, 256, "acc", 13.5, weight="bold", color=OR)
+    s.text(jx - 8, 318, "출력 32 채널", 12, anchor="end", color="#666666")
+    # DSP packing
+    dy = 492
+    s.text(RX + 20, dy, "DSP 하나로 곱 둘 (packing)", 14.5, weight="bold")
+    s.rect(RX + 190, dy + 22, 220, 64, BL, BD, 1.6, 8)
+    s.text(RX + 300, dy + 48, "(w[k + 1] · 2¹⁹ + w[k]) × x", 13.5, anchor="middle", weight="bold")
+    s.text(RX + 300, dy + 70, "곱셈 한 번", 12, anchor="middle", color="#444444")
+    s.arrow(RX + 120, dy + 54, RX + 187, dy + 54, "g", 2)
+    s.text(RX + 20, dy + 50, "x (같이 씀)", 12.5, color=GR)
+    s.text(RX + 20, dy + 68, "w[k], w[k + 1]", 12.5, color="#1d3f6b")
+    s.arrow(RX + 412, dy + 54, RX + 446, dy + 54, "o", 2)
+    s.lines(RX + 452, dy + 44, ["아래 19 bit: x · w[k]", "그 위: x · w[k + 1]"], 12.5, color="#333333", lh=19)
+    # numbers
+    ny = 604
+    for k, (a, b, c) in enumerate((("한 clock의 곱", "1,024", "DSP 512개 × 곱 2"),
+                                   ("GEMM clock", "579.41 MHz", "나머지 블록은 403.07 MHz"),
+                                   ("한 clock에", "1 픽셀", "입력 32 → 출력 32 채널"))):
+        x = RX + 20 + k * 180
+        s.rect(x, ny, 166, 92, "#ffffff", "#b9c0c9", 1.2, 8)
+        s.text(x + 14, ny + 24, a, 12.5, color="#444444")
+        s.text(x + 14, ny + 56, b, 22, weight="bold")
+        s.text(x + 14, ny + 78, c, 12, color="#555555")
+    s.lines(RX + 20, ny + 118, ["· 위아래 array는 실제로 둘이고, 좌우(k, k + 1)는 같은 DSP가 한다",
+                                "· GEMM만 빠른 clock으로 돌고, 나머지와는 FIFO로 잇는다 (서로 다른 clock)",
+                                "· 채널이 32의 배수가 아니면 다 쓰지 못한다 (conv0, depthwise)"],
+            12.5, color="#333333", lh=19)
+    #### JO added (2026-12-24): the main point, set apart: a cell connects to its neighbours only, so the longest wire does
+    #### not grow with the array (16 x 16 on the GEMM clock and 32 x 32 both run at 579.41 MHz)
+    KY = 846
+    s.rect(24, KY, 1152, 174, "#fff6d6", "#c9a400", 2, 10)
+    s.text(44, KY + 32, "핵심: 칸은 이웃 칸과만 이어진다 → array를 키워도 가장 긴 배선이 늘지 않는다 → clock이 그대로다", 18, weight="bold")
+    # broadcast: one input to every multiplier
+    bx0, by0 = 44, KY + 58
+    s.text(bx0, by0 + 6, "뿌리는 방식 (HLS GEMM)", 14, weight="bold", color="#9a2a1f")
+    s.add(f'<circle cx="{bx0 + 12}" cy="{by0 + 58}" r="6" fill="{GR}"/>')
+    for k in range(8):
+        cx = bx0 + 60 + k * 38
+        s.path(f"M{bx0 + 18},{by0 + 58} Q{(bx0 + 18 + cx + 13) / 2},{by0 + 16 - k * 1.5} {cx + 13},{by0 + 44}", "#c0392b", 1.3)
+        s.rect(cx, by0 + 46, 26, 24, BL, BD, 1.2, 3)
+        s.text(cx + 13, by0 + 63, "×", 13, anchor="middle")
+    s.text(bx0, by0 + 96, "입력 하나가 모든 곱셈기로 간다:", 12.5, color="#333333")
+    s.text(bx0, by0 + 113, "크기를 키우면 배선이 길어지고 clock이 느려진다", 12.5, color="#333333")
+    # systolic: neighbours only
+    sx0 = 420
+    s.text(sx0, by0 + 6, "systolic array", 14, weight="bold", color="#2c6a26")
+    s.add(f'<circle cx="{sx0 + 12}" cy="{by0 + 58}" r="6" fill="{GR}"/>')
+    for k in range(8):
+        cx = sx0 + 44 + k * 40
+        s.arrow(cx - 20 if k else sx0 + 19, by0 + 58, cx - 2, by0 + 58, "g", 1.8)
+        s.rect(cx, by0 + 46, 20, 24, BL, BD, 1.2, 3)
+        s.text(cx + 10, by0 + 63, "×", 13, anchor="middle")
+    s.text(sx0, by0 + 96, "옆 칸으로만 간다:", 12.5, color="#333333")
+    s.text(sx0, by0 + 113, "가장 긴 배선은 칸 하나 거리, 크기와 상관없다", 12.5, color="#333333")
+    # what it gave
+    ex = 800
+    s.text(ex, by0 + 6, "키워도 같은 clock", 14, weight="bold")
+    for k, (a_, b_) in enumerate((("16 × 16  (곱 256, DSP 256)", "579.41 MHz"), ("32 × 32  (곱 1,024, DSP 512)", "579.41 MHz"))):
+        yy = by0 + 22 + k * 44
+        s.rect(ex, yy, 356, 38, "#ffffff", "#b9c0c9", 1.2, 6)
+        s.text(ex + 14, yy + 25, a_, 14, color="#333333")
+        s.text(ex + 342, yy + 26, b_, 18, anchor="end", weight="bold")
+    return s
+
+
 def main():
     nums = [int(a) for a in sys.argv[1:]] or sorted(FIGS)
     for n in nums:
         name, f = FIGS[n]
-        path = os.path.join(OUT, f"evta_rt_{n:02d}_{name}.svg")
+        #### JO changed (2026-12-24): new figures are named savta_ (figures 0 - 7 keep their committed evta_rt_ names)
+        path = os.path.join(OUT, f"{'savta' if n >= 8 else 'evta_rt'}_{n:02d}_{name}.svg")
         f().save(path)
         print(path)
 
