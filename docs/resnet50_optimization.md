@@ -34,9 +34,19 @@ runtime과 컴파일러
 - **한 문장으로:** systolic GEMM을 따로 빠른 클럭에 두고, 뒤처리를 STORE에 합치고, token으로 전송과 연산을 겹쳐, 같은 MAC 수의 DPU보다 빠르고(125 %) 작다(LUT 89 %, BRAM 88 %).
 - **"얻은 것" 열의 ms**는 Resnet50Tv 1장이고, 단계마다 그때의 판으로 잰 값이다(아래 표와 각 절). 한 방법만의 몫으로 나눈 값이 아니다.
 
-1번(systolic GEMM)과 4, 5번(32 × 32)의 구조는 아래 그림과 같다. 칸이 이웃 칸과만 이어져서 array를 키워도 가장 긴 배선이 늘지 않고, 그래서 16 × 16(DSP 256)과 32 × 32(DSP 512)가 같은 579.41 MHz로 돈다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §3에 있다.
+### 방법별 그림
+
+그림이 있는 방법은 1, 4, 5번(systolic GEMM, 32 × 32)과 10번(겹치기)이다. 나머지는 그리는 대로 여기에 더한다.
+
+**1, 4, 5번: systolic GEMM과 32 × 32.** 칸이 이웃 칸과만 이어져서 array를 키워도 가장 긴 배선이 늘지 않는다. 그래서 16 × 16(DSP 256)과 32 × 32(DSP 512)가 같은 579.41 MHz로 돈다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §3에 있다.
 
 ![Systolic array GEMM: weight는 칸에 두고 입력을 흘린다](figs/savta_11_systolic_gemm.svg)
+
+**10번: token을 앞당겨 겹치기.** load, store, compute를 차례로 했다면 한 장이 15.43 ms인데, 겹쳐서 9.98 ms다(35 % 짧다). load와 store 시간의 75 %가 compute나 서로에게 가려진다. 아래는 conv0, layer1 – 4, fc로 묶은 시간 선이고, run 하나하나의 시간 선과 재는 방법은 [savta_performance_analysis.md](savta_performance_analysis.md) §2에 있다.
+
+![ResNet50 한 장의 시간 선, 묶음별 합](figs/savta_10_resnet50_timeline_groups.svg)
+
+![ResNet50 한 장의 시간 선](figs/savta_09_resnet50_timeline.svg)
 
 **지나온 값.** 날짜 순서다.
 - **비교의 시작(맨 처음 판 + 첫 conv를 EVTA로):** Resnet50Tv 1장이 **632 ms**(1.58 fps)다. 이 작업 전의 컴파일러 · runtime · ETRI 원본 EVTA에, 첫 conv를 EVTA로 보내는 고침 하나(10-29, 8줄)만 얹은 것이다. 12-17에 처음 commit의 소스로 다시 만들어 쟀다(§2.0).
