@@ -891,6 +891,118 @@ def f11():
     return s
 
 
+#### JO added (2026-12-25): important method 3, the RTL load / store DMA: requests sent ahead (the rows' DRAM round trips overlap)
+#### and two HP ports (two lanes at once). Values: docs/evta_dma.md §1, §4, §5, docs/evta_gemm_2clk.md §9.4
+@fig(12, "rtl_dma")
+def f12():
+    #### JO changed (2026-12-25): one picture: requests sent ahead + ping-pong halves = the next block is fetched while the
+    #### compute works. The two HP ports are one line of text
+    s = Svg(1200, 866, "load / store를 RTL로: compute가 일하는 동안 다음 데이터를 미리 가져온다 (SAVTA 기본판)")
+    RQ, WT = "#2f5f98", "#d9dde3"
+    DA, DB = "#4f9a46", "#a5d39e"        # data into half A / B
+    CA, CB = "#3f73b5", "#a9c3e6"        # compute on half A / B
+    s.rect(24, 62, 1152, 540, "#fafbfc", "#c9ced6", 1.2, 10)
+    X0, CWd, RW, WW, DW = 330, 220, 10, 56, 44
+
+    def piece(x, y, w, h, fill, label=None, col="#ffffff", size=12):
+        s.rect(x, y, w, h, fill, "#ffffff", 1, 2)
+        if label:
+            s.text(x + w / 2, y + h / 2 + 4.5, label, size, anchor="middle", weight="bold", color=col)
+
+    # ---------------- before: HLS load, one buffer
+    y = 122
+    s.text(X0, y - 12, "앞서: HLS load, buffer 하나", 14.5, weight="bold", color="#9a2a1f")
+    s.text(X0 + 214, y - 12, "compute가 다 쓴 뒤에 읽기 시작하고, 요청 하나마다 기다린다", 12.5, color="#555555")
+    s.text(X0 - 8, y + 19, "compute", 12, anchor="end", color="#444444")
+    s.text(X0 - 8, y + 55, "load", 12, anchor="end", color="#444444")
+    piece(X0, y, CWd, 30, CA, "묶음 0 계산")
+    x = X0 + CWd
+    for k in range(3):
+        piece(x, y + 38, RW, 26, RQ)
+        piece(x + RW, y + 38, WW, 26, WT, "기다림", "#555555", 11)
+        piece(x + RW + WW, y + 38, DW, 26, DA, f"{k}", size=11)
+        x += RW + WW + DW
+    s.text((X0 + CWd + x) / 2, y + 82, "입력 채널 묶음 1을 읽는 동안 compute는 쉰다", 12, anchor="middle", color="#9a2a1f")
+    piece(x, y, CWd, 30, CA, "묶음 1 계산")
+    hls_end = x + CWd
+    # ---------------- now: RTL load, ping-pong halves
+    y = 268
+    s.text(X0, y - 12, "지금: RTL load, ping-pong buffer", 14.5, weight="bold", color="#2c6a26")
+    s.text(X0 - 8, y + 19, "compute", 12, anchor="end", color="#444444")
+    s.text(X0 - 8, y + 58, "요청", 12, anchor="end", color="#444444")
+    s.text(X0 - 8, y + 96, "기다림", 12, anchor="end", color="#444444")
+    s.text(X0 - 8, y + 149, "데이터", 12, anchor="end", color="#444444")
+    for b in range(3):
+        cx = X0 + b * CWd
+        half = "AB"[b % 2]
+        piece(cx, y, CWd, 30, CA if b % 2 == 0 else CB, f"묶음 {b} 계산 · 반쪽 {half}", "#ffffff" if b % 2 == 0 else "#1d3f6b")
+        nh = "AB"[(b + 1) % 2]
+        dcol = DA if (b + 1) % 2 == 0 else DB
+        tcol = "#ffffff" if (b + 1) % 2 == 0 else "#1f4f1a"
+        d0 = cx + 82
+        for k in range(3):
+            rx = cx + 16 + k * (RW + 2)
+            piece(rx, y + 44, RW, 20, RQ)
+            ds = d0 + k * DW
+            piece(rx + RW, y + 72 + k * 16, ds - rx - RW, 13, WT)
+            piece(ds, y + 130, DW, 28, dcol, f"{k}", tcol, 11)
+            s.line(ds, y + 72 + k * 16 + 13, ds, y + 130, "#8a9099", 1, dash="3,3")
+        s.text(d0 + 1.5 * DW, y + 176, f"묶음 {b + 1} → 반쪽 {nh}", 12, anchor="middle", weight="bold", color="#2c6a26")
+        if b < 2:
+            # the fetched block is used right away by the next compute
+            xe = d0 + 3 * DW
+            s.path(f"M{xe + 2},{y + 144} L{cx + CWd + 26},{y + 144} L{cx + CWd + 26},{y + 34}", "#3c8a35", 1.6, arrow="g")
+    rtl_end = X0 + 2 * CWd
+    # the same point (end of compute 1) in both
+    s.line(hls_end, 122 - 4, hls_end, 268 - 34, "#888888", 1.2, dash="5,4")
+    s.line(rtl_end, 268 - 26, rtl_end, 268 - 2, "#2c6a26", 1.6)
+    s.line(rtl_end, 268 - 34, hls_end, 268 - 34, "#888888", 1.2, dash="5,4")
+    s.line(rtl_end, 268 - 40, rtl_end, 268 - 28, "#888888", 1.2)
+    s.text((rtl_end + hls_end) / 2, 268 - 40, "묶음 1의 계산이 끝나는 때가 이만큼 당겨진다", 12.5, anchor="middle", weight="bold")
+    # ---------------- left column: the two halves
+    hx, hy = 44, 262
+    s.text(hx, hy + 6, "입력 buffer", 13, weight="bold", color="#444444")
+    s.rect(hx, hy + 16, 130, 40, CA, "#2f5f98", 1.4, 5)
+    s.text(hx + 65, hy + 41, "반쪽 A", 13, anchor="middle", weight="bold", color="#ffffff")
+    s.rect(hx, hy + 60, 130, 40, DB, "#3c8a35", 1.4, 5)
+    s.text(hx + 65, hy + 85, "반쪽 B", 13, anchor="middle", weight="bold", color="#1f4f1a")
+    s.arrow(hx + 132, hy + 36, hx + 160, hy + 36, "a", 2)
+    s.text(hx + 164, hy + 40, "compute가 읽음", 11.5, color="#2f5f98")
+    s.arrow(hx + 160, hy + 80, hx + 132, hy + 80, "g", 2)
+    s.text(hx + 164, hy + 84, "load가 채움", 11.5, color="#2c6a26")
+    s.text(hx, hy + 122, "다음 묶음에서는 서로 바뀐다", 12, color="#555555")
+    # ---------------- two reasons
+    ny = 492
+    s.text(44, ny - 24, "입력 채널 묶음 = tile 하나의 입력 가운데 한 번에 읽어 GEMM에 넣는 32 채널.  run(conv 하나) > tile > 입력 채널 묶음 > 요청(4 KB까지)", 12.3, color="#444444")
+    s.text(44, ny, "미리 가져올 수 있는 까닭 둘", 14, weight="bold")
+    s.text(44, ny + 24, "· ping-pong buffer: compute가 쓰지 않는 반쪽이 있어서, compute가 끝나기 전에 다음 입력 채널 묶음을 써 넣어도 된다", 12.8, color="#333333")
+    s.text(44, ny + 45, "· RTL load: 데이터를 기다리지 않고 다음 요청을 보낸다(16개까지). 요청마다 들던 DRAM 왕복 기다림(약 250 ns)이 서로 겹친다", 12.8, color="#333333")
+    s.text(44, ny + 66, "· store도 같다: compute가 out buffer의 한 page에 쓰는 동안 다른 page를 내보내고, 쓰기 응답을 기다리지 않고 다음 것을 쓴다", 12.8, color="#333333")
+    for lx, col, t in ((44, RQ, "요청 (주소를 보냄)"), (212, WT, "기다림 (DRAM 왕복)"), (384, DA, "데이터 (요청 하나의 몫, 4 KB까지)")):
+        s.rect(lx, 582 - 7, 16, 13, col, "#999999", 0.8, 2)
+        s.text(lx + 23, 582 + 4, t, 12, color="#444444")
+    s.text(1156, 586, "막대 길이는 뜻을 보이려고 그린 것이다 (잰 값은 아래)", 12, anchor="end", color="#777777")
+    # ---------------- what it gave
+    rows = (("256 B 요청 하나 쓰기 (store)", "116 → 17.4 clock", "시뮬레이션. HLS 쪽은 추정"),
+            ("Resnet50Tv 한 장 (RTL load / store)", "58.71 → 54.22 ms", "−7.6 %, 그때의 판"),
+            ("VGG16 한 장 (RTL load / store)", "6.66 → 4.98 ms", "−25 %, 그때의 판"),
+            ("지금 Resnet50Tv: load, store가", "75 % 가려짐", "차례로 15.43 ms → 겹쳐서 9.98 ms"))
+    for k, (a_, b_, c_) in enumerate(rows):
+        xx = 24 + k * 291
+        s.rect(xx, 616, 279, 82, "#ffffff", "#b9c0c9", 1.2, 8)
+        s.text(xx + 14, 638, a_, 12.3, color="#444444")
+        s.text(xx + 14, 666, b_, 18, weight="bold")
+        s.text(xx + 14, 687, c_, 11.5, color="#777777")
+    # ---------------- key strip
+    KY = 714
+    s.rect(24, KY, 1152, 130, "#fff6d6", "#c9a400", 1.6, 10)
+    s.text(44, KY + 32, "핵심: buffer가 둘이고 요청을 미리 보내므로, compute가 일하는 동안 다음 데이터가 와 있다 → compute가 쉬지 않는다", 17, weight="bold")
+    s.text(44, KY + 62, "· 언제 보낼지는 token이 정한다: load는 두 묶음 앞의 compute만 기다린다 (token을 앞당겨 겹치기, 10번 방법)", 13, color="#333333")
+    s.text(44, KY + 83, "· 같은 방법을 쓰는 곳: 입력 buffer 반쪽 둘, out buffer page 둘, acc buffer 반쪽 둘, weight buffer 고리 셋", 13, color="#333333")
+    s.text(44, KY + 104, "· 그리고 HP 포트 둘(HP0, HP3)로 나눠 읽고 써서 대역이 2배다 (weight 읽기 15.95 → 31.78 byte / clock, 시뮬레이션)", 13, color="#333333")
+    return s
+
+
 def main():
     nums = [int(a) for a in sys.argv[1:]] or sorted(FIGS)
     for n in nums:

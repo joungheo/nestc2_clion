@@ -36,11 +36,15 @@ runtime과 컴파일러
 
 ### 방법별 그림
 
-그림이 있는 방법은 1, 4, 5번(systolic GEMM, 32 × 32)과 10번(겹치기)이다. 나머지는 그리는 대로 여기에 더한다.
+그림이 있는 방법은 1, 4, 5번(systolic GEMM, 32 × 32), 3번(RTL DMA), 10번(겹치기)이다. 나머지는 그리는 대로 여기에 더한다.
 
 **1, 4, 5번: systolic GEMM과 32 × 32.** 칸이 이웃 칸과만 이어져서 array를 키워도 가장 긴 배선이 늘지 않는다. 그래서 16 × 16(DSP 256)과 32 × 32(DSP 512)가 같은 579.41 MHz로 돈다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §3에 있다.
 
 ![Systolic array GEMM: weight는 칸에 두고 입력을 흘린다](figs/savta_11_systolic_gemm.svg)
+
+**3번: RTL DMA.** buffer를 둘로 나눠 번갈아 쓰고(ping-pong) load가 데이터를 기다리지 않고 다음 요청을 미리 보내므로, compute가 일하는 동안 다음 데이터가 와 있다. compute가 쉬지 않는다. HP 포트 둘로 나눠 대역도 2배다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §4에 있다.
+
+![load / store를 RTL로: compute가 일하는 동안 다음 데이터를 미리 가져온다](figs/savta_12_rtl_dma.svg)
 
 **10번: token을 앞당겨 겹치기.** load, store, compute를 차례로 했다면 한 장이 15.43 ms인데, 겹쳐서 9.98 ms다(35 % 짧다). load와 store 시간의 75 %가 compute나 서로에게 가려진다. 아래는 conv0, layer1 – 4, fc로 묶은 시간 선이고, run 하나하나의 시간 선과 재는 방법은 [savta_performance_analysis.md](savta_performance_analysis.md) §2에 있다.
 

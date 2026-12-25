@@ -3,7 +3,7 @@
 <style>table { border-collapse: collapse; } table, th, td { border: 1.5px solid #000 !important; } th, td { padding: 3px 6px; }</style>
 
 SAVTA(Vertune의 하드웨어 NPU IP)가 한 장을 처리하는 시간이 어디에 쓰이는지 재고 그림으로 보인다.
-분석을 하나씩 절로 더해 간다. 지금은 ResNet50에서 load, store, compute가 겹치는 정도(§2)와 systolic array GEMM의 구조(§3)가 있다.
+분석을 하나씩 절로 더해 간다. 지금은 ResNet50에서 load, store, compute가 겹치는 정도(§2), systolic array GEMM의 구조(§3), RTL load / store(§4)가 있다.
 
 용어는 다음과 같다.
 
@@ -284,4 +284,63 @@ bitstream 전체의 DSP는 593개다. GEMM array의 512개 밖의 81개는 다�
 python3 docs/figs/src/make_evta_runtime_figs.py 11
 google-chrome --headless --disable-gpu --hide-scrollbars --window-size=1200,1040 \
   --screenshot=docs/figs/savta_11_systolic_gemm.png docs/figs/savta_11_systolic_gemm.svg
+```
+
+## 4. RTL load / store: compute가 일하는 동안 다음 데이터를 미리 가져온다
+
+load와 store는 DRAM과 SAVTA 안의 buffer 사이를 옮기는 블록이다. 처음에는 HLS(C++에서 회로를 만드는 도구)로 만든 것이었고, 지금은 RTL(Verilog로 직접 쓴 회로)이다.
+
+![load / store를 RTL로: compute가 일하는 동안 다음 데이터를 미리 가져온다](figs/savta_12_rtl_dma.svg)
+
+### 4.1 그림이 보이는 것
+
+그림의 단위는 큰 것부터 다음과 같다. 그림의 "묶음"은 입력 채널 묶음이다.
+
+| 단위 | 뜻 |
+|---|---|
+| run | conv 하나의 명령 묶음 |
+| tile | 출력 그림을 가로세로로 자른 한 칸 |
+| 출력 채널 묶음 | tile 안에서 한 번에 계산해 store하는 출력 채널들 |
+| 입력 채널 묶음 | 한 번에 load해 GEMM에 넣는 입력 32 채널(16 채널 블록 둘).<br>입력 buffer 반쪽에 들어가는 것은 tile의 넓이 × 이 묶음 하나다 |
+| 요청 | load가 DRAM에 보내는 읽기 하나(AXI burst, 256 beat × 16 byte = 4 KB까지) |
+
+- run 하나나 tile 하나를 통째로 읽은 뒤에 계산하는 것이 아니다. 입력 채널이 많으면 tile 하나를 묶음 여럿으로 나눠 읽고(1,024 채널이면 32번), 읽을 때마다 GEMM을 돌려 acc buffer에 더해 간다.
+- ping-pong이 번갈아 쓰는 단위도 입력 채널 묶음이다(`VTABundle.cpp`의 conv kernel, `EVTA_INP2`).
+- 입력이 32 채널 이하인 conv에서는 묶음이 tile과 같다.
+
+- **앞서 (HLS load, buffer 하나):** compute가 buffer를 다 쓴 뒤에야 load가 다음 입력 채널 묶음을 읽기 시작한다. 읽을 때도 요청 하나를 보내고 데이터가 다 온 뒤에 다음 요청을 보내서, 요청마다 DRAM 왕복 기다림(약 250 ns)이 든다. 그동안 compute는 쉰다.
+- **지금 (RTL load, ping-pong buffer):** compute가 반쪽 A를 쓰는 동안 load가 다음 입력 채널 묶음을 반쪽 B에 받아 둔다. compute는 끝나자마자 B로 넘어가고, 그동안 load는 그다음 입력 채널 묶음을 A에 받는다. compute가 쉬지 않는다.
+
+미리 가져올 수 있는 까닭은 둘이다.
+
+| 까닭 | 내용 |
+|---|---|
+| ping-pong buffer | buffer를 둘로 나눠 번갈아 쓴다. compute가 쓰지 않는 반쪽이 있어서,<br>compute가 끝나기 전에 다음 입력 채널 묶음을 써 넣어도 된다 |
+| RTL load가 요청을 미리 보냄 | 데이터를 기다리지 않고 다음 요청, 다음 명령의 요청을 보낸다(날아가는 요청 16개까지).<br>요청마다 들던 기다림이 서로 겹쳐 한 번만 든다 |
+
+- **store도 같다.** compute가 out buffer의 한 page에 쓰는 동안 store가 다른 page를 DRAM으로 내보내고, 쓰기 응답을 기다리지 않고 다음 것을 쓴다.
+- **같은 방법을 쓰는 곳:** 입력 buffer 반쪽 둘, out buffer page 둘, acc buffer 반쪽 둘, weight buffer 고리 셋.
+- **언제 보낼지는 token이 정한다.** token은 load, compute, store 사이에 "다 했다"를 알리는 신호다. load는 두 묶음 앞의 compute만 기다린다(그 반쪽은 이미 다 썼다). 이것이 중요한 방법 10번(token을 앞당겨 겹치기)이고, 얼마나 겹치는지는 §2에 있다.
+- **HP 포트 둘:** HP 포트(FPGA 쪽 회로가 DRAM을 읽고 쓰는 통로) 둘(HP0, HP3)로 나눠 읽고 써서 대역이 2배다. weight 읽기가 15.95 → 31.78 byte / clock이다(시뮬레이션, [evta_gemm_2clk.md](evta_gemm_2clk.md) §9.4).
+- 그림의 막대 길이는 뜻을 보이려고 그린 것이고 잰 값이 아니다.
+
+### 4.2 얻은 것
+
+| 항목 | 앞 | 뒤 | 변화 | 잰 곳 |
+|---|---|---|---|---|
+| 256 B 요청 하나 쓰기 (store, clock) | 116 | 17.4 | 6.7분의 1 | 시뮬레이션, HLS 쪽은 추정<br>[evta_dma.md](evta_dma.md) §5 |
+| Resnet50Tv 한 장, RTL load / store (ms) | 58.71 | 54.22 | −7.6 % | 보드, 그때의 판<br>[evta_dma.md](evta_dma.md) §5 |
+| VGG16 한 장, RTL load / store (ms) | 6.66 | 4.98 | −25 % | 보드, 그때의 판 |
+| 지금 Resnet50Tv 한 장: 차례로 → 겹쳐서 (ms) | 15.43 | 9.98 | −35 % | 보드, 지금 기본판 (§2) |
+
+- 위 세 줄은 RTL로 바꿀 때의 값이고, ping-pong buffer와 token은 그 뒤에 들어갔다. 마지막 줄이 그 모두를 합친 지금의 값이다(load, store의 75 %가 가려진다).
+- VGG16이 가장 크다. 깊은 층의 weight를 짧은 요청 여럿으로 읽기 때문이다.
+
+### 4.3 명령
+
+```bash
+# PC: 그림 (SVG, 그리고 PNG 사본)
+python3 docs/figs/src/make_evta_runtime_figs.py 12
+google-chrome --headless --disable-gpu --hide-scrollbars --window-size=1200,866 \
+  --screenshot=docs/figs/savta_12_rtl_dma.png docs/figs/savta_12_rtl_dma.svg
 ```
