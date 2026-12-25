@@ -3,7 +3,7 @@
 <style>table { border-collapse: collapse; } table, th, td { border: 1.5px solid #000 !important; } th, td { padding: 3px 6px; }</style>
 
 SAVTA(Vertune의 하드웨어 NPU IP)가 한 장을 처리하는 시간이 어디에 쓰이는지 재고 그림으로 보인다.
-분석을 하나씩 절로 더해 간다. 지금은 ResNet50에서 load, store, compute가 겹치는 정도(§2), systolic array GEMM의 구조(§3), RTL load / store(§4)가 있다.
+분석을 하나씩 절로 더해 간다. 지금은 ResNet50에서 load, store, compute가 겹치는 정도(§2), systolic array GEMM의 구조(§3), RTL load / store(§4), layer 사이를 SAVTA 배치 그대로 두기(§5)가 있다.
 
 용어는 다음과 같다.
 
@@ -22,7 +22,7 @@ SAVTA(Vertune의 하드웨어 NPU IP)가 한 장을 처리하는 시간이 어�
 | 1장 시간 / fps / GOPS | 9.98 ms / 100.2 / 819.5 (8.178 GOP) |
 | top-1 float → int8 | 76.15 → 75.93 % (−0.22 %p), ImageNet val 50,000 |
 
-ResNet50의 50은 weight가 있는 층의 수(conv 49 + fc 1)다. 묶음(stage)마다 지름길 쪽 1 × 1 conv가 하나씩 더 있어 실제 conv는 53개다.
+ResNet50의 50은 weight가 있는 layer의 수(conv 49 + fc 1)다. 묶음(stage)마다 지름길 쪽 1 × 1 conv가 하나씩 더 있어 실제 conv는 53개다.
 
 | 묶음 | 블록 수 | conv 수 | run 수 |
 |---|---|---|---|
@@ -334,7 +334,7 @@ load와 store는 DRAM과 SAVTA 안의 buffer 사이를 옮기는 블록이다. �
 | 지금 Resnet50Tv 한 장: 차례로 → 겹쳐서 (ms) | 15.43 | 9.98 | −35 % | 보드, 지금 기본판 (§2) |
 
 - 위 세 줄은 RTL로 바꿀 때의 값이고, ping-pong buffer와 token은 그 뒤에 들어갔다. 마지막 줄이 그 모두를 합친 지금의 값이다(load, store의 75 %가 가려진다).
-- VGG16이 가장 크다. 깊은 층의 weight를 짧은 요청 여럿으로 읽기 때문이다.
+- VGG16이 가장 크다. 깊은 layer의 weight를 짧은 요청 여럿으로 읽기 때문이다.
 
 ### 4.3 명령
 
@@ -343,4 +343,48 @@ load와 store는 DRAM과 SAVTA 안의 buffer 사이를 옮기는 블록이다. �
 python3 docs/figs/src/make_evta_runtime_figs.py 12
 google-chrome --headless --disable-gpu --hide-scrollbars --window-size=1200,866 \
   --screenshot=docs/figs/savta_12_rtl_dma.png docs/figs/savta_12_rtl_dma.svg
+```
+
+## 5. layer 사이를 SAVTA 배치 그대로: CPU가 layer 사이에 끼어들지 않는다
+
+![layer 사이를 SAVTA 배치 그대로: CPU가 layer 사이에 끼어들지 않는다](figs/savta_13_keep_layout.svg)
+
+### 5.1 앞서와 지금 (그림 위)
+
+- **앞서:** conv만 SAVTA가 하고, 그 사이의 일은 CPU가 했다. SAVTA conv → transpose(SAVTA 배치 → NHWC) → residual 더하기 → relu → transpose(NHWC → SAVTA 배치) → 다음 conv 순서다. CPU가 일하는 동안 SAVTA는 쉬고, activation(layer의 출력) 전체를 CPU가 두 번 옮겨 적는다.
+- **지금:** conv + residual 더하기 + relu (+ max pool)를 SAVTA 호출 하나로 끝내고, 결과를 SAVTA 배치 그대로 DRAM에 둔다. 다음 conv가 그것을 그대로 읽는다. transpose도 CPU 일도 없다.
+- 한 호출 안에서 relu는 결과를 int8로 줄일 때 같이 하고(중요한 방법 2번), residual 더하기와 max pool은 store가 DRAM에 쓰면서 한다(6번).
+
+### 5.2 배치 둘 (그림 아래 왼쪽)
+
+| 배치 | 줄 세우는 순서 | 쓰는 곳 |
+|---|---|---|
+| NHWC | 픽셀마다 모든 채널을 이어 둔다 | CPU 쪽 연산 |
+| SAVTA 배치 (N, C/16, H, W, 16) | 채널 16개 묶음마다 그림 한 장을 이어 둔다 | GEMM이 받는 순서 |
+
+- 같은 데이터이고 순서만 다르다. 배치를 바꾸는 일(transpose)은 activation 전체를 다시 줄 세우는 복사다.
+
+### 5.3 시간이 어디에 쓰였나 (그림 아래 오른쪽)
+
+| | 한 장<br>ms | SAVTA가 일한 몫<br>% | 나머지 |
+|---|---|---|---|
+| 앞서: Resnet18, 이 방법을 넣기 전 (CPU 1 core) | 148.9 | 22 | transpose 44 %, CPU의 더하기 / pool / relu 25 %, 그 밖 9 % |
+| 지금: ResNet50 (CPU 1 core) | 9.98 | 93 | SAVTA가 CPU를 기다림 0.19 ms, run 사이 틈 0.54 ms |
+
+- 앞의 값은 [evta_runtime_compare.md](evta_runtime_compare.md) §1.2의 호출별 시간이다(SAVTA conv 32.2, transpose 66.1, 더하기 16.1, pool 12.8, relu 8.6 ms). 뒤의 값은 §2.3이다.
+- **두 줄은 모델과 판이 다르다.** 견주는 것은 몫(%)이다. ResNet50에서 이 방법만 끄고 잰 값은 없다.
+- 넣을 때 얻은 것(Resnet18, [resnet18_optimization.md](resnet18_optimization.md)): 배치 그대로 73.6 → 56.4 ms, residual 합치기 90.9 → 67.1 ms.
+
+### 5.4 누가 하나, 왜 중요한가
+
+- **컴파일러가 한다.** SAVTA conv끼리 이어진 곳을 찾아 transpose를 내지 않고(model-compiler `-vta-keep-layout`), 뒤따르는 더하기 / relu / pool을 conv 호출 하나에 묶는다(`-vta-fuse-residual`, `-vta-fuse-pool`). 모두 기본으로 켜져 있다.
+- **이것이 되어야 run을 이어 보내고 겹칠 수 있다(10번).** layer 사이에 CPU 일이 있으면 SAVTA가 거기서 멈춘다.
+
+### 5.5 명령
+
+```bash
+# PC: 그림 (SVG, 그리고 PNG 사본)
+python3 docs/figs/src/make_evta_runtime_figs.py 13
+google-chrome --headless --disable-gpu --hide-scrollbars --window-size=1200,800 \
+  --screenshot=docs/figs/savta_13_keep_layout.png docs/figs/savta_13_keep_layout.svg
 ```

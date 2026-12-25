@@ -1003,6 +1003,97 @@ def f12():
     return s
 
 
+#### JO added (2026-12-25): important method 8: activations stay in the SAVTA layout between layers, conv + residual + relu + pool
+#### in one call. Resnet18 values: docs/evta_runtime_compare.md §1.2 (OMP 1, before any of this); ResNet50 now: f9
+@fig(13, "keep_layout")
+def f13():
+    s = Svg(1200, 800, "layer 사이를 SAVTA 배치 그대로: CPU가 layer 사이에 끼어들지 않는다")
+    BL, BD = C["evta"]
+    CF, CS = "#fbe3df", "#c0392b"
+    # ---------------- top: the flow between two convs
+    s.rect(24, 62, 1152, 300, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(44, 92, "앞서: conv마다 CPU가 배치를 바꾸고, 더하기와 relu도 CPU가 한다", 15, weight="bold", color="#9a2a1f")
+    bw, bh, gap, x0, y = 156, 56, 22, 60, 108
+    old = (("SAVTA", "conv", 0), ("CPU", "transpose", 1), ("CPU", "residual 더하기", 1), ("CPU", "relu", 1), ("CPU", "transpose", 1), ("SAVTA", "다음 conv", 0))
+    sub = ("", "SAVTA 배치 → NHWC", "", "", "NHWC → SAVTA 배치", "")
+    for k, (who, what, cpu) in enumerate(old):
+        x = x0 + k * (bw + gap)
+        s.rect(x, y, bw, bh, CF if cpu else BL, CS if cpu else BD, 1.5, 7)
+        s.text(x + bw / 2, y + 23, who, 11.5, anchor="middle", color="#9a2a1f" if cpu else "#2f5f98")
+        s.text(x + bw / 2, y + 43, what, 14, anchor="middle", weight="bold", color="#7a1f15" if cpu else "#1d3f6b")
+        if sub[k]:
+            s.text(x + bw / 2, y + bh + 16, sub[k], 11.5, anchor="middle", color="#9a2a1f")
+        if k < 5:
+            s.arrow(x + bw + 2, y + bh / 2, x + bw + gap - 3, y + bh / 2, "k", 1.8)
+    xa, xb = x0 + bw + gap, x0 + 5 * (bw + gap) - gap
+    s.line(xa, y + bh + 26, xb, y + bh + 26, CS, 1.4)
+    s.line(xa, y + bh + 21, xa, y + bh + 31, CS, 1.4)
+    s.line(xb, y + bh + 21, xb, y + bh + 31, CS, 1.4)
+    s.text((xa + xb) / 2, y + bh + 44, "이 동안 SAVTA는 쉰다. activation 전체를 CPU가 두 번 옮겨 적는다", 12.5, anchor="middle", color="#9a2a1f")
+    y = 262
+    s.text(44, y - 18, "지금: 한 호출로 끝내고, 결과를 SAVTA 배치 그대로 DRAM에 둔다", 15, weight="bold", color="#2c6a26")
+    w1 = 3 * bw + 2 * gap - 60
+    s.rect(x0, y, w1, bh, BL, BD, 1.5, 7)
+    s.text(x0 + w1 / 2, y + 23, "SAVTA (한 호출)", 11.5, anchor="middle", color="#2f5f98")
+    s.text(x0 + w1 / 2, y + 43, "conv + residual 더하기 + relu (+ max pool)", 14, anchor="middle", weight="bold", color="#1d3f6b")
+    x2 = x0 + 5 * (bw + gap)
+    s.arrow(x0 + w1 + 3, y + bh / 2, x2 - 3, y + bh / 2, "g", 2.2)
+    s.text((x0 + w1 + x2) / 2, y + bh / 2 - 9, "DRAM에 SAVTA 배치 그대로", 12.5, anchor="middle", weight="bold", color="#2c6a26")
+    s.text((x0 + w1 + x2) / 2, y + bh / 2 + 19, "transpose 없음, CPU 일 없음", 12, anchor="middle", color="#2c6a26")
+    s.rect(x2, y, bw, bh, BL, BD, 1.5, 7)
+    s.text(x2 + bw / 2, y + 23, "SAVTA", 11.5, anchor="middle", color="#2f5f98")
+    s.text(x2 + bw / 2, y + 43, "다음 conv", 14, anchor="middle", weight="bold", color="#1d3f6b")
+    s.text(x0, y + bh + 20, "relu는 결과를 int8로 줄일 때 같이 하고(2번), residual 더하기와 max pool은 store가 DRAM에 쓰면서 한다(6번)", 12.3, color="#444444")
+    # ---------------- bottom left: the two layouts
+    s.rect(24, 376, 560, 262, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(44, 406, "배치 둘: 같은 데이터, 줄 세우는 순서가 다르다", 15.5, weight="bold")
+    cols = ("#4a7fc0", "#5aa651", "#d98a2b", "#8a63b5")
+    cw = 30
+    for row, (nm, desc) in enumerate((("NHWC", "픽셀마다 모든 채널을 이어 둔다 (CPU 쪽 순서)"), ("SAVTA 배치", "채널 16개 묶음마다 그림 한 장을 이어 둔다 (GEMM이 받는 순서)"))):
+        yy = 430 + row * 86
+        s.text(44, yy + 8, nm, 13.5, weight="bold")
+        s.text(44 + (56 if row == 0 else 88), yy + 8, desc, 12, color="#555555")
+        for k in range(16):
+            pix, blk = (k // 4, k % 4) if row == 0 else (k % 4, k // 4)
+            s.rect(48 + k * cw + (k // 4) * 8, yy + 18, cw - 2, 26, cols[blk], "#ffffff", 1, 3)
+            s.text(48 + k * cw + (k // 4) * 8 + cw / 2 - 1, yy + 36, f"p{pix}", 11.5, anchor="middle", weight="bold", color="#ffffff")
+        for g in range(4):
+            gx = 48 + g * 4 * cw + g * 8
+            s.text(gx + 2 * cw - 1, yy + 60, f"픽셀 {g}" if row == 0 else f"채널 묶음 {g}", 11, anchor="middle", color="#666666")
+    s.text(44, 612, "색 = 채널 16개 묶음,  p = 픽셀.  배치를 바꾸는 일(transpose)은 activation 전체를 다시 줄 세우는 복사다", 12, color="#444444")
+    # ---------------- bottom right: where the time went
+    s.rect(596, 376, 580, 262, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(616, 406, "한 장의 시간이 어디에 쓰였나", 15.5, weight="bold")
+    BX, BW = 616, 540
+    s.text(BX, 436, "앞서: Resnet18 한 장 148.9 ms (CPU 1 core, 이 방법을 넣기 전)", 12.5, color="#9a2a1f", weight="bold")
+    segs = (("SAVTA conv", 32.2, "#4a7fc0"), ("transpose", 66.1, "#c0392b"), ("더하기", 16.1, "#d9695c"), ("pool", 12.8, "#e08e84"), ("relu", 8.6, "#eab0a8"), ("그 밖", 13.1, "#b9bec6"))
+    x = BX
+    for nm, v, col in segs:
+        w = BW * v / 148.9
+        s.rect(x, 446, w, 34, col, "#ffffff", 1, 2)
+        if w > 28:
+            s.text(x + w / 2, 460, nm, 11, anchor="middle", weight="bold", color="#ffffff")
+            s.text(x + w / 2, 474, f"{v:.1f}", 11, anchor="middle", color="#ffffff")
+        x += w
+    s.text(BX, 498, "SAVTA가 계산한 시간은 22 %. transpose만 44 %, CPU의 더하기 / pool / relu 25 %", 12, color="#444444")
+    s.text(BX, 534, "지금: ResNet50 한 장 9.98 ms (CPU 1 core)", 12.5, color="#2c6a26", weight="bold")
+    w = BW * 9.25 / 9.98
+    s.rect(BX, 544, w, 34, "#4a7fc0", "#ffffff", 1, 2)
+    s.text(BX + w / 2, 558, "SAVTA가 일한 시간", 11, anchor="middle", weight="bold", color="#ffffff")
+    s.text(BX + w / 2, 572, "9.25 (93 %)", 11, anchor="middle", color="#ffffff")
+    s.rect(BX + w, 544, BW - w, 34, "#b9bec6", "#ffffff", 1, 2)
+    s.text(BX, 596, "나머지 0.73 ms = SAVTA가 CPU를 기다림 0.19 + run 사이 틈 0.54", 12, color="#444444")
+    s.text(BX, 618, "두 막대는 모델과 판이 다르다. 견주는 것은 몫(%)이다", 11.5, color="#777777")
+    # ---------------- key strip
+    KY = 654
+    s.rect(24, KY, 1152, 124, "#fff6d6", "#c9a400", 1.6, 10)
+    s.text(44, KY + 32, "핵심: 데이터가 SAVTA 배치로 DRAM에 머문다 → layer 사이에 CPU 일이 없다 → SAVTA가 쉬지 않고 다음 layer로 간다", 17, weight="bold")
+    s.text(44, KY + 62, "· 컴파일러가 한다: SAVTA conv끼리 이어진 곳을 찾아 transpose를 내지 않고, 뒤따르는 더하기 / relu / pool을 conv 호출 하나에 묶는다", 13, color="#333333")
+    s.text(44, KY + 83, "· 넣을 때 얻은 것 (Resnet18): 배치 그대로 73.6 → 56.4 ms,  residual 합치기 90.9 → 67.1 ms", 13, color="#333333")
+    s.text(44, KY + 104, "· 이것이 되어야 run을 이어 보내고 겹칠 수 있다(10번): layer 사이에 CPU 일이 있으면 SAVTA가 거기서 멈춘다", 13, color="#333333")
+    return s
+
+
 def main():
     nums = [int(a) for a in sys.argv[1:]] or sorted(FIGS)
     for n in nums:

@@ -24,7 +24,7 @@ runtime과 컴파일러
 
 | 번호 | 방법 | 내용 | 얻은 것 | 절 |
 |---|---|---|---|---|
-| 8 | 층 사이를 SAVTA 배치 그대로 | transpose 없이 다음 층으로 넘김.<br>conv + residual + relu + pool을 한 호출로 | Resnet18:<br>73.6 → 56.4 ms (배치),<br>90.9 → 67.1 ms (residual) | [resnet18_optimization.md](resnet18_optimization.md) |
+| 8 | layer 사이를 SAVTA 배치 그대로 | transpose 없이 다음 layer로 넘김.<br>conv + residual + relu + pool을 한 호출로 | Resnet18:<br>73.6 → 56.4 ms (배치),<br>90.9 → 67.1 ms (residual) | [resnet18_optimization.md](resnet18_optimization.md) |
 | 9 | 기록 / 재생 | 첫 호출의 명령을 기록해 두고<br>다음부터는 복사본만 돌림 | Resnet18:<br>37.1 → 34.5 ms | [evta_runtime_aot.md](evta_runtime_aot.md) §5.4 |
 | 10 | **token을 앞당겨 겹치기** | 입력 LOAD를 두 블록 앞서 보내기,<br>STORE ping-pong, out 두 page, weight 고리,<br>run 잇기, run 끝 STORE를 다음 run과 겹치기 | 14.2 → 9.8 ms의<br>대부분 | §5.12 – 5.31 |
 | 11 | 첫 conv 묶기 | 7 × 7 stride 2를 채널로 접어<br>4 × 1로 돌림 | Resnet18:<br>34.5 → 29.2 ms | [resnet18_optimization.md](resnet18_optimization.md) |
@@ -36,7 +36,7 @@ runtime과 컴파일러
 
 ### 방법별 그림
 
-그림이 있는 방법은 1, 4, 5번(systolic GEMM, 32 × 32), 3번(RTL DMA), 10번(겹치기)이다. 나머지는 그리는 대로 여기에 더한다.
+그림이 있는 방법은 1, 4, 5번(systolic GEMM, 32 × 32), 3번(RTL DMA), 8번(layer 사이를 SAVTA 배치 그대로), 10번(겹치기)이다. 나머지는 그리는 대로 여기에 더한다.
 
 **1, 4, 5번: systolic GEMM과 32 × 32.** 칸이 이웃 칸과만 이어져서 array를 키워도 가장 긴 배선이 늘지 않는다. 그래서 16 × 16(DSP 256)과 32 × 32(DSP 512)가 같은 579.41 MHz로 돈다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §3에 있다.
 
@@ -45,6 +45,10 @@ runtime과 컴파일러
 **3번: RTL DMA.** buffer를 둘로 나눠 번갈아 쓰고(ping-pong) load가 데이터를 기다리지 않고 다음 요청을 미리 보내므로, compute가 일하는 동안 다음 데이터가 와 있다. compute가 쉬지 않는다. HP 포트 둘로 나눠 대역도 2배다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §4에 있다.
 
 ![load / store를 RTL로: compute가 일하는 동안 다음 데이터를 미리 가져온다](figs/savta_12_rtl_dma.svg)
+
+**8번: layer 사이를 SAVTA 배치 그대로.** conv의 결과를 SAVTA 배치 그대로 DRAM에 두고 다음 conv가 그대로 읽는다. residual 더하기, relu, max pool도 conv 호출 하나에 묶는다. layer 사이에 CPU 일이 없어 SAVTA가 쉬지 않는다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §5에 있다.
+
+![layer 사이를 SAVTA 배치 그대로: CPU가 layer 사이에 끼어들지 않는다](figs/savta_13_keep_layout.svg)
 
 **10번: token을 앞당겨 겹치기.** load, store, compute를 차례로 했다면 한 장이 15.43 ms인데, 겹쳐서 9.98 ms다(35 % 짧다). load와 store 시간의 75 %가 compute나 서로에게 가려진다. 아래는 conv0, layer1 – 4, fc로 묶은 시간 선이고, run 하나하나의 시간 선과 재는 방법은 [savta_performance_analysis.md](savta_performance_analysis.md) §2에 있다.
 

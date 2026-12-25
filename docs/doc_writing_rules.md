@@ -98,6 +98,7 @@ utils/md2docx/md2docx.py docs/mobilenetv2_optimization.md          # -> docs/doc
 - **판(bitstream, 실행 파일, 단계)은 날짜로 부르지 않고 기호로 부른다**(2026-12-08). 예: "12-07 판", "지금(12-08)", "single 기본 12-08" 대신 "K2 판", "2b 판", "g2b", "(single 기본)", "(이전 single 기본)". 날짜는 언제 했는지 알려 주는 정보로만 괄호나 절 제목에 둔다.
 - **이름**(2026-12-23): 전체 기술(컴파일러, 커널 라이브러리, runtime, 드라이버, 하드웨어의 다섯 층)은 **Vertune(벌튠)**, 그중 하드웨어 NPU IP만 **SAVTA**라고 쓴다. ETRI의 원래 것은 EVTA다. 새로 만드는 파일(그림, 문서, 스크립트)의 이름에는 evta 대신 savta를 쓴다(2026-12-24, 예: `docs/figs/savta_11_systolic_gemm.svg`). 이미 있는 코드와 파일 이름, 옵션, 환경 변수는 EVTA 그대로 두고, 이미 쓴 문서는 고칠 때 맞춘다.
   - 예: "Vertune의 다섯 층", "Vertune 컴파일러", "SAVTA의 LUT / BRAM / DSP", "SAVTA bitstream".
+- **신경망의 층은 "layer"라고 쓴다**(2026-12-25). 예: "layer 사이", "다음 layer", "깊은 layer". 이미 쓴 문서의 "층"은 고칠 때 맞춘다.
 - 다른 문서는 상대 링크(`[evta_dpu_compare.md](evta_dpu_compare.md) §1`)로 가리킨다.
 - **결과를 적으면 그 결과를 다시 내는 명령을 같이 적는다**(2026-12-19). 표나 수치 가까이에 빌드, simulation 시험, 보드 시험, 보고서에서 값을 뽑는 명령을 code block으로 둔다. 읽는 사람이 그대로 돌려 같은 결과를 볼 수 있어야 한다.
   - 명령에 쓰는 스크립트는 git에 둔다(`scripts/`, `rtl/tb/`, `vtabundles_xcmpl/hwtest/` 등). 빌드 dir이나 보드의 개인 dir에만 있는 스크립트를 가리키지 않는다.
