@@ -1585,6 +1585,112 @@ def f17():
     s.text(44, KY + 81, "· 2번(int8로 줄이는 일을 GEMM이 쓰면서)과 같은 생각이다. 이것이 되어야 store와 다음 GEMM이 겹친다(10번)", 13, color="#333333")
     return s
 
+#### JO added (2026-12-26): method 9, record / replay of the SAVTA calls (vtalib cmd_queue.h ReplayBegin). Measured on the default
+#### _cr_fr bitstream, Resnet50Tv, 25 images, twice: default 9.694 / 9.694, EVTA_REPLAY=0 38.96 / 39.29,
+#### EVTA_CHAIN=0 EVTA_ASYNC=0 10.650 / 10.656 ms; EVTA_REPLAY_DUMP: 47 recorded runs, 19,634 instructions, 21,538 uops
+@fig(18, "record_replay")
+def f18():
+    s = Svg(1200, 890, "명령을 한 번만 만든다: 첫 호출에서 기록하고, 다음부터는 복사본의 주소만 고쳐 돌린다")
+    CF, CS, CT = "#fbe3df", "#c0392b", "#8a241a"
+    VF, VS = "#4a7fc0", "#2f5f98"
+    RF, RS, RT = "#dcefd6", "#3c8a35", "#225a1d"
+    # ---------------- top: time lines to scale, three images each
+    s.rect(24, 62, 1152, 276, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(44, 92, "ResNet50 이미지를 이어서 처리할 때 (가로 = 시간, 실제 비율)", 15.5, weight="bold")
+    X0, PX = 150, 8.6
+    def lanes(y, name, col):
+        s.text(44, y + 14, name, 13.5, weight="bold", color=col)
+        s.text(X0 - 10, y + 40, "CPU", 11.5, anchor="end", color="#555555")
+        s.text(X0 - 10, y + 66, "SAVTA", 11.5, anchor="end", color="#555555")
+        s.line(X0, y + 24, X0, y + 76, "#9aa3ae", 1)
+    def jit(x, y, w, n=6):
+        pw = w / n
+        for k in range(n):
+            s.rect(x + k * pw, y + 26, pw * 0.76, 20, CF, CS, 1, 3)
+            s.rect(x + k * pw + pw * 0.76, y + 52, pw * 0.24, 20, VF, "#ffffff", 0.8, 2)
+    y = 108
+    lanes(y, "앞서: conv를 부를 때마다 CPU가 명령을 다시 만들고(빨강), 그 뒤에야 SAVTA가 돈다(파랑). 이미지마다 똑같이 되풀이한다", CT)
+    w1 = 39.1 * PX
+    for k in range(3):
+        x = X0 + k * w1
+        jit(x, y, w1 - 4)
+        s.line(x + w1 - 2, y + 22, x + w1 - 2, y + 80, "#9aa3ae", 1, dash="3,3")
+        s.text(x + w1 / 2, y + 96, f"이미지 {k + 1}:  39.1 ms", 12, anchor="middle", color="#333333")
+    y = 222
+    lanes(y, "지금: 첫 이미지에서만 만들고 기록한다", RT)
+    jit(X0, y, w1 - 4)
+    s.line(X0 + w1 - 2, y + 22, X0 + w1 - 2, y + 80, "#9aa3ae", 1, dash="3,3")
+    s.text(X0 + w1 / 2, y + 96, "이미지 1:  만들면서 기록한다", 12, anchor="middle", color="#333333")
+    w2 = 9.69 * PX
+    for k in range(8):
+        x = X0 + w1 + k * w2
+        for m in range(6):
+            s.rect(x + 3 + m * (w2 - 6) / 6, y + 26, 3, 20, RS, "none", 0, 1)
+        s.rect(x + 2, y + 52, (w2 - 4) * 0.94, 20, VF, "#ffffff", 0.8, 2)
+        s.line(x + w2, y + 22, x + w2, y + 80, "#9aa3ae", 1, dash="3,3")
+        s.text(x + w2 / 2, y + 96, str(k + 2), 12, anchor="middle", color="#333333")
+    s.text(X0 + w1 + 4 * w2, y + 20, "이미지 2부터: 한 장 9.69 ms. CPU는 복사하고 주소만 고친다 (초록)", 11.5, anchor="middle", color=RT)
+    # ---------------- middle left: what one record holds
+    s.rect(24, 354, 640, 252, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(44, 384, "기록 하나에 든 것 (conv 호출 하나)", 15.5, weight="bold")
+    s.rect(44, 398, 300, 194, "#ffffff", "#8b93a0", 1.3, 6)
+    s.text(56, 418, "열쇠: 호출의 인자", 12, weight="bold", color="#333333")
+    s.text(56, 434, "크기, 채널, kernel, tile, thread …", 11, color="#666666")
+    s.line(56, 442, 332, 442, "#c9ced6", 1)
+    s.text(56, 459, "명령 목록 (그대로 복사)", 12, weight="bold", color="#333333")
+    rows = (("LOAD", "입력 → buffer", True), ("LOAD", "weight → buffer", True), ("GEMM", "uop 0 – 28, 8 × 2번, shift 6", False),
+            ("GEMM", "uop 28 – 56, 8 × 2번, shift 6", False), ("STORE", "buffer → 출력", True))
+    for k, (op, txt, addr) in enumerate(rows):
+        yy = 466 + k * 19
+        s.rect(56, yy, 44, 16, "#eef0f3", "none", 0, 3)
+        s.text(78, yy + 12, op, 10.5, anchor="middle", weight="bold", color="#444444")
+        s.text(106, yy + 12, txt, 10.8, color="#555555")
+        if addr:
+            s.rect(262, yy, 70, 16, "#fff3c4", "#c9a400", 1, 3)
+            s.text(297, yy + 12, "DRAM 주소", 10.3, anchor="middle", color="#6b5500")
+    s.text(56, 578, "uop 목록 (그대로 복사):  dst, src, wgt …", 11, color="#555555")
+    s.arrow(346, 478, 372, 478, "k", 1.3)
+    s.rect(374, 398, 272, 108, "#fff9e0", "#c9a400", 1.3, 6)
+    s.text(386, 418, "주소 표 (재생할 때 고치는 칸)", 12, weight="bold", color="#6b5500")
+    for k, t in enumerate(("입력 buffer", "weight buffer", "bias buffer", "출력 buffer")):
+        s.text(386, 438 + k * 17, "· " + t + "에서 몇 byte 떨어진 자리인가", 11, color="#444444")
+    s.text(374, 528, "ResNet50 한 장의 기록 (보드에서 뽑음)", 12, weight="bold", color="#333333")
+    s.text(374, 547, "run 47개, 명령 19,634개, uop 21,538개", 12.5, weight="bold", color="#2f5f98")
+    s.text(374, 565, "LOAD 13,276  ·  GEMM 4,404  ·  STORE 1,939", 11, color="#555555")
+    s.text(374, 582, "앞서는 이것을 이미지마다 다시 만들었다", 11.3, color=CT)
+    # ---------------- middle right: what stands on it
+    s.rect(676, 354, 500, 252, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(696, 384, "명령이 미리 있으니 할 수 있게 된 것", 15.5, weight="bold")
+    items = (("run을 이어 보낸다 (10번)", "앞 run이 끝나기 전에 다음 run의 명령을 넣어 둔다.", "SAVTA가 run 사이에서 쉬지 않는다"),
+             ("CPU가 다른 일을 한다", "명령을 만들지 않는 시간에 다음 이미지의 입력을", "미리 줄 세워 둔다"),
+             ("시간을 재는 도구가 된다", "기록을 고쳐 load만, store만, compute만 돌려 본다.", "겹침 분석(10번 그림)이 이것으로 잰 것이다"))
+    for k, (t, l1, l2) in enumerate(items):
+        yy = 398 + k * 68
+        s.rect(696, yy, 460, 60, "#ffffff", "#b9c0c9", 1.2, 7)
+        s.text(710, yy + 20, t, 12.5, weight="bold", color="#1f3f66")
+        s.text(710, yy + 38, l1, 11.3, color="#444444")
+        s.text(710, yy + 53, l2, 11.3, color="#444444")
+    # ---------------- gains: measured, to scale
+    s.rect(24, 622, 1152, 132, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(44, 652, "얻은 것: ResNet50 한 장 (지금의 기본 판에서 끄고 켬, 결과는 같다)", 15.5, weight="bold")
+    BX, BPX = 312, 15.5
+    bars = (("매번 만든다 (기록 끔)", 39.1, CS, "39.1 ms", ""), ("기록해 두고 복사본을 돌린다", 10.65, "#7fa6d6", "10.65 ms", "−73 %  (3.7배)"),
+            ("+ run을 이어 보낸다 (지금의 기본)", 9.69, VF, "9.69 ms", "−9 % 더  (모두 4.0배)"))
+    for k, (nm, v, col, lab, d) in enumerate(bars):
+        yy = 666 + k * 27
+        s.text(BX - 10, yy + 15, nm, 12.3, anchor="end", color="#333333")
+        s.rect(BX, yy, v * BPX, 20, col, "#ffffff", 1, 3)
+        s.text(BX + v * BPX + 8, yy + 15, lab, 13, weight="bold", color="#222222")
+        if d:
+            s.text(BX + v * BPX + 84, yy + 15, d, 12.5, weight="bold", color="#2c6a26")
+    # ---------------- key strip
+    KY = 770
+    s.rect(24, KY, 1152, 100, "#fff6d6", "#c9a400", 1.6, 10)
+    s.text(44, KY + 32, "핵심: 같은 모델은 이미지마다 같은 명령을 낸다 → 한 번만 만들고, 다음부터는 buffer 주소만 고쳐 다시 쓴다", 17, weight="bold")
+    s.text(44, KY + 60, "· 하드웨어는 그대로다. CPU의 runtime(vtalib)만 바꿨다. 인자가 같은 호출은 같은 기록을 쓴다", 13, color="#333333")
+    s.text(44, KY + 81, "· 명령을 컴파일할 때 만들어 파일로 싣는 것(AOT)이 다음 단계다. 그러면 첫 이미지도 빠르다", 13, color="#333333")
+    return s
+
 
 def main():
     nums = [int(a) for a in sys.argv[1:]] or sorted(FIGS)

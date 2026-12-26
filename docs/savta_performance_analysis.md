@@ -3,7 +3,7 @@
 <style>table { border-collapse: collapse; } table, th, td { border: 1.5px solid #000 !important; } th, td { padding: 3px 6px; }</style>
 
 SAVTA(Vertune의 하드웨어 NPU IP)가 한 장을 처리하는 시간이 어디에 쓰이는지 재고 그림으로 보인다.
-분석을 하나씩 절로 더해 간다. 지금은 ResNet50에서 load, store, compute가 겹치는 정도(§2), systolic array GEMM의 구조(§3), RTL load / store(§4), layer 사이를 SAVTA 배치 그대로 두기(§5), conv schedule 탐색(§6), HLS 블록을 모두 RTL로 바꾼 것(§7), int8로 줄이는 일과 bias를 GEMM 안에서 하는 것(§8), residual 더하기와 max pool을 store에서 하는 것(§9)이 있다.
+분석을 하나씩 절로 더해 간다. 지금은 ResNet50에서 load, store, compute가 겹치는 정도(§2), systolic array GEMM의 구조(§3), RTL load / store(§4), layer 사이를 SAVTA 배치 그대로 두기(§5), conv schedule 탐색(§6), HLS 블록을 모두 RTL로 바꾼 것(§7), int8로 줄이는 일과 bias를 GEMM 안에서 하는 것(§8), residual 더하기와 max pool을 store에서 하는 것(§9), 명령을 기록해 두고 다시 쓰는 것(§10)이 있다.
 
 용어는 다음과 같다.
 
@@ -789,3 +789,71 @@ sudo /bin/sh -c "env EVTA_STORE_POOL=0 hw/script/run_prof.sh -s _pcsys -n 25 Res
 ```
 
 - 위의 값은 그때의 판(`_sr` 390 / 560 MHz, `_sp` 403 / 580 MHz)에서 잰 것이다. 지금의 기본 bitstream에서 다시 재지는 않았다.
+
+## 10. 명령을 한 번만 만든다: 첫 호출에서 기록하고, 다음부터는 복사본의 주소만 고쳐 돌린다
+
+SAVTA는 CPU가 DRAM에 써 준 명령(LOAD, GEMM, ALU, STORE)과 uop(GEMM이 한 step에 쓸 buffer 자리)를 읽어 돈다. 이 명령을 만드는 것은 CPU의 runtime(vtalib)이다.
+
+![명령을 한 번만 만든다: 첫 호출에서 기록하고, 다음부터는 복사본의 주소만 고쳐 돌린다](figs/savta_18_record_replay.svg)
+
+### 10.1 이미지를 이어서 처리할 때 (그림 위)
+
+- **앞서.** conv를 부를 때마다 CPU가 명령과 uop를 다시 만들고, 그 뒤에야 SAVTA가 돈다. 같은 모델은 이미지마다 같은 명령을 내므로 같은 일을 되풀이한 것이다.
+- **지금.** 인자가 같은 호출의 첫 번째에서 명령을 만들면서 기록한다. 다음부터는 기록의 복사본에서 buffer 주소만 고쳐 바로 돌린다.
+- 그림의 가로는 실제 비율이다(앞서 한 장 39.1 ms, 지금 9.69 ms). 한 장 안의 상자 수와 폭은 그림을 위한 것이고, 첫 이미지의 시간은 따로 재지 않았다.
+
+### 10.2 기록 하나에 든 것 (그림 가운데 왼쪽)
+
+| 부분 | 내용 | 재생할 때 |
+|---|---|---|
+| 열쇠 | 호출의 인자(크기, 채널, kernel, tile, thread 등)와<br>앞 run이 남긴 tail | 같으면 같은 기록을 쓴다 |
+| 명령 목록 | run마다의 LOAD / GEMM / ALU / STORE | 그대로 복사 |
+| uop 목록 | GEMM step마다의 dst, src, wgt 자리 | 그대로 복사 |
+| 주소 표 | 명령의 DRAM 주소가 입력 / weight / bias / 출력 buffer에서<br>몇 byte 떨어진 자리인지 | buffer가 옮겨졌으면 이 칸만 고친다 |
+
+- **ResNet50 한 장의 기록:** run 47개, 명령 19,634개(LOAD 13,276, GEMM 4,404, STORE 1,939, ALU 14, FINISH 1), uop 21,538개다(`EVTA_REPLAY_DUMP`로 뽑아 셈). 앞서는 이것을 이미지마다 다시 만들었다.
+- 코드는 vtalib-systolic `include/zcu102/cmd_queue.h`의 `ReplayBegin` / `ReplayEnd`다. 기록의 크기는 `EVTA_REPLAY_MB`(기본 16)로 묶는다.
+
+### 10.3 명령이 미리 있으니 할 수 있게 된 것 (그림 가운데 오른쪽)
+
+- **run을 이어 보낸다(10번).** 앞 run이 끝나기 전에 다음 run의 명령을 넣어 둔다(`EVTA_CHAIN`). SAVTA가 run 사이에서 쉬지 않는다.
+- **CPU가 다른 일을 한다.** 명령을 만들지 않는 시간에 다음 이미지의 입력을 미리 줄 세워 둔다(`EVTA_INPUT_PRE`).
+- **시간을 재는 도구가 된다.** 기록을 고쳐 load만, store만, compute만 돌려 본다. §2의 겹침 분석이 이것으로 잰 것이다.
+
+### 10.4 얻은 것 (그림 아래)
+
+Resnet50Tv 한 장, 지금의 기본 판(`_cr_fr` 403 / 580 MHz), CPU 1 core, 25장씩 두 번이다.
+
+| 경우 | 환경변수 | 한 장<br>ms | 앞 줄보다<br>% |
+|---|---|---|---|
+| 매번 만든다 | `EVTA_REPLAY=0` | 38.96, 39.29 | – |
+| 기록해 두고 복사본을 돌린다<br>(run은 잇지 않음) | `EVTA_CHAIN=0 EVTA_ASYNC=0` | 10.650, 10.656 | −73 |
+| + run을 이어 보낸다 (기본) | 없음 | 9.694, 9.694 | −9 |
+
+- 세 경우 모두 top-1이 281(0.822690)로 같다.
+- **기록을 끄면 그 위에 선 것(run 잇기 등)도 같이 꺼진다.** 그래서 첫 줄과 셋째 줄의 차이(4.0배)는 기록만의 몫이 아니다. 기록만의 몫은 첫 줄과 둘째 줄의 차이(3.7배)로 본다.
+- **넣을 때의 값은 훨씬 작았다.** Resnet18 한 장 37.08 → 34.50 ms였다([resnet18_optimization.md](resnet18_optimization.md) §3.10). 그 뒤 SAVTA가 빨라지고 tile과 run이 잘게 나뉘어, 명령을 만드는 시간의 몫이 커졌다.
+- 하드웨어는 그대로다. 자원의 변화가 없다.
+
+### 10.5 명령
+
+```bash
+# PC: 그림 (SVG, 그리고 PNG 사본)
+python3 docs/figs/src/make_evta_runtime_figs.py 18
+google-chrome --headless --disable-gpu --hide-scrollbars --window-size=1200,890 \
+  --screenshot=docs/figs/savta_18_record_replay.png docs/figs/savta_18_record_replay.svg
+
+# 보드: 세 경우의 한 장 시간 (기본 bitstream)
+cd vtabundles_xcmpl
+sudo /bin/sh -c "hw/script/run_prof.sh -s _pcsys -n 25 Resnet50TvTest"
+sudo /bin/sh -c "env EVTA_REPLAY=0 hw/script/run_prof.sh -s _pcsys -n 25 Resnet50TvTest"
+sudo /bin/sh -c "env EVTA_CHAIN=0 EVTA_ASYNC=0 hw/script/run_prof.sh -s _pcsys -n 25 Resnet50TvTest"
+
+# 보드: 기록을 글로 뽑아 세기 (다 쓴 뒤 지운다)
+mkdir -p /home/xilinx/JO/rdump
+sudo /bin/sh -c "env EVTA_REPLAY_DUMP=/home/xilinx/JO/rdump hw/script/run_prof.sh -s _pcsys -n 2 Resnet50TvTest"
+ls /home/xilinx/JO/rdump | wc -l                                              # run 수
+cat /home/xilinx/JO/rdump/* | grep -c -E "^[0-9]+ (LOAD|STORE|GEMM|ALU|FINISH)"   # 명령 수
+cat /home/xilinx/JO/rdump/* | grep -c "^uop"                                  # uop 수
+sudo rm -r /home/xilinx/JO/rdump
+```

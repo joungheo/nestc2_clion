@@ -36,7 +36,7 @@ runtime과 컴파일러
 
 ### 방법별 그림
 
-그림이 있는 방법은 1, 4, 5번(systolic GEMM, 32 × 32), 2번(int8로 줄이는 일과 bias를 GEMM 안에서), 3번(RTL DMA), 6번(residual 더하기와 max pool을 store에서), 7번(HLS로 변환한 블록을 모두 RTL로), 8번(layer 사이를 SAVTA 배치 그대로), 10번(겹치기), 12번(conv schedule 탐색)이다. 나머지는 그리는 대로 여기에 더한다.
+그림이 있는 방법은 1, 4, 5번(systolic GEMM, 32 × 32), 2번(int8로 줄이는 일과 bias를 GEMM 안에서), 3번(RTL DMA), 6번(residual 더하기와 max pool을 store에서), 7번(HLS로 변환한 블록을 모두 RTL로), 8번(layer 사이를 SAVTA 배치 그대로), 9번(명령을 기록해 두고 다시 쓰기), 10번(겹치기), 12번(conv schedule 탐색)이다. 나머지는 그리는 대로 여기에 더한다.
 
 **1, 4, 5번: systolic GEMM과 32 × 32.** 칸이 이웃 칸과만 이어져서 array를 키워도 가장 긴 배선이 늘지 않는다. 그래서 16 × 16(DSP 256)과 32 × 32(DSP 512)가 같은 579.41 MHz로 돈다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §3에 있다.
 
@@ -61,6 +61,10 @@ runtime과 컴파일러
 **8번: layer 사이를 SAVTA 배치 그대로.** conv의 결과를 SAVTA 배치 그대로 DRAM에 두고 다음 conv가 그대로 읽는다. residual 더하기, relu, max pool도 conv 호출 하나에 묶는다. layer 사이에 CPU 일이 없어 SAVTA가 쉬지 않는다. 이 방법만 넣었을 때 Resnet18 한 장이 148.7 → 52.5 ms로 줄었다(같은 판, CPU 1 core, 하드웨어 그대로). SAVTA가 계산하는 시간은 그대로이고 CPU가 layer 사이에서 하던 일만 없어졌다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §5에 있다.
 
 ![layer 사이를 SAVTA 배치 그대로: CPU가 layer 사이에 끼어들지 않는다](figs/savta_13_keep_layout.svg)
+
+**9번: 명령을 기록해 두고 복사본만 돌린다.** 같은 모델은 이미지마다 같은 명령을 낸다. 그래서 conv 호출의 명령과 uop를 첫 호출에서 기록하고, 다음부터는 복사본의 buffer 주소만 고쳐 돌린다. 지금의 기본 판에서 이 기능을 끄면 ResNet50 한 장이 39.1 ms이고, 켜면 10.65 ms, 그 위에 run을 이어 보내면 9.69 ms다(결과는 같다). 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §10에 있다.
+
+![명령을 한 번만 만든다: 첫 호출에서 기록하고, 다음부터는 복사본의 주소만 고쳐 돌린다](figs/savta_18_record_replay.svg)
 
 **10번: token을 앞당겨 겹치기.** load, store, compute를 차례로 했다면 한 장이 15.69 ms인데, 겹쳐서 9.69 ms다(38 % 짧다). load와 store 시간의 78 %가 compute나 서로에게 가려진다. 아래는 conv0, layer1 – 4, fc로 묶은 시간 선이고, run 하나하나의 시간 선과 재는 방법은 [savta_performance_analysis.md](savta_performance_analysis.md) §2에 있다.
 
