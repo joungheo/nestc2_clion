@@ -391,16 +391,23 @@ google-chrome --headless --disable-gpu --hide-scrollbars --window-size=1200,866 
 
 - 같은 데이터이고 순서만 다르다. 배치를 바꾸는 일(transpose)은 activation 전체를 다시 줄 세우는 복사다.
 
-### 5.3 시간이 어디에 쓰였나 (그림 아래 오른쪽)
+### 5.3 이 방법만 넣었을 때 줄어든 시간 (그림 아래 오른쪽)
 
-| | 한 장<br>ms | SAVTA가 일한 몫<br>% | 나머지 |
+Resnet18 한 장을 같은 판(systolic 400 MHz), CPU 1 core에서 이 방법의 세 단계를 하나씩 넣으며 잰 값이다. 하드웨어는 그대로다.
+
+| 단계 | 한 장<br>ms | 줄어든 시간<br>ms | 없어진 것 |
 |---|---|---|---|
-| 앞서: Resnet18, 이 방법을 넣기 전 (CPU 1 core) | 148.9 | 22 | transpose 44 %, CPU의 더하기 / pool / relu 25 %, 그 밖 9 % |
-| 지금: ResNet50 (CPU 1 core) | 9.69 | 94 | SAVTA가 CPU를 기다림 0.16 ms, run 사이 틈 0.41 ms |
+| 넣기 전 | 148.7 | – | – |
+| 배치 그대로 (`-vta-keep-layout`) | 91.1 | 57.6 | layer 사이의 transpose |
+| + 더하기, relu를 conv와 한 호출로 (`-vta-fuse-residual`) | 67.1 | 24.0 | CPU의 residual 더하기와 relu |
+| + max pool도 SAVTA로 (`-vta-evta-maxpool`) | 52.5 | 14.6 | CPU의 max pool |
 
-- 앞의 값은 [evta_runtime_compare.md](evta_runtime_compare.md) §1.2의 호출별 시간이다(SAVTA conv 32.2, transpose 66.1, 더하기 16.1, pool 12.8, relu 8.6 ms). 뒤의 값은 §2.3이다.
-- **두 줄은 모델과 판이 다르다.** 견주는 것은 몫(%)이다. ResNet50에서 이 방법만 끄고 잰 값은 없다.
-- 넣을 때 얻은 것(Resnet18, [resnet18_optimization.md](resnet18_optimization.md)): 배치 그대로 73.6 → 56.4 ms, residual 합치기 90.9 → 67.1 ms.
+- **148.7 → 52.5 ms로 65 % 줄었다.** SAVTA가 conv를 계산하는 시간(약 32 ms)은 그대로이고, 줄어든 것은 모두 CPU가 layer 사이에서 하던 일이다.
+- **넣기 전의 내역(호출별로 잰 시간, 그림 첫 막대의 색):** SAVTA conv 32.2, transpose 66.1, 더하기와 relu 24.7(16.1 + 8.6), max pool 12.8, 그 밖 12.9 ms다. SAVTA가 계산하는 몫은 22 %뿐이었다.
+- **뒤의 세 막대는 합만 잰 값이다.** 호출별 내역이 없어 색을 나누지 않았다. 파란 부분(약 32 ms)은 첫 막대의 값을 그대로 그린 것이고, 그 단계에서 따로 잰 SAVTA 하드웨어 시간은 29.7 → 30.8 ms였다.
+- **줄어든 시간이 없어진 일의 시간과 꼭 같지는 않다.** max pool은 12.8 ms였는데 14.6 ms가 줄었다. 줄어든 시간은 두 단계 사이의 한 장 시간의 차이다.
+- 값은 [resnet18_optimization.md](resnet18_optimization.md) §0, §2.3, §3.1 – 3.3에 있다. max pool은 이 단계에서 SAVTA의 별도 호출이었고, conv와 한 호출이 된 것은 그 뒤다.
+- **지금은 SAVTA가 일하는 몫이 94 %다**(ResNet50 한 장 9.69 ms 가운데 9.12 ms, §2.3). ResNet50에서 이 방법만 끄고 잰 값은 없다.
 
 ### 5.4 누가 하나, 왜 중요한가
 

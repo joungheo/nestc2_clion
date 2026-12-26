@@ -24,7 +24,7 @@ runtime과 컴파일러
 
 | 번호 | 방법 | 내용 | 얻은 것 | 절 |
 |---|---|---|---|---|
-| 8 | layer 사이를 SAVTA 배치 그대로 | transpose 없이 다음 layer로 넘김.<br>conv + residual + relu + pool을 한 호출로 | Resnet18:<br>73.6 → 56.4 ms (배치),<br>90.9 → 67.1 ms (residual) | [resnet18_optimization.md](resnet18_optimization.md) |
+| 8 | layer 사이를 SAVTA 배치 그대로 | transpose 없이 다음 layer로 넘김.<br>conv + residual + relu + pool을 한 호출로 | Resnet18 (1 core):<br>148.7 → 91.1 ms (배치),<br>→ 67.1 ms (residual),<br>→ 52.5 ms (max pool) | [resnet18_optimization.md](resnet18_optimization.md) |
 | 9 | 기록 / 재생 | 첫 호출의 명령을 기록해 두고<br>다음부터는 복사본만 돌림 | Resnet18:<br>37.1 → 34.5 ms | [evta_runtime_aot.md](evta_runtime_aot.md) §5.4 |
 | 10 | **token을 앞당겨 겹치기** | 입력 LOAD를 두 블록 앞서 보내기,<br>STORE ping-pong, out 두 page, weight 고리,<br>run 잇기, run 끝 STORE를 다음 run과 겹치기 | 14.2 → 9.8 ms의<br>대부분 | §5.12 – 5.31 |
 | 11 | 첫 conv 묶기 | 7 × 7 stride 2를 채널로 접어<br>4 × 1로 돌림 | Resnet18:<br>34.5 → 29.2 ms | [resnet18_optimization.md](resnet18_optimization.md) |
@@ -50,7 +50,7 @@ runtime과 컴파일러
 
 ![C++ 코드를 HLS로 변환한 블록을 모두 직접 쓴 RTL (Verilog)로: 블록마다 얻은 것이 다르다](figs/savta_15_hls_to_rtl.svg)
 
-**8번: layer 사이를 SAVTA 배치 그대로.** conv의 결과를 SAVTA 배치 그대로 DRAM에 두고 다음 conv가 그대로 읽는다. residual 더하기, relu, max pool도 conv 호출 하나에 묶는다. layer 사이에 CPU 일이 없어 SAVTA가 쉬지 않는다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §5에 있다.
+**8번: layer 사이를 SAVTA 배치 그대로.** conv의 결과를 SAVTA 배치 그대로 DRAM에 두고 다음 conv가 그대로 읽는다. residual 더하기, relu, max pool도 conv 호출 하나에 묶는다. layer 사이에 CPU 일이 없어 SAVTA가 쉬지 않는다. 이 방법만 넣었을 때 Resnet18 한 장이 148.7 → 52.5 ms로 줄었다(같은 판, CPU 1 core, 하드웨어 그대로). SAVTA가 계산하는 시간은 그대로이고 CPU가 layer 사이에서 하던 일만 없어졌다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §5에 있다.
 
 ![layer 사이를 SAVTA 배치 그대로: CPU가 layer 사이에 끼어들지 않는다](figs/savta_13_keep_layout.svg)
 
