@@ -1331,6 +1331,260 @@ def f15():
     return s
 
 
+#### JO added (2026-12-26): method 2, requantize on the write to out and the bias in the GEMM (docs/resnet18_optimization.md
+#### 4.3 - 4.5, docs/resnet50_optimization.md 5.18): how many times a tile's acc buffer is swept, before and now
+@fig(16, "requant_bias_in_gemm")
+def f16():
+    s = Svg(1200, 872, "int8로 줄이는 일과 bias를 GEMM 안에서: 뒤처리로 buffer를 따로 훑지 않는다")
+    GF, GS, GT = "#dce8f5", "#2f5f98", "#1f3f66"
+    AF, AS, AT = "#fbe3df", "#c0392b", "#8a241a"
+    NF, NS = "#eef0f3", "#8b93a0"
+    # ---------------- top: the passes over one tile, before and now
+    s.rect(24, 62, 1152, 244, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(44, 92, "tile 하나를 계산할 때 compute가 하는 일 (상자 하나 = acc buffer의 그 tile을 한 번 훑는 일)", 15.5, weight="bold")
+    bw, gap, x0, y1, y2, bh = 136, 14, 104, 112, 216, 58
+    before = (("reset", "acc를 0으로", "n"), ("GEMM", "곱하고 더한다", "g"), ("ALU", "bias를 더한다", "a"), ("ALU", "나눈다 (shift)", "a"),
+              ("ALU", "아래를 자른다 (MAX)", "a"), ("ALU", "위를 자른다 (MIN)", "a"), ("store", "DRAM에 쓴다", "n"))
+    s.text(x0 - 14, y1 + 35, "앞서", 14, anchor="end", weight="bold", color=AT)
+    for k, (a, b, kind) in enumerate(before):
+        x = x0 + k * (bw + gap)
+        f, st, tc = {"n": (NF, NS, "#333333"), "g": (GF, GS, GT), "a": (AF, AS, AT)}[kind]
+        s.rect(x, y1, bw, bh, f, st, 1.5, 7)
+        s.text(x + bw / 2, y1 + 24, a, 14.5, anchor="middle", weight="bold", color=tc)
+        s.text(x + bw / 2, y1 + 44, b, 11.8, anchor="middle", color=tc)
+        if k < 6:
+            s.arrow(x + bw + 1, y1 + bh / 2, x + bw + gap - 2, y1 + bh / 2, "k", 1.3)
+    ax0, ax1 = x0 + 2 * (bw + gap), x0 + 5 * (bw + gap) + bw
+    s.line(ax0, y1 + bh + 10, ax1, y1 + bh + 10, AS, 1.4)
+    s.line(ax0, y1 + bh + 5, ax0, y1 + bh + 15, AS, 1.4)
+    s.line(ax1, y1 + bh + 5, ax1, y1 + bh + 15, AS, 1.4)
+    s.text((ax0 + ax1) / 2, y1 + bh + 28, "결과를 int8로 만들려고 acc의 tile을 네 번 더 훑는다 (ALU 명령 4개). 그동안 GEMM은 쉰다", 12.3, anchor="middle", color=AT)
+    s.text(x0 - 14, y2 + 35, "지금", 14, anchor="end", weight="bold", color="#2c6a26")
+    gw = 6 * bw + 5 * gap
+    s.rect(x0, y2, gw, bh, GF, GS, 1.8, 7)
+    s.text(x0 + 150, y2 + 24, "GEMM", 14.5, anchor="middle", weight="bold", color=GT)
+    s.text(x0 + 150, y2 + 44, "곱하고 더한다 (한 번 훑음)", 11.8, anchor="middle", color=GT)
+    for k, (t1, t2) in enumerate((("첫 step에 bias를 같이 더한다", "acc 대신 bias 줄에서 시작"), ("out에 쓸 때 int8로 줄인다", "반올림 → 나누기 → 자르기"))):
+        tx = x0 + 300 + k * 290
+        s.rect(tx, y2 + 9, 270, 40, "#ffffff", GS, 1.2, 6)
+        s.text(tx + 135, y2 + 25, t1, 12.3, anchor="middle", weight="bold", color=GT)
+        s.text(tx + 135, y2 + 42, t2, 11.3, anchor="middle", color="#444444")
+    s.arrow(x0 + gw + 1, y2 + bh / 2, x0 + gw + gap - 2, y2 + bh / 2, "k", 1.3)
+    sx = x0 + 6 * (bw + gap)
+    s.rect(sx, y2, bw, bh, NF, NS, 1.5, 7)
+    s.text(sx + bw / 2, y2 + 24, "store", 14.5, anchor="middle", weight="bold", color="#333333")
+    s.text(sx + bw / 2, y2 + 44, "DRAM에 쓴다", 11.8, anchor="middle", color="#333333")
+    s.text(x0, y2 + bh + 20, "1 × 1 conv의 차례다. 3 × 3 conv는 같은 자리를 9번 더하므로 reset 한 번이 남고, 그 reset이 0 대신 bias를 쓴다 (ALU 명령은 역시 0개)", 12, color="#555555")
+    # ---------------- middle left: one number on its way to int8
+    s.rect(24, 322, 560, 262, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(44, 352, "int8로 줄인다는 것: 숫자 하나가 지나가는 길", 15.5, weight="bold")
+    s.text(44, 372, "acc의 칸은 32 bit, 다음 layer가 받는 값은 8 bit다. 예: ResNet50의 한 1 × 1 conv (shift 6, relu)", 11.8, color="#555555")
+    cx = (44, 150, 256, 372, 478)
+    heads = (("곱의 합", ""), ("+ bias", "예: + 300"), ("+ 반올림", "+ 32"), ("나누기", ">> 6 (÷ 64)"), ("자르기", "0 – 127"))
+    for k, (h1, h2) in enumerate(heads):
+        s.text(cx[k] + 43, 398, h1, 12.3, anchor="middle", weight="bold", color="#333333")
+        s.text(cx[k] + 43, 414, h2, 11, anchor="middle", color="#666666")
+    exs = (("5,000", "5,300", "5,332", "83", "83"), ("−1,200", "−900", "−868", "−14", "0"), ("11,700", "12,000", "12,032", "188", "127"))
+    for r, row in enumerate(exs):
+        yy = 424 + r * 40
+        for k, v in enumerate(row):
+            last = k == 4
+            s.rect(cx[k], yy, 86, 28, "#fff3c4" if last else "#ffffff", "#c9a400" if last else "#aab2bd", 1.2, 5)
+            s.text(cx[k] + 43, yy + 19, v, 13, anchor="middle", weight="bold" if last else "normal", color="#222222")
+            if k < 4:
+                s.arrow(cx[k] + 87, yy + 14, cx[k + 1] - 2, yy + 14, "k", 1.2)
+    s.text(44, 552, "앞서: 걸음마다 ALU 명령 하나가 acc의 모든 칸을 바꿨다 (값은 설명용 예)", 12, color=AT)
+    s.text(44, 572, "지금: GEMM이 out에 쓰는 값만 이 길을 지난다. acc의 32 bit 값은 그대로 남는다", 12, color="#2c6a26")
+    # ---------------- middle right: where the circuit sits
+    s.rect(596, 322, 580, 262, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(616, 352, "회로가 붙은 자리: GEMM이 결과를 쓰는 줄의 끝", 15.5, weight="bold")
+    def cbox(x, y, w, t1, t2, f="#ffffff", st="#8b93a0", tc="#222222"):
+        s.rect(x, y, w, 44, f, st, 1.3, 6)
+        s.text(x + w / 2, y + 19, t1, 12.3, anchor="middle", weight="bold", color=tc)
+        s.text(x + w / 2, y + 35, t2, 10.8, anchor="middle", color="#555555")
+    ry = 384
+    cbox(616, ry, 112, "acc 읽기", "32 bit")
+    cbox(752, ry, 112, "+ 곱의 합", "16 lane")
+    cbox(1040, ry, 120, "acc에 쓰기", "32 bit 그대로")
+    s.arrow(729, ry + 22, 750, ry + 22, "k", 1.3)
+    s.arrow(865, ry + 22, 1038, ry + 22, "k", 1.3)
+    oy = ry + 68
+    s.arrow(960, ry + 22, 960, oy - 2, "k", 1.3)
+    s.rect(866, oy, 188, 100, GF, GS, 1.4, 8)
+    s.text(960, oy + 17, "새로 넣은 것 (3 clock)", 11.5, anchor="middle", weight="bold", color=GT)
+    for k, t in enumerate(("+ 반올림", ">> shift", "lo, hi로 자르기")):
+        s.rect(878, oy + 25 + k * 24, 164, 20, "#ffffff", GS, 1, 4)
+        s.text(960, oy + 39 + k * 24, t, 11.5, anchor="middle", color=GT)
+    s.arrow(1055, oy + 50, 1072, oy + 50, "k", 1.3)
+    cbox(1074, oy + 28, 88, "out에 쓰기", "int8 → store", "#fff3c4", "#c9a400")
+    s.rect(616, ry + 62, 190, 62, "#ffffff", GS, 1.2, 6)
+    s.text(626, ry + 81, "bias를 GEMM에", 12, weight="bold", color=GT)
+    s.text(626, ry + 98, "첫 step은 acc 대신 bias 줄을", 11, color="#444444")
+    s.text(626, ry + 114, "읽는다 (읽기 주소만 바꿈)", 11, color="#444444")
+    s.arrow(675, ry + 61, 675, ry + 46, "k", 1.3)
+    s.text(616, 572, "자원: requantize를 넣은 판에서 LUT 34.3k → 42.1k (+7.8k). 명령은 남는 bit를 써서 ISA 크기는 그대로", 11.8, color="#444444")
+    # ---------------- gains
+    s.rect(24, 600, 1152, 122, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(44, 630, "얻은 것 (같은 실행 파일, 같은 클럭에서 이 기능만 넣고 뺌. 결과 byte는 같다)", 15.5, weight="bold")
+    tiles = (("reset이 bias를 쓴다", "24.89 → 24.15 ms", "Resnet18, SAVTA가 일한 시간 (−3.0 %)"),
+             ("out에 쓸 때 int8로", "24.15 → 23.05 ms", "Resnet18, SAVTA가 일한 시간 (−4.6 %)"),
+             ("첫 GEMM step에 bias (1 × 1 conv)", "11.38 → 11.10 ms", "ResNet50 한 장 (−2.4 %). Resnet18은 그대로"))
+    for k, (t, big, note) in enumerate(tiles):
+        x = 44 + k * 380
+        s.rect(x, 642, 364, 68, "#ffffff", "#b9c0c9", 1.2, 8)
+        s.text(x + 14, 662, t, 12, weight="bold", color="#555555")
+        s.text(x + 14, 688, big, 19, weight="bold", color="#2c6a26")
+        s.text(x + 14, 704, note, 11.3, color="#555555")
+    # ---------------- key strip
+    KY = 738
+    s.rect(24, KY, 1152, 112, "#fff6d6", "#c9a400", 1.6, 10)
+    s.text(44, KY + 32, "핵심: 뒤처리를 따로 훑지 않고, 값이 어차피 지나가는 길에서 한다 → tile마다 ALU 명령 4개가 0개가 된다", 17, weight="bold")
+    s.text(44, KY + 60, "· 세 값은 서로 다른 때의 판에서 잰 것이라 더하지 않는다. 앞의 둘은 systolic 400 MHz 판, 셋째는 392 / 564 MHz 판이다", 13, color="#333333")
+    s.text(44, KY + 81, "· 같은 생각을 store에도 썼다 (6번): residual 더하기와 max pool을 store가 DRAM에 쓰면서 한다", 13, color="#333333")
+    return s
+
+#### JO added (2026-12-26): method 6, the residual add and the max pool in the store (docs/resnet50_optimization.md 5.13, 5.22);
+#### the same frame as figure 16 (what compute does per tile, before and now), the details stay in evta_store_residual_guide.md
+@fig(17, "store_residual_pool")
+def f17():
+    s = Svg(1200, 906, "residual 더하기와 max pool을 store가 DRAM에 쓰면서: GEMM과 ALU가 그 일을 하지 않는다")
+    GF, GS, GT = "#dce8f5", "#2f5f98", "#1f3f66"
+    AF, AS, AT = "#fbe3df", "#c0392b", "#8a241a"
+    SF, SS, ST = "#dcefd6", "#3c8a35", "#225a1d"
+    NF, NS = "#eef0f3", "#8b93a0"
+    # ---------------- top: per tile, before and now, for the two jobs
+    s.rect(24, 62, 1152, 290, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(44, 92, "tile 하나의 차례 (빨강 = 결과를 만든 뒤에 compute 줄에서 더 하던 일, 그동안 다음 conv의 GEMM이 기다린다)", 15.5, weight="bold")
+    bw, gap, x0, bh = 176, 14, 226, 46
+    def bx(k, y, span, f, st, tc, t1, t2):
+        x, w = x0 + k * (bw + gap), span * bw + (span - 1) * gap
+        s.rect(x, y, w, bh, f, st, 1.5, 7)
+        s.text(x + w / 2, y + 19, t1, 13.5, anchor="middle", weight="bold", color=tc)
+        s.text(x + w / 2, y + 37, t2, 11.5, anchor="middle", color=tc)
+        if k + span < 5:
+            s.arrow(x + w + 1, y + bh / 2, x + w + gap - 2, y + bh / 2, "k", 1.3)
+    def rowlab(y, grp, lab, col):
+        if grp:
+            s.text(44, y + 21, grp[0], 13.5, weight="bold", color="#222222")
+            s.text(44, y + 39, grp[1], 11.3, color="#666666")
+        s.text(x0 - 12, y + 29, lab, 13.5, anchor="end", weight="bold", color=col)
+    y = 108
+    rowlab(y, ("residual 더하기", "bottleneck의 끝 conv"), "앞서", AT)
+    bx(0, y, 1, GF, GS, GT, "conv GEMM", "곱하고 더한다")
+    bx(1, y, 1, AF, AS, AT, "load", "residual을 DRAM에서 읽는다")
+    bx(2, y, 1, AF, AS, AT, "GEMM 한 번 더", "residual을 acc로 옮긴다")
+    bx(3, y, 1, AF, AS, AT, "ALU", "더한 값을 줄이고 자른다")
+    bx(4, y, 1, NF, NS, "#333333", "store", "DRAM에 쓴다")
+    y = 164
+    rowlab(y, None, "지금", ST)
+    bx(0, y, 1, GF, GS, GT, "conv GEMM", "int8로 줄여 out에 쓴다")
+    bx(1, y, 4, SF, SS, ST, "store", "DRAM에 쓰면서 residual을 읽어 더하고, 줄이고, 자른다 (byte마다)")
+    y = 236
+    rowlab(y, ("max pool", "conv0 뒤, 3 × 3 / 2"), "앞서", AT)
+    bx(0, y, 1, GF, GS, GT, "conv GEMM", "곱하고 더한다")
+    px, pw = x0 + bw + gap, 3 * bw + 2 * gap
+    s.rect(px, y, pw, bh, AF, AS, 1.5, 7)
+    for k, t in enumerate(("ALU MAX 가로", "ALU MAX 가로", "ALU MAX 세로", "ALU MAX 세로", "ALU MAX 세로")):
+        sw_ = (pw - 12 - 4 * 6) / 5
+        s.rect(px + 6 + k * (sw_ + 6), y + 7, sw_, bh - 14, "#ffffff", AS, 1, 4)
+        s.text(px + 6 + k * (sw_ + 6) + sw_ / 2, y + 28, t, 11, anchor="middle", weight="bold", color=AT)
+    s.arrow(px + pw + 1, y + bh / 2, px + pw + gap - 2, y + bh / 2, "k", 1.3)
+    bx(4, y, 1, NF, NS, "#333333", "store", "DRAM에 쓴다")
+    y = 292
+    rowlab(y, None, "지금", ST)
+    bx(0, y, 1, GF, GS, GT, "conv GEMM", "int8로 줄여 out에 쓴다")
+    bx(1, y, 4, SF, SS, ST, "store", "DRAM에 쓰면서 3 × 3 창마다 가장 큰 값을 고른다 (쓰는 양은 1/4)")
+    # ---------------- middle left: the path inside the store
+    s.rect(24, 368, 560, 258, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(44, 398, "store 안의 길: 결과 byte가 DRAM으로 가는 줄에 끼웠다", 15.5, weight="bold")
+    def cb(x, y, w, t1, t2, f="#ffffff", st="#8b93a0", tc="#222222"):
+        s.rect(x, y, w, 42, f, st, 1.3, 6)
+        s.text(x + w / 2, y + 18, t1, 12, anchor="middle", weight="bold", color=tc)
+        s.text(x + w / 2, y + 34, t2, 10.8, anchor="middle", color="#555555")
+    ly = 432
+    s.text(44, ly - 8, "residual 더하기", 12.3, weight="bold", color=ST)
+    cb(44, ly, 96, "out buffer", "conv의 int8")
+    cb(170, ly, 112, "+ residual", "byte마다", SF, SS, ST)
+    cb(312, ly, 122, "줄이고 자르기", "반올림, shift, clip", SF, SS, ST)
+    cb(464, ly, 100, "DRAM에 쓰기", "쓰기 채널")
+    for a, b in ((141, 168), (283, 310), (435, 462)):
+        s.arrow(a, ly + 21, b, ly + 21, "k", 1.3)
+    cb(170, ly + 62, 112, "DRAM의 residual", "읽기 채널")
+    s.arrow(226, ly + 61, 226, ly + 44, "k", 1.3)
+    s.text(296, ly + 80, "읽기와 쓰기는 다른 채널이라 같이 흐른다.", 11.3, color="#444444")
+    s.text(296, ly + 96, "앞서 store의 읽기 채널은 놀고 있었다", 11.3, color="#444444")
+    py = 558
+    s.text(44, py - 8, "max pool", 12.3, weight="bold", color=ST)
+    cb(44, py, 96, "out buffer", "conv tile의 줄")
+    cb(170, py, 112, "가로로 max", "옆 3칸", SF, SS, ST)
+    cb(312, py, 122, "세로로 max", "줄 버퍼 하나", SF, SS, ST)
+    cb(464, py, 100, "DRAM에 쓰기", "1/4 크기")
+    for a, b in ((141, 168), (283, 310), (435, 462)):
+        s.arrow(a, py + 21, b, py + 21, "k", 1.3)
+    s.text(44, 617, "tile을 한 번 읽으며 끝낸다. ALU는 tile을 5번 읽고 썼다", 11.5, color="#444444")
+    # ---------------- middle right: small examples with numbers
+    s.rect(596, 368, 580, 258, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(616, 398, "숫자로 보면 (설명용 예)", 15.5, weight="bold")
+    s.text(616, 424, "residual 더하기: byte 하나", 12.3, weight="bold", color=ST)
+    hx = (616, 706, 796, 886)
+    for k, h in enumerate(("conv 결과", "residual", "더한 값", "0 – 127로 자름")):
+        s.text(hx[k] + 36, 444, h, 11.3, anchor="middle", color="#555555")
+    for r, row in enumerate((("60", "50", "110", "110"), ("100", "90", "190", "127"), ("−70", "30", "−40", "0"))):
+        yy = 452 + r * 34
+        for k, v in enumerate(row):
+            last = k == 3
+            s.rect(hx[k], yy, 72, 25, "#fff3c4" if last else "#ffffff", "#c9a400" if last else "#aab2bd", 1.2, 5)
+            s.text(hx[k] + 36, yy + 17, v, 12.5, anchor="middle", weight="bold" if last else "normal")
+            if k < 3:
+                s.text(hx[k] + 81, yy + 17, "+" if k == 0 else "→", 12.5, anchor="middle", color="#555555")
+    s.text(616, 572, "scale을 맞추는 shift는 뺀 예다. 둘의 scale은 2의", 11.3, color="#555555")
+    s.text(616, 588, "거듭제곱 배라 store는 shift와 더하기만 한다", 11.3, color="#555555")
+    gx, gy, cs = 972, 446, 27
+    s.text(gx, 424, "max pool: 창마다 가장 큰 값", 12.3, weight="bold", color=ST)
+    grid = ((3, 7, 2, 1), (5, 4, 8, 0), (1, 0, 6, 9), (2, 6, 3, 5))
+    wc = (("#e7f0fb", "#fdebd3"), ("#e6f4e1", "#efe4f7"))
+    for r in range(4):
+        for c in range(4):
+            v = grid[r][c]
+            mx = v == max(grid[r // 2 * 2 + i][c // 2 * 2 + j] for i in range(2) for j in range(2))
+            s.rect(gx + c * cs, gy + r * cs, cs - 2, cs - 2, wc[r // 2][c // 2], "#8b93a0", 1, 3)
+            s.text(gx + c * cs + cs / 2 - 1, gy + r * cs + 18, str(v), 12.5, anchor="middle", weight="bold" if mx else "normal", color="#111111" if mx else "#777777")
+    s.arrow(gx + 4 * cs + 4, gy + 2 * cs - 1, gx + 4 * cs + 22, gy + 2 * cs - 1, "k", 1.3)
+    ox = gx + 4 * cs + 28
+    for r in range(2):
+        for c in range(2):
+            v = max(grid[r * 2 + i][c * 2 + j] for i in range(2) for j in range(2))
+            s.rect(ox + c * cs, gy + cs + r * cs - cs / 2 + 13, cs - 2, cs - 2, "#fff3c4", "#c9a400", 1.2, 3)
+            s.text(ox + c * cs + cs / 2 - 1, gy + cs + r * cs - cs / 2 + 31, str(v), 12.5, anchor="middle", weight="bold")
+    s.text(gx, 572, "2 × 2 창의 예. ResNet은 3 × 3", 11.3, color="#555555")
+    s.text(gx, 588, "창이 한 칸씩 겹친다", 11.3, color="#555555")
+    s.text(616, 614, "결과 byte는 앞서와 같다 (자르기와 max는 차례를 바꿔도 값이 같다)", 11.8, color="#333333")
+    # ---------------- gains
+    s.rect(24, 642, 1152, 122, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(44, 672, "얻은 것 (한 장의 시간. 같은 판에서 이 기능만 끄고 켬, 결과 byte는 같다)", 15.5, weight="bold")
+    tiles = (("residual을 store에서", (("ResNet50", "15.16 → 14.24 ms", "−6.1 %"), ("Resnet18", "6.46 → 5.25 ms", "−18.7 %"))),
+             ("max pool을 store에서", (("ResNet50", "10.93 → 10.45 ms", "−4.4 %"), ("Resnet18", "4.90 → 4.42 ms", "−9.9 %"))))
+    for k, (t, rows) in enumerate(tiles):
+        x = 44 + k * 400
+        s.rect(x, 684, 384, 68, "#ffffff", "#b9c0c9", 1.2, 8)
+        s.text(x + 14, 703, t, 12, weight="bold", color="#555555")
+        for m, (nm, v, d) in enumerate(rows):
+            s.text(x + 14, 724 + m * 20, nm, 12.3, color="#444444")
+            s.text(x + 96, 724 + m * 20, v, 14.5, weight="bold", color="#2c6a26")
+            s.text(x + 280, 724 + m * 20, d, 13, weight="bold", color="#2c6a26")
+    x = 844
+    s.rect(x, 684, 312, 68, "#ffffff", "#b9c0c9", 1.2, 8)
+    s.text(x + 14, 703, "자원", 12, weight="bold", color="#555555")
+    s.text(x + 14, 724, "residual: LUT 64.9k → 68.8k (+3.9k)", 12.5, color="#333333")
+    s.text(x + 14, 744, "BRAM, DSP는 그대로", 12.5, color="#333333")
+    # ---------------- key strip
+    KY = 780
+    s.rect(24, KY, 1152, 104, "#fff6d6", "#c9a400", 1.6, 10)
+    s.text(44, KY + 32, "핵심: store는 어차피 모든 결과 byte를 한 번 지나간다. 그 길에서 더하고 고른다 → compute 줄은 conv만 한다", 17, weight="bold")
+    s.text(44, KY + 60, "· 두 값은 서로 다른 때의 판에서 잰 것이라 더하지 않는다 (residual은 390 / 560 MHz 판, max pool은 403 / 580 MHz 판)", 13, color="#333333")
+    s.text(44, KY + 81, "· 2번(int8로 줄이는 일을 GEMM이 쓰면서)과 같은 생각이다. 이것이 되어야 store와 다음 GEMM이 겹친다(10번)", 13, color="#333333")
+    return s
+
 
 def main():
     nums = [int(a) for a in sys.argv[1:]] or sorted(FIGS)

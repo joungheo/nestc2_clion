@@ -3,7 +3,7 @@
 <style>table { border-collapse: collapse; } table, th, td { border: 1.5px solid #000 !important; } th, td { padding: 3px 6px; }</style>
 
 SAVTA(Vertune의 하드웨어 NPU IP)가 한 장을 처리하는 시간이 어디에 쓰이는지 재고 그림으로 보인다.
-분석을 하나씩 절로 더해 간다. 지금은 ResNet50에서 load, store, compute가 겹치는 정도(§2), systolic array GEMM의 구조(§3), RTL load / store(§4), layer 사이를 SAVTA 배치 그대로 두기(§5), conv schedule 탐색(§6), HLS 블록을 모두 RTL로 바꾼 것(§7)이 있다.
+분석을 하나씩 절로 더해 간다. 지금은 ResNet50에서 load, store, compute가 겹치는 정도(§2), systolic array GEMM의 구조(§3), RTL load / store(§4), layer 사이를 SAVTA 배치 그대로 두기(§5), conv schedule 탐색(§6), HLS 블록을 모두 RTL로 바꾼 것(§7), int8로 줄이는 일과 bias를 GEMM 안에서 하는 것(§8), residual 더하기와 max pool을 store에서 하는 것(§9)이 있다.
 
 용어는 다음과 같다.
 
@@ -660,3 +660,132 @@ python3 docs/figs/src/make_evta_runtime_figs.py 15
 google-chrome --headless --disable-gpu --hide-scrollbars --window-size=1200,842 \
   --screenshot=docs/figs/savta_15_hls_to_rtl.png docs/figs/savta_15_hls_to_rtl.svg
 ```
+
+## 8. int8로 줄이는 일과 bias를 GEMM 안에서: 뒤처리로 buffer를 따로 훑지 않는다
+
+conv의 결과는 acc buffer에 32 bit로 쌓이고, 다음 layer가 받는 값은 8 bit(int8)다. 32 bit를 8 bit로 줄이는 일(requantize)과 bias를 더하는 일을 앞서는 GEMM 뒤의 ALU 명령이 했고, 지금은 GEMM이 한다.
+
+![int8로 줄이는 일과 bias를 GEMM 안에서: 뒤처리로 buffer를 따로 훑지 않는다](figs/savta_16_requant_bias_in_gemm.svg)
+
+### 8.1 tile 하나에서 compute가 하는 일 (그림 위)
+
+| | 차례 | acc의 tile을 훑는 횟수 |
+|---|---|---|
+| 앞서 | reset(0으로) → GEMM → ALU: bias 더하기 → ALU: 나누기(shift)<br>→ ALU: 아래 자르기(MAX) → ALU: 위 자르기(MIN) → store | reset 1 + GEMM 1 + ALU 4 |
+| 지금, 1 × 1 conv | GEMM(첫 step에 bias, out에 쓸 때 int8로) → store | GEMM 1 |
+| 지금, 3 × 3 conv | reset(0 대신 bias를 씀) → GEMM(out에 쓸 때 int8로) → store | reset 1 + GEMM 1 |
+
+- ALU 명령이 도는 동안 GEMM은 쉰다. 그래서 ALU 명령을 없애면 그만큼 GEMM이 바로 다음 일을 한다.
+- 3 × 3 conv는 같은 출력 자리를 9번 더한다. 첫 step만 bias 줄에서 시작하게 할 수 없어 reset이 남는다. reset의 몫은 1/18 이하로 작다.
+
+### 8.2 int8로 줄인다는 것 (그림 가운데 왼쪽)
+
+out에 쓰는 값 = clip((acc + 반올림) >> shift, lo, hi)다. 그림의 예는 shift 6, relu(lo 0, hi 127)다.
+
+| 곱의 합 | + bias (300) | + 반올림 (32) | >> 6 | 0 – 127로 자름 |
+|---|---|---|---|---|
+| 5,000 | 5,300 | 5,332 | 83 | 83 |
+| −1,200 | −900 | −868 | −14 | 0 |
+| 11,700 | 12,000 | 12,032 | 188 | 127 |
+
+- shift 6과 relu는 ResNet50의 layer1 첫 1 × 1 conv의 값이다. 곱의 합과 bias는 설명하려고 고른 값이다.
+- 앞서는 걸음마다 ALU 명령 하나가 acc의 모든 칸을 바꿨다. 지금은 out에 쓰는 값만 이 길을 지나고, acc의 32 bit 값은 그대로 남는다.
+
+### 8.3 회로가 붙은 자리 (그림 가운데 오른쪽)
+
+- **int8로 줄이기.** GEMM의 "acc 읽기 → 곱의 합 더하기 → acc에 쓰기" 줄(`sa_rmw.v`) 끝에 반올림 더하기, shift, 자르기 세 단을 붙였다. out에 쓰는 값이 3 clock 늦게 나올 뿐이고 따로 훑는 일이 없다. 명령의 `rq_*` 필드(en, round, shift, lo, hi)가 값을 정한다.
+- **bias.** 첫 단계는 reset이 0 대신 bias 줄의 값을 쓰는 것이다(`bias_reset`). 둘째 단계는 1 × 1 conv의 첫 GEMM step이 acc 대신 bias 줄을 읽는 것이다(`bias_add`, `bias_base`). 둘 다 읽기 주소만 바꾼다.
+- **자원.** requantize를 넣은 판에서 LUT가 34.3k → 42.1k였다. 명령은 남는 bit를 써서 ISA의 크기는 그대로다.
+
+### 8.4 얻은 것 (그림 아래)
+
+| 기능 | 잰 것 | 앞<br>ms | 뒤<br>ms | 변화<br>% | 판 |
+|---|---|---|---|---|---|
+| reset이 bias를 쓴다 | Resnet18, SAVTA가 일한 시간 | 24.89 | 24.15 | −3.0 | systolic 400 MHz |
+| out에 쓸 때 int8로 | Resnet18, SAVTA가 일한 시간 | 24.15 | 23.05 | −4.6 | systolic 400 MHz |
+| 첫 GEMM step에 bias | ResNet50 한 장 | 11.38 | 11.10 | −2.4 | 392 / 564 MHz `_bf` |
+
+- 앞의 둘은 같은 실행 파일에서 bitstream만 바꿔 잰 값이다([resnet18_optimization.md](resnet18_optimization.md) §4.3 – 4.5). 셋째는 같은 판에서 `EVTA_BIAS_FOLD=0`과 기본을 견준 값이다([resnet50_optimization.md](resnet50_optimization.md) §5.18).
+- **세 값은 더하지 않는다.** 서로 다른 때의 판에서 잰 것이다.
+- Resnet18은 1 × 1 conv가 거의 없어 셋째 기능으로 바뀌지 않는다(5.00 ms 그대로).
+- 결과 byte는 모두 같다(conv dump 비교).
+- **같은 생각을 store에도 썼다(6번).** residual 더하기와 max pool을 store가 DRAM에 쓰면서 한다.
+
+### 8.5 명령
+
+```bash
+# PC: 그림 (SVG, 그리고 PNG 사본)
+python3 docs/figs/src/make_evta_runtime_figs.py 16
+google-chrome --headless --disable-gpu --hide-scrollbars --window-size=1200,872 \
+  --screenshot=docs/figs/savta_16_requant_bias_in_gemm.png docs/figs/savta_16_requant_bias_in_gemm.svg
+
+# 보드: 첫 GEMM step의 bias를 끄고 재기 (resnet50_optimization.md §5.18의 방법, `_bf`가 든 bitstream)
+cd vtabundles_xcmpl
+sudo /bin/sh -c "env EVTA_BIAS_FOLD=0 hw/script/run_prof.sh -s _pcsys -n 25 Resnet50TvTest"
+```
+
+- 앞의 두 기능(reset의 bias, out에 쓸 때 int8로)의 값은 그때의 bitstream 셋(`..._alu1_epr`, `..._sa_400mhz_bias`, `..._sa_400mhz_rq`)을 `BIN=`으로 바꿔 가며 잰 것이다. 명령은 [resnet18_optimization.md](resnet18_optimization.md) §4에 있다. 지금의 기본 bitstream에서 이 둘만 끄고 재지는 않았다.
+
+## 9. residual 더하기와 max pool을 store가 DRAM에 쓰면서: GEMM과 ALU가 그 일을 하지 않는다
+
+§8과 같은 생각을 store에 쓴 것이다. store는 결과 byte를 모두 한 번씩 DRAM에 쓴다. 그 길에서 residual을 더하고 max pool을 한다.
+
+![residual 더하기와 max pool을 store가 DRAM에 쓰면서: GEMM과 ALU가 그 일을 하지 않는다](figs/savta_17_store_residual_pool.svg)
+
+### 9.1 tile 하나의 차례 (그림 위)
+
+| 일 | | 차례 |
+|---|---|---|
+| residual 더하기 | 앞서 | conv GEMM → load(residual을 DRAM에서 inp로) → GEMM 한 번 더(단위 행렬로 acc에 옮김)<br>→ ALU(더한 값을 줄이고 자름) → store |
+| | 지금 | conv GEMM(int8로 줄여 out에) → store(쓰면서 residual을 읽어 더하고, 줄이고, 자름) |
+| max pool<br>(conv0 뒤, 3 × 3 / 2) | 앞서 | conv GEMM → ALU MAX 명령 5개(가로 2, 세로 3) → store |
+| | 지금 | conv GEMM(int8로 줄여 out에) → store(쓰면서 창마다 가장 큰 값을 고름, 쓰는 양 1/4) |
+
+- 빨간 상자의 일은 compute 줄에서 돈다. 그동안 다음 conv의 GEMM이 기다린다.
+- residual에서 시간이 든 곳은 GEMM 한 번 더(0.15 ms)가 아니라, tile 안에서 residual load를 기다리는 것과 residual 자리 때문에 달라진 schedule이었다([resnet50_optimization.md](resnet50_optimization.md) §5.13).
+- max pool의 ALU 시간은 한 장에 0.42 ms였다(§5.22).
+
+### 9.2 store 안의 길 (그림 가운데 왼쪽)
+
+- **residual 더하기.** store는 쓰기 burst마다 같은 자리의 residual을 읽기 채널로 읽는다. byte마다 더하고, 반올림해 shift하고, 자른다. 읽기와 쓰기는 다른 채널이라 같이 흐른다. 앞서 store의 읽기 채널은 놀고 있었다.
+- **max pool.** conv tile을 줄 순서로 읽으며 가로로 옆 3칸의 max를 내고, 줄 버퍼 하나로 세로 max를 낸다. tile을 한 번 읽으며 끝낸다.
+- 회로는 `rtl/store_dma.v`의 `RES`, `POOL`이다(Makefile `STRES=1`, `SPOOL=1`, 판 이름 `_sr`, `_sp`). 자세한 그림 넷은 [evta_store_residual_guide.md](evta_store_residual_guide.md)에 있다.
+
+### 9.3 숫자로 보면 (그림 가운데 오른쪽)
+
+- residual: conv 결과 60 + residual 50 = 110, 100 + 90 = 190 → 127, −70 + 30 = −40 → 0이다. scale을 맞추는 shift를 뺀 설명용 예다. 둘의 scale이 2의 거듭제곱 배라 store는 shift와 더하기만 한다.
+- max pool: 4 × 4 칸을 2 × 2 창으로 고르면 2 × 2가 된다. ResNet의 conv0 뒤는 3 × 3 창이 한 칸씩 겹친다.
+- **결과 byte는 앞서와 같다.** 자르기와 max는 차례를 바꿔도 값이 같다.
+
+### 9.4 얻은 것 (그림 아래)
+
+같은 판에서 이 기능만 끄고 켠 한 장의 시간이다(번갈아 2번 평균).
+
+| 기능 | 판<br>SAVTA / GEMM MHz | 모델 | 끔<br>ms | 켬<br>ms | 변화<br>% |
+|---|---|---|---|---|---|
+| residual을 store에서<br>(`EVTA_STORE_RES`) | `_sr`<br>390.0 / 560.5 | Resnet50Tv | 15.16 | 14.24 | −6.1 |
+| | | Resnet18 | 6.46 | 5.25 | −18.7 |
+| max pool을 store에서<br>(`EVTA_STORE_POOL`) | `_sp`<br>403.1 / 579.4 | Resnet50Tv | 10.93 | 10.45 | −4.4 |
+| | | Resnet18 | 4.90 | 4.42 | −9.9 |
+
+- 값은 [resnet50_optimization.md](resnet50_optimization.md) §5.13, §5.22의 표에 있다.
+- **두 기능의 값은 더하지 않는다.** 서로 다른 때의 판에서 잰 것이다.
+- **max pool에서 얻은 0.5 ms는 ALU 시간 0.42 ms보다 크다.** pool 영역이 acc에서 빠지고, 그 conv도 store와 다음 tile의 GEMM이 겹치게 됐기 때문이다.
+- **자원.** residual 회로를 넣은 판에서 LUT 64.9k → 68.8k(+3.9k)이고 BRAM과 DSP는 같다. max pool 회로만의 LUT는 따로 적힌 값이 없다.
+- 그 일이 없는 모델은 바뀌지 않는다. VGG16과 DeiT에는 residual conv가 없고, MobileNetV2Tf와 DeiT에는 conv + max pool이 없다.
+
+### 9.5 명령
+
+```bash
+# PC: 그림 (SVG, 그리고 PNG 사본)
+python3 docs/figs/src/make_evta_runtime_figs.py 17
+google-chrome --headless --disable-gpu --hide-scrollbars --window-size=1200,906 \
+  --screenshot=docs/figs/savta_17_store_residual_pool.png docs/figs/savta_17_store_residual_pool.svg
+
+# 보드: 기능을 끄고 재기 (§5.13, §5.22의 방법. `_sr` / `_sp`가 든 bitstream, 결과 byte는 같다)
+cd vtabundles_xcmpl
+sudo /bin/sh -c "env EVTA_STORE_RES=0 hw/script/run_prof.sh -s _pcsys -n 25 Resnet50TvTest"
+sudo /bin/sh -c "env EVTA_STORE_POOL=0 hw/script/run_prof.sh -s _pcsys -n 25 Resnet50TvTest"
+```
+
+- 위의 값은 그때의 판(`_sr` 390 / 560 MHz, `_sp` 403 / 580 MHz)에서 잰 것이다. 지금의 기본 bitstream에서 다시 재지는 않았다.

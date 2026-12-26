@@ -36,15 +36,23 @@ runtime과 컴파일러
 
 ### 방법별 그림
 
-그림이 있는 방법은 1, 4, 5번(systolic GEMM, 32 × 32), 3번(RTL DMA), 7번(HLS로 변환한 블록을 모두 RTL로), 8번(layer 사이를 SAVTA 배치 그대로), 10번(겹치기), 12번(conv schedule 탐색)이다. 나머지는 그리는 대로 여기에 더한다.
+그림이 있는 방법은 1, 4, 5번(systolic GEMM, 32 × 32), 2번(int8로 줄이는 일과 bias를 GEMM 안에서), 3번(RTL DMA), 6번(residual 더하기와 max pool을 store에서), 7번(HLS로 변환한 블록을 모두 RTL로), 8번(layer 사이를 SAVTA 배치 그대로), 10번(겹치기), 12번(conv schedule 탐색)이다. 나머지는 그리는 대로 여기에 더한다.
 
 **1, 4, 5번: systolic GEMM과 32 × 32.** 칸이 이웃 칸과만 이어져서 array를 키워도 가장 긴 배선이 늘지 않는다. 그래서 16 × 16(DSP 256)과 32 × 32(DSP 512)가 같은 579.41 MHz로 돈다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §3에 있다.
 
 ![Systolic array GEMM: weight는 칸에 두고 입력을 흘린다](figs/savta_11_systolic_gemm.svg)
 
+**2번: int8로 줄이는 일과 bias를 GEMM 안에서.** 앞서는 GEMM 뒤에 ALU 명령 4개(bias 더하기, 나누기, 아래 자르기, 위 자르기)가 acc의 tile을 네 번 더 훑었다. 지금은 GEMM이 out에 쓰는 값을 그 자리에서 반올림하고 나누고 자르며, bias는 reset이나 첫 GEMM step이 넣는다. tile마다 ALU 명령이 4개에서 0개가 된다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §8에 있다.
+
+![int8로 줄이는 일과 bias를 GEMM 안에서: 뒤처리로 buffer를 따로 훑지 않는다](figs/savta_16_requant_bias_in_gemm.svg)
+
 **3번: RTL DMA.** buffer를 둘로 나눠 번갈아 쓰고(ping-pong) load가 데이터를 기다리지 않고 다음 요청을 미리 보내므로, compute가 일하는 동안 다음 데이터가 와 있다. compute가 쉬지 않는다. HP 포트 둘로 나눠 대역도 2배다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §4에 있다.
 
 ![load / store를 RTL로: compute가 일하는 동안 다음 데이터를 미리 가져온다](figs/savta_12_rtl_dma.svg)
+
+**6번: residual 더하기와 max pool을 store가 DRAM에 쓰면서.** 앞서는 conv의 결과를 만든 뒤에 compute 줄이 일을 더 했다. residual은 load, GEMM 한 번 더, ALU를 거쳤고, max pool은 ALU MAX 명령 5개가 tile을 다섯 번 읽고 썼다. 지금은 store가 결과 byte를 DRAM에 쓰는 길에서 residual을 읽어 더하고, 창마다 가장 큰 값을 고른다. compute 줄은 conv만 한다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §9, 회로의 자세한 것은 [evta_store_residual_guide.md](evta_store_residual_guide.md)와 §5.13, §5.22에 있다.
+
+![residual 더하기와 max pool을 store가 DRAM에 쓰면서: GEMM과 ALU가 그 일을 하지 않는다](figs/savta_17_store_residual_pool.svg)
 
 **7번: C++ 코드를 HLS로 변환한 블록을 모두 직접 쓴 RTL (Verilog)로.** SAVTA의 다섯 블록(fetch, load, GEMM, compute, store)은 처음에 모두 C++ 코드를 HLS를 이용해 RTL로 변환한 것이었고 지금은 모두 직접 쓴 RTL (Verilog)이다. 블록마다 얻은 것의 종류가 다르다: GEMM은 클럭(380 → 400 MHz, 뒤에 따로 580 MHz), load / store는 전송 시간(256 B 쓰기 하나 116 → 17.4 clock), compute와 fetch는 자원(LUT 59,354 → 47,731)이다. 서로 다른 판에서 잰 값이라 더하지 않는다. GEMM은 1번, load / store는 3번에서 바꾼 것이고, 7번에서 남은 compute와 fetch를 바꿔 HLS로 변환한 블록이 없어졌다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §7이다.
 
