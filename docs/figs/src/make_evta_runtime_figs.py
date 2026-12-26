@@ -1905,6 +1905,77 @@ def f20():
     return s
 
 
+#### JO added (2026-12-26, docs/vertune_m1_test_report.md 2.1): the whole flow, model file -> compiler (PC, once) -> executable ->
+#### runtime on the board's CPU -> SAVTA, for readers who have not seen the stack
+@fig(21, "flow")
+def f21():
+    s = Svg(1200, 634, "Vertune M1의 흐름: 모델 파일에서 분류 결과까지")
+    # ---------------- left: on the PC, once
+    s.rect(24, 62, 540, 548, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(44, 92, "PC에서 한 번: 모델을 실행 파일로 바꾼다", 15.5, weight="bold")
+    s.box(44, 108, 240, 62, "mem", ["float로 학습된 모델"], 12.5, title="모델 파일 (ONNX)", tsize=14)
+    s.box(304, 108, 240, 62, "mem", ["값의 범위를 재는 데 쓴다"], 12.5, title="보정 이미지 약 200장", tsize=14)
+    s.arrow(164, 172, 164, 204, "a")
+    s.arrow(424, 172, 424, 204, "a")
+    CF, CS = C["cpu"]
+    s.rect(44, 206, 500, 250, CF, CS, 1.5, 8)
+    s.text(60, 232, "컴파일러", 15.5, weight="bold", color="#7a4208")
+    s.text(132, 232, "공개 소스 Glow + TVM (ETRI NEST-C)에서 발전", 12.5, color="#7a4208")
+    steps = (("①", "모델을 읽고 그래프를 정리한다", "쓰지 않는 계산을 없애고 상수를 미리 셈한다"),
+             ("②", "float를 int8로 바꾼다 (양자화)", "반올림 방향을 골라 정확도를 지킨다"),
+             ("③", "layer를 묶는다", "conv + residual 더하기 + relu + pool을 SAVTA 호출 하나로"),
+             ("④", "conv마다 tile 크기를 고른다", "SAVTA의 buffer에 맞게 나누는 크기. 보드에서 재서 찾은 표를 쓴다"),
+             ("⑤", "코드를 만든다", "SAVTA를 부르는 C++ 코드와 SAVTA 배치로 쓴 weight"))
+    for i, (n, a, b) in enumerate(steps):
+        y = 262 + i * 39
+        s.text(62, y, n, 14, weight="bold", color="#7a4208")
+        s.text(86, y, a, 13.5, weight="bold")
+        s.text(86, y + 17, b, 11.8, color="#555555")
+    s.arrow(294, 458, 294, 488, "a")
+    s.box(44, 490, 500, 96, "new", ["SAVTA를 부르는 코드 + runtime  /  int8 weight 파일", "모델마다 하나. 하드웨어 (bitstream)는 모든 모델이 같은 것을 쓴다"], 12.5,
+          title="실행 파일 (보드용)", tsize=14.5)
+    # ---------------- the copy to the board
+    s.text(580, 558, "보드로", 11.5, anchor="middle", color="#2c6a26")
+    s.text(580, 573, "복사", 11.5, anchor="middle", color="#2c6a26")
+    # ---------------- right: on the board, every image
+    s.rect(596, 62, 580, 548, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(616, 92, "ZCU102 보드에서 이미지마다: 추론", 15.5, weight="bold")
+    s.path("M 546 538 L 580 538 L 580 265 L 612 265", "g", 2.2, arrow="g")
+    s.box(616, 108, 250, 62, "mem", ["224 × 224 × 3, 화소당 8 bit"], 12.5, title="입력 이미지", tsize=14)
+    s.box(906, 108, 250, 62, "new", ["1,000 종류 가운데 하나"], 12.5, title="결과: 분류 번호", tsize=14)
+    s.arrow(741, 172, 741, 198, "a")
+    s.arrow(1031, 198, 1031, 172, "a")
+    s.rect(616, 200, 540, 130, CF, CS, 1.5, 8)
+    s.text(632, 224, "CPU (ARM Cortex-A53, 1 core)", 14.5, weight="bold", color="#7a4208")
+    for k, (t, l1, l2) in enumerate((("실행 파일", "layer의 차례대로", "SAVTA를 부른다"),
+                                     ("runtime", "명령을 만들고 기록해 다시 쓴다.", "읽기·계산·쓰기를 겹친다"),
+                                     ("driver", "SAVTA를 시작시키고", "끝나기를 기다린다"))):
+        x = 628 + k * 176
+        s.rect(x, 236, 164, 82, "#ffffff", CS, 1.1, 6)
+        s.text(x + 82, 257, t, 13.5, anchor="middle", weight="bold")
+        s.text(x + 82, 278, l1, 11.2, anchor="middle", color="#444444")
+        s.text(x + 82, 295, l2, 11.2, anchor="middle", color="#444444")
+        if k < 2:
+            s.arrow(x + 165, 277, x + 175, 277, "o", 1.4)
+    s.arrow(790, 332, 790, 364, "o", 1.8, both=True)
+    s.text(800, 353, "입력, 명령을 쓰고 결과를 읽는다", 11.5, color="#555555")
+    s.box(616, 366, 540, 60, "dram", ["입력  ·  weight  ·  명령  ·  layer마다의 결과"], 12.5, title="DRAM (CPU와 SAVTA가 함께 쓴다)", tsize=14)
+    s.arrow(790, 428, 790, 460, "b", 1.8, both=True)
+    s.text(800, 449, "SAVTA가 직접 읽고 쓴다", 11.5, color="#555555")
+    EF, ES = C["evta"]
+    s.rect(616, 462, 540, 124, EF, ES, 1.5, 8)
+    s.text(632, 486, "SAVTA (FPGA 안의 NPU IP)", 14.5, weight="bold", color="#1d4273")
+    s.text(1144, 486, "공개 소스 VTA (ETRI EVTA)에서 발전", 12, anchor="end", color="#1d4273")
+    for k, (t, l1) in enumerate((("fetch", "명령을 나눠 줌"), ("load", "DRAM → buffer"), ("GEMM", "곱하고 더함"), ("store", "buffer → DRAM"))):
+        x = 628 + k * 132
+        s.rect(x, 498, 120, 76, "#ffffff", ES, 1.1, 6)
+        s.text(x + 60, 530, t, 14, anchor="middle", weight="bold", color="#1d4273")
+        s.text(x + 60, 552, l1, 11.5, anchor="middle", color="#444444")
+        if k < 3:
+            s.arrow(x + 121, 536, x + 131, 536, "b", 1.4)
+    return s
+
+
 def main():
     nums = [int(a) for a in sys.argv[1:]] or sorted(FIGS)
     for n in nums:

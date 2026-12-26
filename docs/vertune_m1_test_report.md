@@ -2,7 +2,7 @@
 
 <style>table { border-collapse: collapse; } table, th, td { border: 1.5px solid #000 !important; } th, td { padding: 3px 6px; }</style>
 
-AI 추론 가속기 Vertune M1의 성능 시험 보고서다. 장을 하나씩 써 넣는다. 지금은 1장(개요)이 있다.
+AI 추론 가속기 Vertune M1의 성능 시험 보고서다. 장을 하나씩 써 넣는다. 지금은 1장(개요)과 2장(개발 기술의 내용)이 있다.
 
 ## 1. 개요
 
@@ -17,7 +17,7 @@ AI 추론 가속기 Vertune M1의 성능 시험 보고서다. 장을 하나씩 �
 | 기기명 | Vertune |
 | 모델명 | M1 |
 | 구성 | FPGA 보드(AMD ZCU102) 위의 하드웨어 NPU IP와,<br>모델을 그 IP의 명령으로 바꾸는 소프트웨어 |
-| 하드웨어 IP | SAVTA (Systolic Array VTA). 정수(int8) 행렬 곱 가속기, 곱셈 회로 2,048개, 1개를 씀 |
+| 하드웨어 IP | SAVTA (Systolic Array VTA). 정수(int8) 행렬 곱 가속기. 곱셈기 클럭마다 곱 1,024번(AMD DPU S와 같음). 1개를 씀 |
 | 소프트웨어 | 컴파일러(모델 → 실행 파일)와 runtime(실행 파일 → SAVTA의 명령) |
 | 하는 일 | 이미지 분류 모델의 추론 |
 
@@ -160,3 +160,131 @@ sudo /bin/sh -c "env EVTA_INPUT_PRE=0 hw/script/run_prof.sh -s _pcsysS0 -n 31 Re
 ### 1.9 보고서의 구성
 
 2장 개발 기술의 내용, 3장 시험 항목과 판정 기준, 4장 시험 환경, 5장 시험 방법, 6장 시험 절차, 7장 시험 결과, 8장 결론, 부록(명령, 로그, 파일 목록).
+
+## 2. 개발 기술의 내용
+
+이 장은 시험한 것이 무엇인지를 적는다. 지금의 판이 어떻게 생겼고 무엇이 속도와 정확도를 만드는지만 적고, 만들어 온 과정은 적지 않는다.
+
+### 2.1 기술의 개요
+
+Vertune M1은 학습이 끝난 이미지 분류 모델을 FPGA 위의 NPU IP(SAVTA)에서 돌리는 기술이다. 두 부분으로 되어 있다.
+
+- **PC에서 한 번 하는 일:** 컴파일러가 모델 파일을 보드용 실행 파일로 바꾼다. 실수(float) 모델을 8 bit 정수(int8)로 바꾸고, layer를 묶고, SAVTA를 부르는 코드를 만든다.
+- **보드에서 이미지마다 하는 일:** 실행 파일이 layer의 차례대로 SAVTA를 부른다. CPU는 명령을 준비하고 SAVTA를 시작시키며, 곱하고 더하는 계산은 SAVTA가 한다.
+
+![Vertune M1의 흐름: 모델 파일에서 분류 결과까지](figs/savta_21_flow.svg)
+
+- 하드웨어(bitstream)는 모든 모델이 같은 것을 쓴다. 모델이 바뀌면 실행 파일만 바뀐다.
+- CPU와 SAVTA는 DRAM을 함께 쓴다. 입력, weight, 명령, layer의 결과가 모두 DRAM에 있고 SAVTA가 직접 읽고 쓴다.
+
+### 2.2 기술의 뿌리와 달라진 점
+
+Vertune은 공개 소스에서 출발했다. 물려받은 것과 새로 만든 것을 나눠 적는다.
+
+| 부분 | 물려받은 것 | 새로 만든 것 |
+|---|---|---|
+| 컴파일러 | Glow: 모델 읽기, 그래프 최적화, 양자화의 틀.<br>TVM: CPU용 코드 생성.<br>ETRI NEST-C: 둘을 묶고 VTA용 코드 생성을 더한 것 | layer를 묶어 SAVTA 호출 하나로 만드는 규칙.<br>layer 사이의 결과를 SAVTA 배치 그대로 두기.<br>첫 conv를 채널로 접기.<br>conv마다의 tile 크기표.<br>반올림 고치기와 weight 반올림 고르기 |
+| runtime | TVM VTA runtime: 명령을 만들어 queue에 쌓는 C 함수.<br>ETRI: 256 bit 명령 형식 | 명령을 기록해 다시 쓰기.<br>읽기 / 계산 / 쓰기가 겹치게 명령의 차례 짜기.<br>이미지와 이미지 사이를 잇기 |
+| 하드웨어 IP | TVM VTA: 블록 넷(fetch, load, compute, store)과<br>기다림 신호(token)의 틀.<br>ETRI EVTA: 그것을 넓힌 설계 | systolic 배열 곱셈기(32 × 32).<br>곱셈기만 따로 빠른 클럭에 두기.<br>곱셈기가 쓰면서 int8로 줄이기, bias 넣기.<br>store가 쓰면서 residual 더하기, max pool.<br>모든 블록을 Verilog로 다시 쓰기 |
+
+- 물려받은 틀(블록 넷, token, 명령 queue)은 그대로다. 블록 안의 회로와 명령의 내용은 모두 새로 만들었다.
+- ETRI EVTA는 회로 파일(bitstream)만 받았고 설계 소스는 받지 않았다. SAVTA의 회로는 TVM VTA의 공개 소스에서 다시 만든 것이다.
+
+### 2.3 하드웨어: SAVTA
+
+SAVTA는 다섯 블록과 buffer 넷으로 되어 있다. 아래 그림은 이미지 한 장이 지나가는 길이다. 굵은 파란 선이 데이터, 보라 선이 명령, 초록 선이 token(블록끼리 "다 받았다", "다 썼다"를 알리는 기다림 신호)이다. 그림 안의 번호는 개발 문서의 방법 번호다.
+
+![SAVTA의 구조: 이미지 한 장이 지나가는 길 (데이터, 명령, token)](figs/savta_20_structure.svg)
+
+| 블록 | 하는 일 |
+|---|---|
+| fetch | CPU가 DRAM에 둔 명령을 읽어 load, compute, store의 queue로 나눈다 |
+| load | DRAM에서 입력과 weight를 buffer로 읽는다. 요청을 미리 내고 포트 둘로 나눠 읽는다 |
+| compute | 명령을 풀어 GEMM에 일을 시킨다. 16개를 한 번에 하는 덧셈 / 비교 회로(ALU)가 있다 |
+| GEMM | 행렬 곱 회로. 입력과 weight를 곱해 더한다. 결과를 쓸 때 int8로 줄인다 |
+| store | buffer의 결과를 DRAM에 쓴다. 쓰면서 residual을 더하고 max pool을 한다 |
+| buffer | inp(입력), wgt(weight), acc(32 bit 합), out(int8 결과). FPGA 안의 메모리(BRAM)다 |
+
+- **블록은 따로 돈다.** 블록마다 자기 명령 queue가 있고 token으로만 차례를 맞춘다. 그래서 load가 다음 데이터를 읽는 동안 GEMM이 계산하고 store가 앞 결과를 쓸 수 있다.
+- **클럭이 둘이다.** GEMM은 579.4 MHz, 그 밖은 403.1 MHz다. 두 클럭은 buffer를 사이에 두고 만난다.
+- **다섯 블록 모두 직접 쓴 RTL(Verilog)이다.** C++ 코드를 HLS 도구로 변환한 블록은 남아 있지 않다.
+
+### 2.4 SAVTA의 중요한 기술
+
+**① systolic 배열 곱셈기.** 곱셈기를 바둑판처럼 놓고, weight는 칸에 두고 입력을 옆 칸으로 흘린다. 칸이 이웃 칸과만 이어지므로 배열을 키워도 가장 긴 배선이 늘지 않아 클럭이 떨어지지 않는다. 16 × 16 배열 둘을 쓰고 DSP 하나가 곱 둘을 하게 해서, 입력 32 채널 × 출력 32 채널(32 × 32)을 한 클럭에 곱한다.
+
+![Systolic array GEMM: weight는 칸에 두고 입력을 흘린다](figs/savta_11_systolic_gemm.svg)
+
+**② 곱셈기만 따로 빠른 클럭에.** 곱셈기는 배선이 짧아 579.4 MHz로 돌 수 있지만, DRAM과 이어진 블록은 403.1 MHz가 끝이다. 둘을 서로 다른 클럭에 두고 buffer로 잇는다. 느린 블록이 곱셈기의 속도를 끌어내리지 않는다.
+
+**③ int8로 줄이는 일과 bias를 곱셈기 안에서.** 곱한 합(32 bit)은 다음 layer로 가기 전에 반올림하고 나누고 잘라 int8로 줄여야 한다. 앞서는 이 일을 ALU 명령 4개가 buffer를 네 번 훑으며 했다. 지금은 GEMM이 결과를 쓰는 그 자리에서 하고, bias는 첫 곱셈 단계가 넣는다. tile마다 뒤처리 명령이 4개에서 0개가 된다.
+
+**④ residual 더하기와 max pool을 쓰면서.** ResNet은 layer의 결과에 앞 layer의 결과를 더하는 일(residual)이 많다. 앞서는 이것을 GEMM과 ALU가 했다. 지금은 store가 결과를 DRAM에 쓰는 길에서 앞 결과를 읽어 더하고, max pool도 그 길에서 한다. GEMM은 conv만 한다.
+
+![residual 더하기와 max pool을 store가 DRAM에 쓰면서: GEMM과 ALU가 그 일을 하지 않는다](figs/savta_17_store_residual_pool.svg)
+
+**⑤ 읽기 / 쓰기 회로와 자원 줄이기.** load와 store는 DRAM 포트 둘로 나눠 읽고 쓰며, 데이터를 기다리지 않고 다음 요청을 미리 낸다. weight buffer를 절반으로 줄이고, DRAM과의 연결 회로를 얇게 다시 만들고, compute와 fetch를 Verilog로 다시 써서 LUT를 69.7k에서 47.7k로 줄였다. 속도는 같다.
+
+### 2.5 소프트웨어: 컴파일러와 runtime
+
+**① layer 사이의 결과를 SAVTA 배치 그대로 둔다.** SAVTA는 채널을 16개씩 묶은 배치로 읽고 쓴다. 앞서는 layer마다 CPU가 보통 배치로 바꿨다가 다시 SAVTA 배치로 바꿨다. 지금은 SAVTA가 쓴 결과를 다음 layer가 그대로 읽는다. conv, residual 더하기, relu, pool도 SAVTA 호출 하나로 묶어, layer 사이에 CPU가 끼어들지 않는다.
+
+![layer 사이를 SAVTA 배치 그대로: CPU가 layer 사이에 끼어들지 않는다](figs/savta_13_keep_layout.svg)
+
+- 그림 아래의 막대는 이 방법을 처음 넣을 때 작은 모델(Resnet18)에서 잰 값이다. 시험 모델의 값이 아니다.
+
+**② 명령을 기록해 다시 쓴다.** layer 하나는 수백에서 수천 개의 명령이다. 첫 이미지에서 명령을 만들어 기록해 두고, 다음 이미지부터는 그 복사본의 주소만 고쳐 쓴다. CPU가 명령을 만드는 시간이 없어진다. 이 때문에 첫 이미지는 느리고, 시험에서는 첫 이미지를 재지 않는다(1.7).
+
+**③ 읽기, 계산, 쓰기를 겹친다.** token이 미리 오게 명령의 차례를 짜서, load가 다음 입력을 읽고 GEMM이 지금 것을 계산하고 store가 앞 결과를 쓰는 일이 같은 시각에 돈다. layer의 끝과 다음 layer의 처음도 겹치고, 이미지의 끝과 다음 이미지의 처음도 겹친다. 아래 그림은 ResNet-50 한 장에서 세 블록이 도는 시각이다.
+
+![ResNet50 한 장의 시간 선, 묶음별 합](figs/savta_10_resnet50_timeline_groups.svg)
+
+- 이 그림은 시험한 판보다 뒤의 판(tile 크기표를 다시 찾은 것, 한 장 9.67 ms)에서 그린 것이다. 겹치는 모양은 시험한 판과 같다.
+- 이어 처리할 때의 한 장 시간이 지연 시간보다 짧은 것(1.6)은 이미지 사이의 겹침 때문이다.
+
+**④ 첫 conv를 채널로 접는다.** 첫 layer는 채널이 3개뿐이라 32 채널을 한 번에 곱하는 GEMM의 대부분이 0을 곱한다. 7 × 7, stride 2의 창을 채널 쪽으로 접어 4 × 1, 48 채널의 conv로 바꾼다. 결과 byte는 같고 곱셈 단계가 49번에서 8번이 된다.
+
+**⑤ conv마다 tile 크기를 고른다.** conv의 결과는 buffer에 들어가는 크기(tile)로 나눠 계산한다. tile이 크면 명령이 줄지만 겹칠 틈이 줄어든다. conv의 모양마다 보드에서 여러 크기를 재서 가장 빠른 것을 표로 두고, 컴파일러가 그 표를 쓴다.
+
+**⑥ 정확도를 지키는 양자화.** 항목 4(정확도)의 결과를 만든 것이다.
+
+| 방법 | 내용 |
+|---|---|
+| 값의 범위 재기 | 보정 이미지 약 200장을 float 모델에 넣어 layer마다 값의 범위를 재고, 그것으로 int8의 눈금을 정한다. 눈금은 2의 거듭제곱이라 나누기가 shift 하나다 |
+| residual 더하기의 반올림 고치기 | 더하기에서 반올림이 두 번 일어나 값이 한쪽으로 쏠리던 것을 bias 값으로 바로잡았다 |
+| weight의 반올림 고르기 | weight를 int8로 바꿀 때 올림과 내림 가운데 layer의 출력 오차가 작은 쪽을 고른다(AdaRound). weight 값만 바뀐다 |
+
+- 세 방법 모두 속도와 하드웨어를 바꾸지 않는다. 바뀌는 것은 weight와 bias의 값이다.
+
+### 2.6 규모와 자원
+
+| 항목 | 기준<br>(AMD DPU S) | Vertune M1<br>(SAVTA 1개) | 기준 대비<br>(%) |
+|---|---|---|---|
+| 곱셈기 클럭 한 번의 곱<br>(번) | 1,024 | 1,024 | 100.0 |
+| 곱셈기 클럭<br>(MHz) | 562 | 579.4 | 103.1 |
+| 그 밖의 클럭<br>(MHz) | 281 | 403.1 | 143.5 |
+| LUT<br>(개) | 53,540 | **47,731** | **89.2** |
+| BRAM36<br>(개) | 257 | **225.5** | **87.7** |
+| DSP<br>(개) | 562 | **593** | **105.5** |
+| DRAM 포트<br>(개) | – | 2 | – |
+
+- **곱셈의 규모가 같다.** 둘 다 DSP 512개로 곱셈기 클럭마다 곱 1,024번을 한다. 속도의 차이는 곱셈기의 수가 아니라 2.4와 2.5의 기술에서 나온다.
+- **자원은 LUT 89.2 %, BRAM 87.7 %, DSP 105.5 %다.** 기준은 AMD DPU S(DPU B4096 1개)이고, 대비 열은 Vertune M1의 값 ÷ 기준의 값이다. 자원은 100보다 작을수록, 클럭은 클수록 좋다.
+- SAVTA의 값은 시험한 bitstream의 배치 배선 뒤 보고서 값이다([evta_resource_shrink.md](evta_resource_shrink.md) §11). AMD DPU S의 값은 AMD가 공개한 문서의 값이다([evta_dpu_compare.md](evta_dpu_compare.md)).
+
+### 2.7 기술과 시험 항목의 관계
+
+| 기술 | 처리량,<br>연산 속도 | 지연 시간 | 정확도 | 호환 모델 수 |
+|---|---|---|---|---|
+| systolic 곱셈기, 빠른 클럭 (2.4 ①②) | ○ | ○ | | |
+| 곱셈기 안에서 int8로, bias (2.4 ③) | ○ | ○ | | |
+| 쓰면서 residual, max pool (2.4 ④) | ○ | ○ | | |
+| 읽기 / 쓰기 회로 (2.4 ⑤) | ○ | ○ | | |
+| SAVTA 배치 그대로, layer 묶기 (2.5 ①) | ○ | ○ | | ○ |
+| 명령 기록 / 재생 (2.5 ②) | ○ | ○ | | |
+| 겹치기 (2.5 ③) | ○ | ○<br>(이미지 사이의 겹침은 빼고) | | |
+| 첫 conv 접기, tile 고르기 (2.5 ④⑤) | ○ | ○ | | |
+| 정확도를 지키는 양자화 (2.5 ⑥) | | | ○ | ○ |
+
+- **호환 모델 수**에 닿는 것은 컴파일러다. 세 모델은 같은 bitstream과 같은 컴파일러로 돌며, 모델마다 따로 만든 회로가 없다.
+- 그림은 `docs/figs/src/make_evta_runtime_figs.py`가 그린다(`python3 docs/figs/src/make_evta_runtime_figs.py 21`).
