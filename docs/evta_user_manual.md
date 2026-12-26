@@ -1334,6 +1334,7 @@ sudo ./gemmprobe ident                         # 새 bitstream의 GEMM 기본 �
 ## 10. 그 밖의 도구
 
 - **conv schedule 다시 찾기:** `vtabundles_xcmpl/sched_search.py`(`cands` → 보드 `run` → `pick` / `final`). 모든 모양에 후보를 하나씩 동시에 끼워
+- **시험 보고서의 세 모델 재기:** `vtabundles_xcmpl/savta_report_rep3.sh [번수=10]`(보드). ResNet-50 / 101 / 152의 S0 실행 파일을 번갈아 돌리고 run마다 ms, fps, GOPS, top-1을 한 줄씩 적는다. `IMGS=<장수>`(기본 30), `RENV="EVTA_INPUT_PRE=0"`(한 장씩 따로: 지연 시간). [vertune_m1_test_report.md](vertune_m1_test_report.md) 1.7.
   run 수를 줄이고, 고른 값은 dump 비교 후 `VTASchedules.h`에 넣는다. 방법과 2026-11-22 결과: [evta_sched_search.md](evta_sched_search.md).
   4개 동시 실행에서 찾기: `SCHED_SET=hw_multievtax4 SCHED_EXE=<multivta…Bundle>`(depthwise도 후보; §5).
 
