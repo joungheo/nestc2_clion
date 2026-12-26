@@ -1238,7 +1238,7 @@ diff -r /tmp/dumpA /tmp/dumpB && echo same; sudo rm -rf /tmp/dumpA /tmp/dumpB   
 |---|---|
 | `EVTA_DUMP_CONV=<dir>` | EVTA conv와 maxpool 출력을 모두 `conv_<n>.bin`으로. 변경 전후 byte 비교용(`_CHECK` 변수 없이 비교한다) |
 | `EVTA_REPLAY_LOG=1\|2` | `1`: 기록 목록. `2`: replay된 run마다 `EVTA_RUN` 줄(GEMM/ALU 반복, DRAM 바이트, µs) |
-| `EVTA_TRACE=<파일>` | vtalib-systolic 드라이버(2026-12-24): run을 시작한 시각, 끝 확인을 시작한 / 끝낸 시각을 메모리에 적었다가 끝날 때 파일로 쓴다. `vtabundles_xcmpl/trace_gaps.py <파일>`이 SAVTA가 CPU를 기다린 시간을 더한다([savta_performance_analysis.md](savta_performance_analysis.md) §2.3) |
+| `EVTA_TRACE=<파일>` | vtalib-systolic 드라이버(2026-12-24): run을 시작한 시각, 끝 확인을 시작한 / 끝낸 시각을 메모리에 적었다가 끝날 때 파일로 쓴다. `vtabundles_xcmpl/trace_gaps.py <파일>`이 SAVTA가 CPU를 기다린 시간을 더한다, `vtabundles_xcmpl/trace_runs.py <파일>`은 run마다 명령 수와 다음 run이 시작하기까지의 시간을 적는다([savta_performance_analysis.md](savta_performance_analysis.md) §6.5)([savta_performance_analysis.md](savta_performance_analysis.md) §2.3) |
 | `EVTA_REPLAY_DUMP=<dir>` | 기록된 run마다 명령과 uop을 텍스트로(`rec_<id>_<seg>.txt`). `hazard_dump.py`의 입력(§8) |
 | `EVTA_LN_TIME=1`, `EVTA_SM_TIME=1`, `EVTA_MATMUL_TIME=1` | layer norm / softmax / matmul 시간 분해 |
 

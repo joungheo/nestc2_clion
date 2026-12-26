@@ -44,7 +44,7 @@
 
 ## 3. 내세울 방법들
 
-Resnet50Tv 1장 632 → 9.97 ms, DPU S의 125 %를 LUT 89 %로 낸 방법들이다. 굵은 것이 이름과 논문에서 앞세울 만하다. 단계마다의 시간과 재현 명령은 [resnet50_optimization.md](resnet50_optimization.md), 자원은 [evta_resource_shrink.md](evta_resource_shrink.md)에 있다.
+Resnet50Tv 1장 632 → 9.67 ms, DPU S의 129 %를 LUT 89 %로 낸 방법들이다. 굵은 것이 이름과 논문에서 앞세울 만하다. 단계마다의 시간과 재현 명령은 [resnet50_optimization.md](resnet50_optimization.md), 자원은 [evta_resource_shrink.md](evta_resource_shrink.md)에 있다.
 
 ### 3.1 하드웨어
 

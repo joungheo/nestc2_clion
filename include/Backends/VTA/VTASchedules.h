@@ -65,7 +65,12 @@ convTune.ConvolutionTune_.push_back({1, 224, 224, 16, 64, 7, 7, 16, 2, 3, 2, 8,
 //#### K2 / O2 pairs (EVTA_POOL_PAIR) on 2b _rqa, Resnet50Tv 15.95 -> 15.83, Resnet18 6.57 -> 6.49 ms (EVTA_SCHED); one input
 //#### block's tile 32 x 29 = 928 entries (getConv0Pack). The multi4 bundles keep 1, 8, 28 (vtaSchedMulti list below)
 //convTune.ConvolutionTune_.push_back({1, 115, 112, 48, 64, 4, 1, 48, 1, 0, 1, 8, 28});
-convTune.ConvolutionTune_.push_back({1, 115, 112, 48, 64, 4, 1, 48, 1, 0, 1, 28, 28});
+//#### JO changed (2026-12-26, sched_search.py on the default _tcf_cr_fr bitstream, docs/savta_performance_analysis.md §6): 2, 28, 28
+//#### (was 1, 28, 28): Resnet50Tv 9.75 -> 9.69 ms. Needs the vtalib-systolic of 2026-12-26 or later and a bitstream with the pool
+//#### in the STORE ("_sp"): convolution_wo_tr_pool counted the pooled area in acc (1,038 entries per thread, 1,024 there), so an
+//#### older vtalib or a bitstream without "_sp" runs the conv and the max pool apart (same bytes, Resnet50Tv 11.12 ms)
+//convTune.ConvolutionTune_.push_back({1, 115, 112, 48, 64, 4, 1, 48, 1, 0, 1, 28, 28});
+convTune.ConvolutionTune_.push_back({1, 115, 112, 48, 64, 4, 1, 48, 1, 0, 2, 28, 28});
 //#### JO added (2026-12-15, -vta-conv0-rows=4, docs/resnet50_optimization.md §5.29): the same conv0 with 4 image rows per packed
 //#### row: 3 x 1 (taps 0 and 2) over 114 x 112 x 96; one input block's tile 31 x 29 = 899 entries
 convTune.ConvolutionTune_.push_back({1, 114, 112, 96, 64, 3, 1, 96, 1, 0, 1, 28, 28});
@@ -76,13 +81,17 @@ convTune.ConvolutionTune_.push_back({1, 56, 56, 64, 128, 1, 1, 64, 2, 0, 2, 7,
 //#### JO changed (2026-11-22, sched_search.py): was 2, 8, 28
 convTune.ConvolutionTune_.push_back({1, 56, 56, 64, 128, 3, 3, 64, 2, 1, 2, 7, 28});
 //#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 14, 28
-convTune.ConvolutionTune_.push_back({1, 28, 28, 128, 128, 3, 3, 128, 1, 1, 2, 28, 28});
+//#### JO changed (2026-12-26, sched_search.py on the default _tcf_cr_fr bitstream + a check of each pick in the chained run, docs/savta_performance_analysis.md): was 2, 28, 28
+//convTune.ConvolutionTune_.push_back({1, 28, 28, 128, 128, 3, 3, 128, 1, 1, 2, 28, 28});
+convTune.ConvolutionTune_.push_back({1, 28, 28, 128, 128, 3, 3, 128, 1, 1, 2, 7, 14});
 convTune.ConvolutionTune_.push_back({1, 28, 28, 128, 256, 1, 1, 128, 2, 0, 2, 7,
                                      14});
 //#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 14, 14
 convTune.ConvolutionTune_.push_back({1, 28, 28, 128, 256, 3, 3, 128, 2, 1, 2, 7, 14});
-convTune.ConvolutionTune_.push_back({1, 14, 14, 256, 256, 3, 3, 256, 1, 1, 2,
-                                     14, 14});
+//#### JO changed (2026-12-26, sched_search.py on the default _tcf_cr_fr bitstream + a check of each pick in the chained run, docs/savta_performance_analysis.md): was 2, 14, 14
+//convTune.ConvolutionTune_.push_back({1, 14, 14, 256, 256, 3, 3, 256, 1, 1, 2,
+//                                     14, 14});
+convTune.ConvolutionTune_.push_back({1, 14, 14, 256, 256, 3, 3, 256, 1, 1, 2, 7, 14});
 convTune.ConvolutionTune_.push_back({1, 14, 14, 256, 512, 3, 3, 256, 2, 0, 2, 7,
                                      7});
 convTune.ConvolutionTune_.push_back({1, 14, 14, 256, 512, 1, 1, 256, 2, 0, 2, 7,
@@ -103,17 +112,25 @@ convTune.ConvolutionTune_.push_back({1, 7, 7, 512, 512, 3, 3, 512, 1, 1, 2, 7,
 //#### VGG16 EVTA 13.3 -> 7.0 ms, dumps identical.
 convTune.ConvolutionTune_.push_back({1, 56, 56, 64, 64, 1, 1, 64, 1, 0, 2, 8, 56});
 //#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 8, 56
-convTune.ConvolutionTune_.push_back({1, 56, 56, 64, 256, 1, 1, 64, 1, 0, 2, 4, 28});
-convTune.ConvolutionTune_.push_back({1, 56, 56, 256, 64, 1, 1, 256, 1, 0, 2, 8, 56});
+//#### JO changed (2026-12-26, sched_search.py on the default _tcf_cr_fr bitstream + a check of each pick in the chained run, docs/savta_performance_analysis.md): was 2, 4, 28 (picked by the whole image time: a run of at most about 600 instructions is read by fetch at once, so the next run (the downsample conv) starts its LOADs under this one; 2, 1, 56, the fastest conv alone, is 0.39 ms slower in the chained run)
+//convTune.ConvolutionTune_.push_back({1, 56, 56, 64, 256, 1, 1, 64, 1, 0, 2, 4, 28});
+convTune.ConvolutionTune_.push_back({1, 56, 56, 64, 256, 1, 1, 64, 1, 0, 2, 7, 28});
+//#### JO changed (2026-12-26, sched_search.py on the default _tcf_cr_fr bitstream + a check of each pick in the chained run, docs/savta_performance_analysis.md): was 2, 8, 56
+//convTune.ConvolutionTune_.push_back({1, 56, 56, 256, 64, 1, 1, 256, 1, 0, 2, 8, 56});
+convTune.ConvolutionTune_.push_back({1, 56, 56, 256, 64, 1, 1, 256, 1, 0, 2, 28, 28});
 //#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 8, 56
-convTune.ConvolutionTune_.push_back({1, 56, 56, 256, 128, 1, 1, 256, 1, 0, 2, 14, 14});
+//#### JO changed (2026-12-26, sched_search.py on the default _tcf_cr_fr bitstream + a check of each pick in the chained run, docs/savta_performance_analysis.md): was 2, 14, 14
+//convTune.ConvolutionTune_.push_back({1, 56, 56, 256, 128, 1, 1, 256, 1, 0, 2, 14, 14});
+convTune.ConvolutionTune_.push_back({1, 56, 56, 256, 128, 1, 1, 256, 1, 0, 2, 28, 14});
 convTune.ConvolutionTune_.push_back({1, 56, 56, 128, 128, 3, 3, 128, 2, 1, 2, 7, 28});
 //#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 7, 28
 convTune.ConvolutionTune_.push_back({1, 28, 28, 128, 512, 1, 1, 128, 1, 0, 2, 2, 28});
 //#### JO changed (2026-11-22, sched_search.py): was 2, 7, 28
 convTune.ConvolutionTune_.push_back({1, 56, 56, 256, 512, 1, 1, 256, 2, 0, 2, 2, 28});
 //#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 7, 28
-convTune.ConvolutionTune_.push_back({1, 28, 28, 512, 128, 1, 1, 512, 1, 0, 2, 28, 7});
+//#### JO changed (2026-12-26, sched_search.py on the default _tcf_cr_fr bitstream + a check of each pick in the chained run, docs/savta_performance_analysis.md): was 2, 28, 7
+//convTune.ConvolutionTune_.push_back({1, 28, 28, 512, 128, 1, 1, 512, 1, 0, 2, 28, 7});
+convTune.ConvolutionTune_.push_back({1, 28, 28, 512, 128, 1, 1, 512, 1, 0, 2, 28, 14});
 //#### JO changed (2026-11-22, sched_search.py): was 2, 7, 28
 //#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 2, 14, 28
 convTune.ConvolutionTune_.push_back({1, 28, 28, 512, 256, 1, 1, 512, 1, 0, 2, 14, 7});
@@ -127,7 +144,9 @@ convTune.ConvolutionTune_.push_back({1, 14, 14, 1024, 256, 1, 1, 1024, 1, 0, 2, 
 convTune.ConvolutionTune_.push_back({1, 14, 14, 1024, 512, 1, 1, 1024, 1, 0, 2, 14, 14});
 convTune.ConvolutionTune_.push_back({1, 14, 14, 512, 512, 3, 3, 512, 2, 1, 2, 7, 7});
 convTune.ConvolutionTune_.push_back({1, 7, 7, 512, 2048, 1, 1, 512, 1, 0, 2, 7, 7});
-convTune.ConvolutionTune_.push_back({1, 14, 14, 1024, 2048, 1, 1, 1024, 2, 0, 2, 7, 7});
+//#### JO changed (2026-12-26, sched_search.py on the default _tcf_cr_fr bitstream + a check of each pick in the chained run, docs/savta_performance_analysis.md): was 2, 7, 7
+//convTune.ConvolutionTune_.push_back({1, 14, 14, 1024, 2048, 1, 1, 1024, 2, 0, 2, 7, 7});
+convTune.ConvolutionTune_.push_back({1, 14, 14, 1024, 2048, 1, 1, 1024, 2, 0, 1, 7, 7});
 convTune.ConvolutionTune_.push_back({1, 7, 7, 2048, 512, 1, 1, 2048, 1, 0, 2, 7, 7});
 //#### JO changed (2026-11-22, sched_search.py): was 2, 16, 32
 //#### JO changed (2026-12-06, sched_search.py on the 2-clock B bitstream, docs/evta_gemm_2clk.md 10.4): was 1, 16, 32

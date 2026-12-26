@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="842" viewBox="0 0 1200 842" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif">
+<title>C++ 코드를 HLS로 변환한 블록을 모두 직접 쓴 RTL (Verilog)로: 블록마다 얻은 것이 다르다</title>
+<defs>
+<marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker>
+<marker id="arb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f5f98"/></marker>
+<marker id="aro" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c06a10"/></marker>
+<marker id="arg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3c8a35"/></marker>
+<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker>
+<marker id="arp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6d4596"/></marker>
+<marker id="ary" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a7b00"/></marker>
+<marker id="ark" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888888"/></marker>
+</defs>
+<rect x="0.0" y="0.0" width="1200.0" height="842.0" rx="0" fill="#ffffff" stroke="none" stroke-width="1.2"/>
+<text x="24.0" y="38.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="22" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">C++ 코드를 HLS로 변환한 블록을 모두 직접 쓴 RTL (Verilog)로: 블록마다 얻은 것이 다르다</text>
+<rect x="24.0" y="62.0" width="1152.0" height="226.0" rx="10" fill="#fafbfc" stroke="#c9ced6" stroke-width="1.2"/>
+<text x="44.0" y="92.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15.5" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">SAVTA의 블록: 처음에는 모두 C++ 코드를 HLS를 이용해 RTL로 변환한 것, 지금은 모두 직접 쓴 RTL (Verilog)</text>
+<text x="46.0" y="146.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14" text-anchor="end" font-weight="bold" fill="#4a2d6e" xml:space="preserve">처음</text>
+<rect x="60.0" y="112.0" width="186.0" height="56.0" rx="7" fill="#ece2f4" stroke="#6d4596" stroke-width="1.5"/>
+<text x="153.0" y="136.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15" text-anchor="middle" font-weight="bold" fill="#4a2d6e" xml:space="preserve">fetch</text>
+<text x="153.0" y="156.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.8" text-anchor="middle" font-weight="normal" fill="#4a2d6e" xml:space="preserve">C++ → HLS  ·  명령을 읽어 나눠 줌</text>
+<line x1="153.0" y1="171.0" x2="153.0" y2="193.0" stroke="#888888" stroke-width="1.6" marker-end="url(#ark)"/>
+<text x="163.0" y="187.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">카드 ④</text>
+<line x1="249.0" y1="140.0" x2="280.0" y2="140.0" stroke="#888888" stroke-width="1.4" marker-end="url(#ark)"/>
+<rect x="284.0" y="112.0" width="186.0" height="56.0" rx="7" fill="#ece2f4" stroke="#6d4596" stroke-width="1.5"/>
+<text x="377.0" y="136.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15" text-anchor="middle" font-weight="bold" fill="#4a2d6e" xml:space="preserve">load</text>
+<text x="377.0" y="156.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.8" text-anchor="middle" font-weight="normal" fill="#4a2d6e" xml:space="preserve">C++ → HLS  ·  DRAM → buffer</text>
+<line x1="377.0" y1="171.0" x2="377.0" y2="193.0" stroke="#888888" stroke-width="1.6" marker-end="url(#ark)"/>
+<text x="387.0" y="187.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">카드 ②</text>
+<line x1="473.0" y1="140.0" x2="504.0" y2="140.0" stroke="#888888" stroke-width="1.4" marker-end="url(#ark)"/>
+<rect x="508.0" y="112.0" width="186.0" height="56.0" rx="7" fill="#ece2f4" stroke="#6d4596" stroke-width="1.5"/>
+<text x="601.0" y="136.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15" text-anchor="middle" font-weight="bold" fill="#4a2d6e" xml:space="preserve">GEMM</text>
+<text x="601.0" y="156.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.8" text-anchor="middle" font-weight="normal" fill="#4a2d6e" xml:space="preserve">C++ → HLS  ·  곱하고 더함</text>
+<line x1="601.0" y1="171.0" x2="601.0" y2="193.0" stroke="#888888" stroke-width="1.6" marker-end="url(#ark)"/>
+<text x="611.0" y="187.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">카드 ①</text>
+<line x1="697.0" y1="140.0" x2="728.0" y2="140.0" stroke="#888888" stroke-width="1.4" marker-end="url(#ark)"/>
+<rect x="732.0" y="112.0" width="186.0" height="56.0" rx="7" fill="#ece2f4" stroke="#6d4596" stroke-width="1.5"/>
+<text x="825.0" y="136.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15" text-anchor="middle" font-weight="bold" fill="#4a2d6e" xml:space="preserve">compute</text>
+<text x="825.0" y="156.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.8" text-anchor="middle" font-weight="normal" fill="#4a2d6e" xml:space="preserve">C++ → HLS  ·  명령 해석, ALU</text>
+<line x1="825.0" y1="171.0" x2="825.0" y2="193.0" stroke="#888888" stroke-width="1.6" marker-end="url(#ark)"/>
+<text x="835.0" y="187.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">카드 ③</text>
+<line x1="921.0" y1="140.0" x2="952.0" y2="140.0" stroke="#888888" stroke-width="1.4" marker-end="url(#ark)"/>
+<rect x="956.0" y="112.0" width="186.0" height="56.0" rx="7" fill="#ece2f4" stroke="#6d4596" stroke-width="1.5"/>
+<text x="1049.0" y="136.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15" text-anchor="middle" font-weight="bold" fill="#4a2d6e" xml:space="preserve">store</text>
+<text x="1049.0" y="156.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.8" text-anchor="middle" font-weight="normal" fill="#4a2d6e" xml:space="preserve">C++ → HLS  ·  buffer → DRAM</text>
+<line x1="1049.0" y1="171.0" x2="1049.0" y2="193.0" stroke="#888888" stroke-width="1.6" marker-end="url(#ark)"/>
+<text x="1059.0" y="187.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">카드 ②</text>
+<text x="46.0" y="230.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14" text-anchor="end" font-weight="bold" fill="#6b5500" xml:space="preserve">지금</text>
+<rect x="60.0" y="196.0" width="186.0" height="56.0" rx="7" fill="#fff3c4" stroke="#9a7b00" stroke-width="1.5"/>
+<text x="153.0" y="220.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15" text-anchor="middle" font-weight="bold" fill="#6b5500" xml:space="preserve">fetch</text>
+<text x="153.0" y="240.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.8" text-anchor="middle" font-weight="normal" fill="#6b5500" xml:space="preserve">Verilog  ·  fetch_rtl.v</text>
+<line x1="249.0" y1="224.0" x2="280.0" y2="224.0" stroke="#888888" stroke-width="1.4" marker-end="url(#ark)"/>
+<rect x="284.0" y="196.0" width="186.0" height="56.0" rx="7" fill="#fff3c4" stroke="#9a7b00" stroke-width="1.5"/>
+<text x="377.0" y="220.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15" text-anchor="middle" font-weight="bold" fill="#6b5500" xml:space="preserve">load</text>
+<text x="377.0" y="240.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.8" text-anchor="middle" font-weight="normal" fill="#6b5500" xml:space="preserve">Verilog  ·  load_dma.v</text>
+<line x1="473.0" y1="224.0" x2="504.0" y2="224.0" stroke="#888888" stroke-width="1.4" marker-end="url(#ark)"/>
+<rect x="508.0" y="196.0" width="186.0" height="56.0" rx="7" fill="#fff3c4" stroke="#9a7b00" stroke-width="1.5"/>
+<text x="601.0" y="220.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15" text-anchor="middle" font-weight="bold" fill="#6b5500" xml:space="preserve">GEMM</text>
+<text x="601.0" y="240.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.8" text-anchor="middle" font-weight="normal" fill="#6b5500" xml:space="preserve">Verilog  ·  gemm_sa (systolic)</text>
+<line x1="697.0" y1="224.0" x2="728.0" y2="224.0" stroke="#888888" stroke-width="1.4" marker-end="url(#ark)"/>
+<rect x="732.0" y="196.0" width="186.0" height="56.0" rx="7" fill="#fff3c4" stroke="#9a7b00" stroke-width="1.5"/>
+<text x="825.0" y="220.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15" text-anchor="middle" font-weight="bold" fill="#6b5500" xml:space="preserve">compute</text>
+<text x="825.0" y="240.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.8" text-anchor="middle" font-weight="normal" fill="#6b5500" xml:space="preserve">Verilog  ·  compute_rtl.v</text>
+<line x1="921.0" y1="224.0" x2="952.0" y2="224.0" stroke="#888888" stroke-width="1.4" marker-end="url(#ark)"/>
+<rect x="956.0" y="196.0" width="186.0" height="56.0" rx="7" fill="#fff3c4" stroke="#9a7b00" stroke-width="1.5"/>
+<text x="1049.0" y="220.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15" text-anchor="middle" font-weight="bold" fill="#6b5500" xml:space="preserve">store</text>
+<text x="1049.0" y="240.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.8" text-anchor="middle" font-weight="normal" fill="#6b5500" xml:space="preserve">Verilog  ·  store_dma.v</text>
+<text x="44.0" y="276.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">화살표는 일의 차례다. GEMM과 compute는 같은 단계(compute가 GEMM에 일을 시킨다). 바꾼 차례는 ① → ④</text>
+<rect x="24.0" y="304.0" width="276.0" height="366.0" rx="10" fill="#ffffff" stroke="#b9c0c9" stroke-width="1.3"/>
+<text x="40.0" y="334.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="16.5" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">① GEMM</text>
+<rect x="240.0" y="317.0" width="46.0" height="24.0" rx="12" fill="#dce8f5" stroke="#2f5f98" stroke-width="1.2"/>
+<text x="263.0" y="334.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#2f5f98" xml:space="preserve">클럭</text>
+<rect x="36.0" y="352.0" width="252.0" height="74.0" rx="6" fill="#ece2f4" stroke="none" stroke-width="0"/>
+<text x="46.0" y="372.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="bold" fill="#4a2d6e" xml:space="preserve">HLS에서 (C++ 코드를 RTL로 변환)</text>
+<text x="46.0" y="392.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">입력 하나가 곱셈기 256개로 퍼지고</text>
+<text x="46.0" y="410.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">16개를 더하는 트리가 한 clock 안에 있다</text>
+<rect x="36.0" y="434.0" width="252.0" height="74.0" rx="6" fill="#fff3c4" stroke="none" stroke-width="0"/>
+<text x="46.0" y="454.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="bold" fill="#6b5500" xml:space="preserve">직접 쓴 RTL (Verilog)에서</text>
+<text x="46.0" y="474.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">weight는 칸에 두고 입력을 옆 칸으로</text>
+<text x="46.0" y="492.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">흘린다. 배선이 이웃 칸까지만 간다</text>
+<text x="40.0" y="536.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="bold" fill="#2f5f98" xml:space="preserve">얻은 것</text>
+<text x="40.0" y="572.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="23" text-anchor="start" font-weight="bold" fill="#2f5f98" xml:space="preserve">380 → 400 MHz</text>
+<text x="40.0" y="600.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">400 MHz에서 못 맞추던 경로 200개 중</text>
+<text x="40.0" y="619.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">169개가 GEMM 안이었다.</text>
+<text x="40.0" y="638.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">뒤에 GEMM만 따로 580 MHz까지 올렸다</text>
+<rect x="316.0" y="304.0" width="276.0" height="366.0" rx="10" fill="#ffffff" stroke="#b9c0c9" stroke-width="1.3"/>
+<text x="332.0" y="334.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="16.5" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">② load / store</text>
+<rect x="501.3" y="317.0" width="76.7" height="24.0" rx="12" fill="#dcefd6" stroke="#3c8a35" stroke-width="1.2"/>
+<text x="539.6" y="334.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#3c8a35" xml:space="preserve">전송 시간</text>
+<rect x="328.0" y="352.0" width="252.0" height="74.0" rx="6" fill="#ece2f4" stroke="none" stroke-width="0"/>
+<text x="338.0" y="372.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="bold" fill="#4a2d6e" xml:space="preserve">HLS에서 (C++ 코드를 RTL로 변환)</text>
+<text x="338.0" y="392.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">요청 하나를 내고 그것이 끝난 뒤에야</text>
+<text x="338.0" y="410.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">다음 요청을 낸다. 사이에 빈 clock이 많다</text>
+<rect x="328.0" y="434.0" width="252.0" height="74.0" rx="6" fill="#fff3c4" stroke="none" stroke-width="0"/>
+<text x="338.0" y="454.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="bold" fill="#6b5500" xml:space="preserve">직접 쓴 RTL (Verilog)에서</text>
+<text x="338.0" y="474.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">요청을 미리 내 두고, HP 포트 둘로</text>
+<text x="338.0" y="492.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">나눠 읽고 쓴다</text>
+<text x="332.0" y="536.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="bold" fill="#3c8a35" xml:space="preserve">얻은 것</text>
+<text x="332.0" y="572.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="23" text-anchor="start" font-weight="bold" fill="#3c8a35" xml:space="preserve">116 → 17.4 clock</text>
+<text x="332.0" y="600.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">256 B 쓰기 하나 (시뮬레이션, HLS 쪽은 추정)</text>
+<text x="332.0" y="619.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">Resnet50Tv 58.71 → 54.22 ms,</text>
+<text x="332.0" y="638.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">VGG16 6.66 → 4.98 ms (그때의 판)</text>
+<rect x="608.0" y="304.0" width="276.0" height="366.0" rx="10" fill="#ffffff" stroke="#b9c0c9" stroke-width="1.3"/>
+<text x="624.0" y="334.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="16.5" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">③ compute</text>
+<rect x="824.0" y="317.0" width="46.0" height="24.0" rx="12" fill="#fde5cc" stroke="#c06a10" stroke-width="1.2"/>
+<text x="847.0" y="334.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#c06a10" xml:space="preserve">자원</text>
+<rect x="620.0" y="352.0" width="252.0" height="74.0" rx="6" fill="#ece2f4" stroke="none" stroke-width="0"/>
+<text x="630.0" y="372.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="bold" fill="#4a2d6e" xml:space="preserve">HLS에서 (C++ 코드를 RTL로 변환)</text>
+<text x="630.0" y="392.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">loop마다 16 lane ALU 경로를</text>
+<text x="630.0" y="410.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">한 벌씩, 두 벌 만든다</text>
+<rect x="620.0" y="434.0" width="252.0" height="74.0" rx="6" fill="#fff3c4" stroke="none" stroke-width="0"/>
+<text x="630.0" y="454.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="bold" fill="#6b5500" xml:space="preserve">직접 쓴 RTL (Verilog)에서</text>
+<text x="630.0" y="474.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">한 벌을 두 종류의 명령이 같이 쓴다.</text>
+<text x="630.0" y="492.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">명령 사이에 쓰는 clock도 줄였다</text>
+<text x="624.0" y="536.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="bold" fill="#c06a10" xml:space="preserve">얻은 것</text>
+<text x="624.0" y="572.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="20.5" text-anchor="start" font-weight="bold" fill="#c06a10" xml:space="preserve">LUT 59,354 → 48,473</text>
+<text x="624.0" y="600.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">같은 프로그램의 clock 수가</text>
+<text x="624.0" y="619.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">2.5 – 3.5 % 적다 (시뮬레이션)</text>
+<text x="624.0" y="638.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">BRAM36 243 → 229.5, DSP 605 → 593</text>
+<rect x="900.0" y="304.0" width="276.0" height="366.0" rx="10" fill="#ffffff" stroke="#b9c0c9" stroke-width="1.3"/>
+<text x="916.0" y="334.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="16.5" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">④ fetch</text>
+<rect x="1116.0" y="317.0" width="46.0" height="24.0" rx="12" fill="#fde5cc" stroke="#c06a10" stroke-width="1.2"/>
+<text x="1139.0" y="334.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="middle" font-weight="bold" fill="#c06a10" xml:space="preserve">자원</text>
+<rect x="912.0" y="352.0" width="252.0" height="74.0" rx="6" fill="#ece2f4" stroke="none" stroke-width="0"/>
+<text x="922.0" y="372.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="bold" fill="#4a2d6e" xml:space="preserve">HLS에서 (C++ 코드를 RTL로 변환)</text>
+<text x="922.0" y="392.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">명령을 읽어 세 queue로 나누는</text>
+<text x="922.0" y="410.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">작은 일에 LUT 1,782개를 쓴다</text>
+<rect x="912.0" y="434.0" width="252.0" height="74.0" rx="6" fill="#fff3c4" stroke="none" stroke-width="0"/>
+<text x="922.0" y="454.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="bold" fill="#6b5500" xml:space="preserve">직접 쓴 RTL (Verilog)에서</text>
+<text x="922.0" y="474.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">buffer에 자리가 있을 때만 읽는</text>
+<text x="922.0" y="492.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">작은 상태 기계로 다시 썼다</text>
+<text x="916.0" y="536.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="bold" fill="#c06a10" xml:space="preserve">얻은 것</text>
+<text x="916.0" y="572.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="23" text-anchor="start" font-weight="bold" fill="#c06a10" xml:space="preserve">LUT 1,782 → 375</text>
+<text x="916.0" y="600.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">HLS 블록이 없는 판이 됐다:</text>
+<text x="916.0" y="619.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">전체 LUT 47,731</text>
+<text x="916.0" y="638.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">(DPU B4096 53,540의 89 %)</text>
+<rect x="24.0" y="686.0" width="1152.0" height="132.0" rx="10" fill="#fff6d6" stroke="#c9a400" stroke-width="1.6"/>
+<text x="44.0" y="718.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="17" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">핵심: C++ 코드를 HLS로 변환해 빨리 돌려 보고, 막히는 블록부터 RTL (Verilog)로 바꿨다 → clock 하나, LUT 하나까지 우리가 정한다</text>
+<text x="44.0" y="746.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">· 블록마다 얻은 것이 다르다: GEMM은 클럭, load / store는 전송 시간, compute와 fetch는 자원. 서로 다른 판에서 잰 값이라 더하지 않는다</text>
+<text x="44.0" y="767.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">· compute와 fetch를 바꾼 판은 같은 클럭에서 15개 모델이 0.2 – 2.1 % 짧다 (Resnet50Tv 10.05 → 9.97 ms). 얻은 것은 대부분 자원이다</text>
+<text x="44.0" y="788.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">· 지금 SAVTA에는 HLS로 변환해 만드는 블록이 없다 (모두 Verilog). bitstream을 만들 때 HLS 단계를 건너뛴다</text>
+</svg>

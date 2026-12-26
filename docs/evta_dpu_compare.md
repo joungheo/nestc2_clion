@@ -40,6 +40,7 @@ ZCU102에서 우리 EVTA와 AMD의 DPU(Vitis AI의 NPU IP)를 **같은 float 모
 - **DPU T(B4096 3개)와 견줄 구성은 아직 없다.** 우리 쪽에서 MAC이 가장 많은 구성이 2,048이다. EVTA 4개는 DPU S와 같은 MAC 수의 다른 나눔으로 넣었다.
 - **자원(EVTA 1개 대 B4096 1개):** LUT 69,694 대 53,540(130 %), BRAM36 303 대 257(118 %), DSP 605 대 562(108 %)다.
 - **처음부터의 기록:** ResNet50은 맨 처음 판 632 ms에서 9.88 ms가 됐다(§6.14, [resnet50_optimization.md](resnet50_optimization.md) §0).
+- **이 문서 뒤의 값(12-26):** 이 문서의 EVTA 1개 값은 가장 빠른 판 `_st03j`에서 12-16 ~ 17에 잰 것이다. 그 뒤 자원을 줄인 기본 판 `_cr_fr`에서 conv schedule을 다시 찾아 ResNet50은 9.67 ms(103.4 fps, 846 GOPS, DPU S의 129 %)이고, 자원은 LUT 47,731(89 %), BRAM36 225.5(88 %), DSP 593(106 %)이다([resnet50_optimization.md](resnet50_optimization.md) 맨 앞의 표).
 
 **처음 비교(2026-11-24)의 표와 그 뒤의 기록:**
 

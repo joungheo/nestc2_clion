@@ -3,7 +3,7 @@
 <style>table { border-collapse: collapse; } table, th, td { border: 1.5px solid #000 !important; } th, td { padding: 3px 6px; }</style>
 
 SAVTA(Vertune의 하드웨어 NPU IP)가 한 장을 처리하는 시간이 어디에 쓰이는지 재고 그림으로 보인다.
-분석을 하나씩 절로 더해 간다. 지금은 ResNet50에서 load, store, compute가 겹치는 정도(§2), systolic array GEMM의 구조(§3), RTL load / store(§4), layer 사이를 SAVTA 배치 그대로 두기(§5)가 있다.
+분석을 하나씩 절로 더해 간다. 지금은 ResNet50에서 load, store, compute가 겹치는 정도(§2), systolic array GEMM의 구조(§3), RTL load / store(§4), layer 사이를 SAVTA 배치 그대로 두기(§5), conv schedule 탐색(§6), HLS 블록을 모두 RTL로 바꾼 것(§7)이 있다.
 
 용어는 다음과 같다.
 
@@ -19,7 +19,8 @@ SAVTA(Vertune의 하드웨어 NPU IP)가 한 장을 처리하는 시간이 어�
 | bitstream (single 기본판) | `..._st03j_sr_sp_wc512_tcf_cr_fr_403mhz_g580_bn_k2_o2pkh_grqa_rq.bin`<br>SAVTA 클럭 403.1 MHz, GEMM 클럭 579.4 MHz, 32 × 32 GEMM |
 | 모델 | torchvision ResNet-50 (`Resnet50TvTest`), 입력 uint8 |
 | 실행 파일 | `hw/Resnet50TvTest/vtaTvResnet50Bundle_pcsys` (PC cross build, vtalib-zcu102-systolic) |
-| 1장 시간 / fps / GOPS | 9.98 ms / 100.2 / 819.5 (8.178 GOP) |
+| 1장 시간 / fps / GOPS | 9.69 ms / 103.2 / 844.0 (8.178 GOP), 25장. 30장으로는 9.67 ms |
+| conv schedule | 2026-12-26에 다시 찾은 값(§6). 그 전에는 9.98 ms였다 |
 | top-1 float → int8 | 76.15 → 75.93 % (−0.22 %p), ImageNet val 50,000 |
 
 ResNet50의 50은 weight가 있는 layer의 수(conv 49 + fc 1)다. 묶음(stage)마다 지름길 쪽 1 × 1 conv가 하나씩 더 있어 실제 conv는 53개다.
@@ -34,7 +35,9 @@ ResNet50의 50은 weight가 있는 layer의 수(conv 49 + fc 1)다. 묶음(stage
 | avg pool + fc | – | fc 1 | 2 |
 | 합 | 16 | 53 + fc | 55 (기본 동작 58) |
 
-## 2. ResNet50: load, store, compute가 겹치는 정도 (2026-12-24)
+## 2. ResNet50: load, store, compute가 겹치는 정도 (2026-12-24, 값은 2026-12-26)
+
+값은 conv schedule을 다시 찾은 뒤(§6) 2026-12-26에 다시 잰 것이다. 그 전의 값(2026-12-24)은 §2.8에 적었다.
 
 ### 2.1 결과
 
@@ -48,58 +51,59 @@ ResNet50의 50은 weight가 있는 layer의 수(conv 49 + fc 1)다. 묶음(stage
 
 | 항목 | 값 |
 |---|---|
-| compute | 7.39 ms |
-| load + store | 7.31 ms (5.04 + 2.27) |
-| 겹치지 않고 차례로 했다면 | 14.70 ms |
-| 지금 (run 55개가 일한 시간) | 9.47 ms (차례로 할 때보다 36 % 짧다) |
-| compute 밖으로 드러난 시간 | 2.08 ms (9.47 − 7.39) |
-| 겹쳐서 가려진 시간 | 5.23 ms (7.31 − 2.08) |
-| 가려진 비율 | 72 % (5.23 / 7.31) |
-| run 사이 겹침까지 넣으면 (§2.3) | 5.45 ms (5.23 + 0.22), 75 % |
-| 한 장 | 9.98 ms = 9.47 − run 사이 겹침 0.22 + CPU 기다림 0.19 + run 사이 틈 0.54 |
-| 겹치지 않고 차례로 했다면 한 장 | 15.43 ms = 14.70 + 0.19 + 0.54 (지금이 35 % 짧다) |
+| compute | 7.37 ms |
+| load + store | 7.75 ms (5.54 + 2.21) |
+| 겹치지 않고 차례로 했다면 | 15.12 ms |
+| 지금 (run 55개가 일한 시간) | 9.30 ms (차례로 할 때보다 39 % 짧다) |
+| compute 밖으로 드러난 시간 | 1.93 ms (9.30 − 7.37) |
+| 겹쳐서 가려진 시간 | 5.83 ms (7.75 − 1.93, 반올림 전 값으로) |
+| 가려진 비율 | 75 % (5.83 / 7.75) |
+| run 사이 겹침까지 넣으면 (§2.3) | 6.01 ms (5.83 + 0.18), 78 % |
+| 한 장 | 9.69 ms = 9.30 − run 사이 겹침 0.18 + CPU 기다림 0.16 + run 사이 틈 0.41 |
+| 겹치지 않고 차례로 했다면 한 장 | 15.69 ms = 15.12 + 0.16 + 0.41 (지금이 38 % 짧다) |
 
-9.47 ms는 run 55개를 하나씩 쟀을 때 SAVTA가 일한 시간의 합이다(run 안에서 load, store, compute가 겹친 채로). run별 기록으로 나오는 값이라
-겹침을 셈하는 바탕이지만, 한 장 시간은 아니다. 그림의 첫 상자는 한 장 9.98 ms를 쓴다.
+9.30 ms는 run 55개를 하나씩 쟀을 때 SAVTA가 일한 시간의 합이다(run 안에서 load, store, compute가 겹친 채로). run별 기록으로 나오는 값이라
+겹침을 셈하는 바탕이지만, 한 장 시간은 아니다. 그림의 첫 상자는 한 장 9.69 ms를 쓴다.
 
 시간 선 그림에서 run(간략판은 묶음) 안의 위치는 재지 못해 load는 처음, compute는 가운데, store는 끝에 그렸다. 실제로는 tile마다 셋이
-번갈아 돌아서, load와 store는 그림에 보이는 것보다 많이 겹친다(잰 값 1.17 ms, §2.3).
+번갈아 돌아서, load와 store는 그림에 보이는 것보다 많이 겹친다(잰 값 1.11 ms, §2.3).
 
-- **load, store 시간의 72 %가 compute와 겹쳐 전체 시간에 드러나지 않는다.**
-- **남은 2.08 ms가 겹침을 더 늘려 줄일 수 있는 최대다.** 대부분 layer4와 fc에 있다. 거기는 load가 compute보다 길다.
-- 72 %에는 load와 store가 서로 겹친 몫도 들어 있다. 둘을 한 덩어리로 보면(같이 돌 때 6.14 ms) 그중 66 %가 compute에 가려진다.
-- **compute 7.39 = GEMM 7.20 (97 %) + ALU 0.02 + 기타 0.17 ms.**
+- **load, store 시간의 75 %가 compute와 겹쳐 전체 시간에 드러나지 않는다.**
+- **남은 1.93 ms가 겹침을 더 늘려 줄일 수 있는 최대다.** 대부분 layer4와 fc에 있다. 거기는 load가 compute보다 길다.
+- 75 %에는 load와 store가 서로 겹친 몫도 들어 있다. 둘을 한 덩어리로 보면(같이 돌 때 6.64 ms) 그중 71 %가 compute에 가려진다.
+- **compute 7.37 = GEMM 7.20 (98 %) + ALU 0.02 + 기타 0.15 ms.**
+- **새 schedule은 load를 늘리고도 한 장을 줄였다.** load가 5.04 → 5.54 ms로 늘었다(layer2, layer3의 weight LOAD: tile이 작아져 weight를 더 자주 읽는다). 그래도 그 load가 compute 뒤에 가려져 run 시간의 합은 9.47 → 9.30 ms로 줄었다.
 
 compute 시간에 대한 비율 (그림 아래 둘째 줄 상자):
 
 | 비율 | 값 | 뜻 |
 |---|---|---|
-| compute / 한 장 시간 | 74 % (7.39 / 9.98) | 한 장 가운데 compute가 일하는 몫.<br>100 %면 compute가 쉬지 않는다: 한 장 = compute 시간 |
-| load / compute | 68 % (5.04 / 7.39) | 100 % 아래면 load를 모두 compute 뒤에 가릴 수 있다 |
-| store / compute | 31 % (2.27 / 7.39) | 위와 같다 |
-| store와 load의 겹침 / store | 61 % (1.39 / 2.27) | store 가운데 load와 같이 돈 몫: run 안 1.17 + run 사이 0.22 ms (§2.3) |
+| compute / 한 장 시간 | 76 % (7.37 / 9.69) | 한 장 가운데 compute가 일하는 몫.<br>100 %면 compute가 쉬지 않는다: 한 장 = compute 시간 |
+| load / compute | 75 % (5.54 / 7.37) | 100 % 아래면 load를 모두 compute 뒤에 가릴 수 있다 |
+| store / compute | 30 % (2.21 / 7.37) | 위와 같다 |
+| store와 load의 겹침 / store | 58 % (1.29 / 2.21) | store 가운데 load와 같이 돈 몫: run 안 1.11 + run 사이 0.18 ms (§2.3) |
 
 - **MAC 수(DSP 수)와 clock이 같으면 compute 시간은 같다. 한 장 시간의 차이는 첫째 비율에서 난다.** load, store를 compute와 잘 겹칠수록,
   그리고 CPU 기다림과 run 사이 틈이 작을수록 100 %에 가까워진다. DPU S는 이 값을 내놓지 않아 직접 견줄 수는 없다.
-- **남은 26 % (2.59 ms)가 줄일 수 있는 최대다**: 드러난 load / store 2.08 − run 사이 겹침 0.22 + CPU 기다림 0.19 + run 사이 틈 0.54 ms.
-- load와 store는 합쳐도 compute의 99 % (7.31 / 7.39)이고 서로 다른 블록이라, 전체로 보면 다 가릴 수 있는 크기다.
-  묶음별로는 다르다: layer4는 load / compute가 141 % (1.96 / 1.39), fc는 177 % (0.23 / 0.13)라서 다 가릴 수 없다.
-  layer1 – 3은 45 – 53 %로 여유가 있다. 그래서 줄일 곳은 layer4의 load(weight)다.
+- **남은 24 % (2.32 ms)가 줄일 수 있는 최대다**: 드러난 load / store 1.93 − run 사이 겹침 0.18 + CPU 기다림 0.16 + run 사이 틈 0.41 ms.
+- load와 store는 따로 보면 각각 compute보다 짧고(75 %, 30 %) 서로 다른 블록이라, 전체로 보면 다 가릴 수 있는 크기다.
+  묶음별로는 다르다: layer4는 load / compute가 141 % (1.95 / 1.38), fc는 177 % (0.23 / 0.13)라서 다 가릴 수 없다.
+  layer1 – 3은 47 – 64 %로 여유가 있다. 그래서 줄일 곳은 layer4의 load(weight)다.
 
 ### 2.2 구간별 값
 
 | 구간 | run 수 | 지금<br>ms | load<br>ms | store<br>ms | compute<br>ms | 셋의 합<br>ms | 겹친 시간<br>ms | 가려진 비율<br>% |
 |---|---|---|---|---|---|---|---|---|
-| conv0 + max pool | 1 | 0.52 | ≤ 0.17 | 0.17 | 0.43 | 0.76 | ≤ 0.24 | – |
-| layer1 | 10 | 1.63 | 0.55 | 0.77 | 1.17 | 2.49 | 0.86 | 65 |
-| layer2 | 13 | 1.96 | 0.80 | 0.51 | 1.76 | 3.07 | 1.11 | 85 |
-| layer3 | 19 | 2.92 | 1.34 | 0.43 | 2.52 | 4.28 | 1.37 | 77 |
-| layer4 | 10 | 2.17 | 1.96 | 0.35 | 1.39 | 3.70 | 1.53 | 66 |
-| avg pool + fc | 2 | 0.28 | 0.23 | 0.04 | 0.13 | 0.40 | 0.12 | 45 |
-| 합 | 55 | 9.47 | 5.04 | 2.27 | 7.39 | 14.70 | 5.23 | 72 |
+| conv0 + max pool | 1 | 0.44 | ≤ 0.17 | 0.17 | 0.43 | 0.78 | ≤ 0.34 | – |
+| layer1 | 10 | 1.62 | 0.54 | 0.75 | 1.16 | 2.44 | 0.82 | 64 |
+| layer2 | 13 | 1.92 | 1.04 | 0.52 | 1.77 | 3.33 | 1.41 | 90 |
+| layer3 | 19 | 2.89 | 1.61 | 0.41 | 2.50 | 4.53 | 1.64 | 81 |
+| layer4 | 10 | 2.16 | 1.95 | 0.32 | 1.38 | 3.65 | 1.50 | 66 |
+| avg pool + fc | 2 | 0.28 | 0.23 | 0.04 | 0.13 | 0.40 | 0.12 | 46 |
+| 합 | 55 | 9.30 | 5.54 | 2.21 | 7.37 | 15.12 | 5.83 | 75 |
 
 - 겹친 시간 = 셋의 합 − 지금. 가려진 비율 = 겹친 시간 / (load + store).
-- **layer3까지는 compute가, layer4와 fc는 load가 시간을 정한다.** layer4는 weight가 커서 load 1.96 ms가 compute 1.39 ms보다 길다.
+- **layer3까지는 compute가, layer4와 fc는 load가 시간을 정한다.** layer4는 weight가 커서 load 1.95 ms가 compute 1.38 ms보다 길다.
 - layer1에는 store가 긴 run이 넷 있다(1 × 1 conv의 출력 784 KB).
 - **conv0의 load는 위쪽 한계다.** conv0의 store는 max pool을 같이 하는데, 이 store는 줄이면 보드가 멈춰서 측정 스위치가 건드리지 않는다. 그래서 "load만" run에 store가 남는다.
 
@@ -108,12 +112,12 @@ compute의 내역과 load의 내역이다.
 | 구간 | compute<br>ms | GEMM<br>ms | ALU<br>ms | 기타<br>ms | 입력 LOAD만<br>ms | weight LOAD만<br>ms |
 |---|---|---|---|---|---|---|
 | conv0 + max pool | 0.43 | 0.41 | 0 | 0.02 | – | – |
-| layer1 | 1.17 | 1.16 | 0 | 0.01 | 0.51 | 0.10 |
-| layer2 | 1.76 | 1.75 | 0 | 0.01 | 0.65 | 0.21 |
-| layer3 | 2.52 | 2.48 | 0 | 0.04 | 0.64 | 0.81 |
-| layer4 | 1.39 | 1.37 | 0 | 0.02 | 0.73 | 1.57 |
+| layer1 | 1.16 | 1.16 | 0 | 0.00 | 0.50 | 0.07 |
+| layer2 | 1.77 | 1.75 | 0 | 0.02 | 0.62 | 0.50 |
+| layer3 | 2.50 | 2.48 | 0 | 0.02 | 0.65 | 1.09 |
+| layer4 | 1.38 | 1.37 | 0 | 0.01 | 0.70 | 1.57 |
 | avg pool + fc | 0.13 | 0.03 | 0.02 | 0.08 | 0.04 | 0.23 |
-| 합 | 7.39 | 7.20 | 0.02 | 0.17 | – | – |
+| 합 | 7.37 | 7.20 | 0.02 | 0.15 | – | – |
 
 - GEMM = 하드웨어가 한 GEMM step 수 / 579.41 MHz. 한 장에 4,145,536 step(기본 동작), conv0를 run 하나로 하면 조금 다르다.
 - ALU는 avg pool의 6,400 step뿐이다. 0.02 ms는 403 MHz로 나눈 계산값이고 따로 재지 않았다.
@@ -121,36 +125,36 @@ compute의 내역과 load의 내역이다.
 - **ResNet50에 ALU가 거의 없는 것은 그 일을 다른 블록이 하기 때문이다.** requantize와 bias는 GEMM이, 잔차 add와 max pool은 store(`store_dma.v`)가 한다.
 - 입력과 weight LOAD는 load 블록 하나가 차례로 하므로 서로 겹치지 않는다. 두 열의 합이 load 열보다 조금 큰 것은 run의 뼈대(1 element로 줄인 명령)가 양쪽에 다 들어 있어서다.
 
-### 2.3 한 장 9.98 ms와 9.47 ms
+### 2.3 한 장 9.69 ms와 9.30 ms
 
 | 항목 | 시간<br>ms | 어떻게 얻었나 |
 |---|---|---|
-| run 55개가 일한 시간 | 9.47 | run 시간의 합 9.88 − run마다 7.5 µs |
-| run 사이 겹침 | −0.22 | 잰 값: 앞 run의 마지막 store가 다음 run의 load와 겹침 (아래 표) |
-| CPU 기다림 | 0.19 | 잰 값(`EVTA_TRACE`): SAVTA가 명령을 다 끝내고 다음 명령을 기다림 |
-| run 사이 틈 | 0.54 | 뺀 값: 9.98 − (9.47 − 0.22) − 0.19 |
-| 한 장 | 9.98 | `run_prof.sh`, 25장 |
+| run 55개가 일한 시간 | 9.30 | run 시간의 합 9.71 − run마다 7.5 µs |
+| run 사이 겹침 | −0.18 | 잰 값: 앞 run의 마지막 store가 다음 run의 load와 겹침 (아래 표) |
+| CPU 기다림 | 0.16 | 잰 값(`EVTA_TRACE`): SAVTA가 명령을 다 끝내고 다음 명령을 기다림 |
+| run 사이 틈 | 0.41 | 뺀 값: 9.69 − (9.30 − 0.18) − 0.16 |
+| 한 장 | 9.69 | `run_prof.sh`, 25장 |
 
-- **CPU 기다림 0.19 ms**: 두 장 사이에 0.08 ms, 그 밖에는 run을 넘길 때 3 – 16 µs씩 약 20번이다.
-- **run 사이 틈 0.54 ms는 직접 잰 값이 아니다.** run을 넘기는 틈, 끝 확인, conv0가 CPU의 입력 묶기를 기다리는 시간이 섞여 있다. run마다 평균 9.8 µs다.
-- CPU가 실제로 일하는 시간은 더 길다. 나머지는 SAVTA가 도는 동안 함께 한다. 기록에서 CPU는 한 장에 5.8 ms를 끝 확인으로 기다리고, 2.0 ms를 fetch가 앞 run을 읽기를 기다리고, 1.9 ms를 SAVTA와 함께 일한다(6장 묶음의 평균).
-- 기본 동작에서 conv0는 run 4개이고, CPU가 다음 줄의 입력을 묶는 동안 기다린다. 그 run들을 따로 재면 합이 1.04 ms다(입력을 미리 묶으면 0.52 ms).
-- 입력을 미리 묶는 방식(`EVTA_INPUT_STREAM=0`)은 한 장 10.72 ms로 기본 동작보다 느리다. CPU의 묶기가 run과 겹치지 않기 때문이다.
+- **CPU 기다림 0.16 ms**: 두 장 사이에 0.09 ms, 그 밖에는 run을 넘길 때 3 – 4 µs씩 약 20번이다.
+- **run 사이 틈 0.41 ms는 직접 잰 값이 아니다.** run을 넘기는 틈, 끝 확인, conv0가 CPU의 입력 묶기를 기다리는 시간이 섞여 있다. run마다 평균 7.5 µs다.
+- CPU가 실제로 일하는 시간은 더 길다. 나머지는 SAVTA가 도는 동안 함께 한다. 기록에서 CPU는 한 장에 6.1 ms를 끝 확인으로 기다리고, 1.2 ms를 fetch가 앞 run을 읽기를 기다리고, 2.1 ms를 SAVTA와 함께 일한다(98장의 평균).
+- 기본 동작에서 conv0는 run 4개이고, CPU가 다음 줄의 입력을 묶는 동안 기다린다. 그 run들을 따로 재면 합이 1.02 ms다(입력을 미리 묶으면 0.44 ms).
+- 입력을 미리 묶는 방식(`EVTA_INPUT_STREAM=0`)은 한 장 10.55 ms로 기본 동작보다 느리다. CPU의 묶기가 run과 겹치지 않기 때문이다.
 
 #### load와 store 사이의 겹침
 
-| 겹침 | 시간<br>ms | store 2.27 ms에 대한 비율<br>% | 어떻게 얻었나 |
+| 겹침 | 시간<br>ms | store 2.21 ms에 대한 비율<br>% | 어떻게 얻었나 |
 |---|---|---|---|
-| run 안: 한 run의 load와 store | 1.17 | 52 | load 5.04 + store 2.27 − 둘을 같이 돌린 6.14 (§2.4의 LS) |
-| run 사이: 앞 run의 마지막 store와 다음 run의 weight load | 0.22 | 10 | 한 장 시간, `EVTA_RUN_TAIL=0` 10.20 − 기본 9.98 |
+| run 안: 한 run의 load와 store | 1.11 | 50 | load 5.54 + store 2.21 − 둘을 같이 돌린 6.64 (§2.4의 LS) |
+| run 사이: 앞 run의 마지막 store와 다음 run의 weight load | 0.18 | 8 | 한 장 시간, `EVTA_RUN_TAIL=0` 9.87 − 기본 9.69 |
 | 두 장 사이: 마지막 store와 다음 장의 load | 약 0 | 0 | 마지막 run(fc)의 store는 1,000 byte다 |
 
-- **run 사이 겹침 0.22 ms는 §2.1의 9.47 ms와 72 %에 들어 있지 않다.** run별 기록(`EVTA_REPLAY_LOG=2`)을 켜면 run을 이어 붙이는 동작(`EVTA_CHAIN`)과
-  run 사이 겹침(`EVTA_RUN_TAIL`)이 꺼지기 때문이다. 9.47 ms는 run마다 store가 끝나기를 기다린 값이다.
-- 그래서 9.98 − 9.47 − 0.19 = 0.32 ms는 순수한 틈이 아니라 **틈 0.54 ms에서 run 사이 겹침으로 번 0.22 ms를 뺀 값**이다. 위 표와 그림은 둘을 나눠 적었다.
-- 그림에서는 store 막대의 진한 끝이 run 사이 겹침이다. run마다 얼마인지는 재지 않아 고르게(평균 4.1 µs) 나눠 그렸고, 그만큼 run을 짧게 그렸다.
-- 한 장 시간(25장, 두 번씩): 기본 9.98 / 10.07, `EVTA_RUN_TAIL=0` 10.20 / 10.20, `EVTA_CHAIN=0` 10.62 / 10.62 ms.
-  run을 이어 붙이는 동작 전체(끝 확인과 다음 run의 fetch를 앞 run의 끝과 겹침 + run 사이 겹침)가 0.64 ms를 줄인다.
+- **run 사이 겹침 0.18 ms는 §2.1의 9.30 ms와 75 %에 들어 있지 않다.** run별 기록(`EVTA_REPLAY_LOG=2`)을 켜면 run을 이어 붙이는 동작(`EVTA_CHAIN`)과
+  run 사이 겹침(`EVTA_RUN_TAIL`)이 꺼지기 때문이다. 9.30 ms는 run마다 store가 끝나기를 기다린 값이다.
+- 그래서 9.69 − 9.30 − 0.16 = 0.23 ms는 순수한 틈이 아니라 **틈 0.41 ms에서 run 사이 겹침으로 번 0.18 ms를 뺀 값**이다. 위 표와 그림은 둘을 나눠 적었다.
+- 그림에서는 store 막대의 진한 끝이 run 사이 겹침이다. run마다 얼마인지는 재지 않아 고르게(평균 3.4 µs) 나눠 그렸고, 그만큼 run을 짧게 그렸다.
+- 한 장 시간(25장, 두 번씩): 기본 9.69 / 9.69, `EVTA_RUN_TAIL=0` 9.87 / 9.87, `EVTA_CHAIN=0` 10.50 / 10.50 ms.
+  run을 이어 붙이는 동작 전체(끝 확인과 다음 run의 fetch를 앞 run의 끝과 겹침 + run 사이 겹침)가 0.81 ms를 줄인다.
 - 두 장 사이에서 겹치는 것은 store와 load가 아니라 CPU의 일이다: 다음 장의 conv0 입력을 지금 장의 마지막 run들이 도는 동안 묶는다(`EVTA_INPUT_PRE`).
 
 ```bash
@@ -226,16 +230,39 @@ done
 |---|---|
 | `vtabundles_xcmpl/overlap_measure.sh` | 보드에서 §2.4의 변형을 차례로 돌려 run별 기록을 모은다 |
 | `vtabundles_xcmpl/overlap_summary.py` | 기록에서 구간별 지금 / load / store / compute / 겹친 시간 표를 낸다 |
-| `vtalib-zcu102-systolic/lib/zcu102/pynq_driver.cc` `EvtaTrace` | `EVTA_TRACE=<파일>`: run을 시작한 시각과 끝을 확인한 시각을 메모리에 적었다가 끝날 때 쓴다.<br>변수가 없으면 동작이 같다(한 장 9.98 ms 그대로). 켜면 한 장 +0.055 ms |
+| `vtalib-zcu102-systolic/lib/zcu102/pynq_driver.cc` `EvtaTrace` | `EVTA_TRACE=<파일>`: run을 시작한 시각과 끝을 확인한 시각을 메모리에 적었다가 끝날 때 쓴다.<br>변수가 없으면 동작이 같다(한 장 9.69 ms 그대로). 켜면 한 장 +0.01 ms(12-24에는 +0.055 ms) |
 | `vtabundles_xcmpl/trace_gaps.py` | 그 기록에서 SAVTA가 CPU를 기다린 시간(끝 확인 → 다음 시작)을 더한다 |
 | `docs/figs/src/make_evta_runtime_figs.py` 8, 9, 10 | 세 그림(10은 9를 묶음별로 더한 것). run별 값은 스크립트 안의 `RN50_RUNS`(`overlap_summary.py -l`의 출력) |
 
 ### 2.7 그림을 읽을 때 주의할 점
 
 - **막대 길이는 잰 값이고 위치는 재지 못했다.** 시간 선에서 run 안의 load는 처음, store는 끝, compute는 가운데에 그렸다.
-- **run 사이 틈은 모든 run 앞에 같은 길이(9.8 µs)로 나눠 그렸다.** 합 0.54 ms만 안다. conv0가 CPU의 입력 묶기를 기다리는 몫이 들어 있어 실제로는 conv0 쪽에 더 몰려 있을 수 있다.
+- **run 사이 틈은 모든 run 앞에 같은 길이(7.5 µs)로 나눠 그렸다.** 합 0.41 ms만 안다. conv0가 CPU의 입력 묶기를 기다리는 몫이 들어 있어 실제로는 conv0 쪽에 더 몰려 있을 수 있다.
 - CPU 기다림의 작은 조각(약 20번)도 어느 run 앞인지 가려 보지 않고 고르게 나눠 그렸다.
 - 막대 그림의 세 막대는 모두 왼쪽 끝에서 시작한다. 길이만 뜻이 있다.
+
+### 2.8 conv schedule을 다시 찾기 전의 값 (2026-12-24)
+
+같은 방법으로 2026-12-24에 잰 값이다. conv schedule만 다르다(§6).
+
+| 항목 | 2026-12-24<br>(예전 schedule) | 2026-12-26<br>(지금) |
+|---|---|---|
+| 한 장 (ms) | 9.98 | 9.69 |
+| run 55개가 일한 시간 (ms) | 9.47 | 9.30 |
+| compute (ms) | 7.39 | 7.37 |
+| load (ms) | 5.04 | 5.54 |
+| store (ms) | 2.27 | 2.21 |
+| 겹치지 않고 차례로 했다면 한 장 (ms) | 15.43 | 15.69 |
+| 가려진 비율, run 사이 겹침까지 (%) | 75 | 78 |
+| compute / 한 장 시간 (%) | 74 | 76 |
+| run 사이 겹침 (ms) | 0.22 | 0.18 |
+| CPU 기다림 (ms) | 0.19 | 0.16 |
+| run 사이 틈 (ms) | 0.54 | 0.41 |
+| `EVTA_CHAIN=0`일 때 한 장 (ms) | 10.62 | 10.50 |
+| conv0 run 하나, 입력을 미리 묶을 때 (ms) | 0.52 | 0.44 |
+
+- **한 장이 0.29 ms 줄었다.** run 시간의 합에서 0.17 ms, run 사이 틈에서 0.13 ms, CPU 기다림에서 0.03 ms가 줄었고, run 사이 겹침이 0.04 ms 줄어 그만큼 되돌아갔다.
+- **compute는 그대로다.** GEMM step 수가 같기 때문이다. schedule은 load, store를 compute 뒤에 얼마나 가리느냐만 바꾼다.
 
 ## 3. Systolic array GEMM: 키워도 clock이 그대로다
 
@@ -331,9 +358,9 @@ load와 store는 DRAM과 SAVTA 안의 buffer 사이를 옮기는 블록이다. �
 | 256 B 요청 하나 쓰기 (store, clock) | 116 | 17.4 | 6.7분의 1 | 시뮬레이션, HLS 쪽은 추정<br>[evta_dma.md](evta_dma.md) §5 |
 | Resnet50Tv 한 장, RTL load / store (ms) | 58.71 | 54.22 | −7.6 % | 보드, 그때의 판<br>[evta_dma.md](evta_dma.md) §5 |
 | VGG16 한 장, RTL load / store (ms) | 6.66 | 4.98 | −25 % | 보드, 그때의 판 |
-| 지금 Resnet50Tv 한 장: 차례로 → 겹쳐서 (ms) | 15.43 | 9.98 | −35 % | 보드, 지금 기본판 (§2) |
+| 지금 Resnet50Tv 한 장: 차례로 → 겹쳐서 (ms) | 15.69 | 9.69 | −38 % | 보드, 지금 기본판 (§2) |
 
-- 위 세 줄은 RTL로 바꿀 때의 값이고, ping-pong buffer와 token은 그 뒤에 들어갔다. 마지막 줄이 그 모두를 합친 지금의 값이다(load, store의 75 %가 가려진다).
+- 위 세 줄은 RTL로 바꿀 때의 값이고, ping-pong buffer와 token은 그 뒤에 들어갔다. 마지막 줄이 그 모두를 합친 지금의 값이다(load, store의 78 %가 가려진다).
 - VGG16이 가장 크다. 깊은 layer의 weight를 짧은 요청 여럿으로 읽기 때문이다.
 
 ### 4.3 명령
@@ -369,7 +396,7 @@ google-chrome --headless --disable-gpu --hide-scrollbars --window-size=1200,866 
 | | 한 장<br>ms | SAVTA가 일한 몫<br>% | 나머지 |
 |---|---|---|---|
 | 앞서: Resnet18, 이 방법을 넣기 전 (CPU 1 core) | 148.9 | 22 | transpose 44 %, CPU의 더하기 / pool / relu 25 %, 그 밖 9 % |
-| 지금: ResNet50 (CPU 1 core) | 9.98 | 93 | SAVTA가 CPU를 기다림 0.19 ms, run 사이 틈 0.54 ms |
+| 지금: ResNet50 (CPU 1 core) | 9.69 | 94 | SAVTA가 CPU를 기다림 0.16 ms, run 사이 틈 0.41 ms |
 
 - 앞의 값은 [evta_runtime_compare.md](evta_runtime_compare.md) §1.2의 호출별 시간이다(SAVTA conv 32.2, transpose 66.1, 더하기 16.1, pool 12.8, relu 8.6 ms). 뒤의 값은 §2.3이다.
 - **두 줄은 모델과 판이 다르다.** 견주는 것은 몫(%)이다. ResNet50에서 이 방법만 끄고 잰 값은 없다.
@@ -387,4 +414,242 @@ google-chrome --headless --disable-gpu --hide-scrollbars --window-size=1200,866 
 python3 docs/figs/src/make_evta_runtime_figs.py 13
 google-chrome --headless --disable-gpu --hide-scrollbars --window-size=1200,800 \
   --screenshot=docs/figs/savta_13_keep_layout.png docs/figs/savta_13_keep_layout.svg
+```
+
+## 6. conv schedule 탐색: 모양마다 tile과 thread를 보드에서 재서 고른다 (2026-12-26)
+
+![conv schedule 탐색: 모양마다 tile과 thread를 보드에서 재서 고른다](figs/savta_14_sched_search.svg)
+
+구성은 §1과 같다(기본 bitstream `_wc512_tcf_cr_fr`, 403 / 580 MHz, CPU 1 core, 한 장 시간은 25장의 평균). 모델은 `Resnet50TvTest`(torchvision ResNet50)다.
+
+### 6.1 tile과 thread가 정하는 것 (그림 ①)
+
+- **conv schedule**은 conv 하나에 붙는 값 셋이다: thread 수, tile 높이, tile 너비.
+- **tile**: SAVTA 안의 buffer는 layer 전체를 담지 못한다. 그래서 출력을 몇 줄 × 몇 칸의 조각(tile)으로 잘라, 조각마다 load → 계산 → store를 한다.
+  - tile이 크면 load 한 번이 길고 tile 수가 적다. 3 × 3 conv에서는 tile 경계의 입력을 다시 읽는 양도 준다.
+  - tile이 작으면 load와 계산이 자주 번갈아 겹친다.
+- **thread**(virtual thread): CPU의 thread가 아니다. SAVTA의 buffer(입력, weight, 누산기)를 나누는 구획이다. 2면 구획 하나가 계산하는 동안 다른 구획이 다음 것을 load한다. 대신 구획이 반이라 tile도 반까지만 들어간다.
+
+### 6.2 모양마다 따로 찾는 까닭 (그림 ②)
+
+- tile은 SAVTA 안에 올릴 때만 있는 단위다. layer의 출력은 DRAM에 한 덩어리로 쓰이고 tile 경계는 남지 않는다.
+- 그래서 앞 layer를 어떻게 잘랐든 다음 layer가 읽는 것은 같다. 값은 layer마다 따로 정해도 된다.
+- 같은 모양(입력 크기, 채널 수, 출력 채널 수, kernel, stride)의 conv는 같은 값을 쓴다. ResNet50은 conv 53개가 모양 23개다.
+- **단, 시간은 이웃 run과 얽힌다(§6.5).** 결과는 서로 무관하지만, run을 이어 보내는 지금 판에서는 한 conv의 값이 다음 run이 시작하는 때를 바꾼다.
+
+### 6.3 찾는 법 (그림 ③)
+
+1. bundle의 conv 호출에서 모양과 후보를 뽑는다. 후보는 thread 1 / 2 × 출력을 나누어떨어지게 자르는 tile 중 buffer에 들어가는 것이다(모양마다 4 – 44개).
+2. 보드에서 실행 한 번에 모든 모양에 후보를 하나씩 끼워 넣는다(환경 변수 `EVTA_SCHED`). 실행 44번이면 모든 후보를 잰다.
+3. conv마다 잰 시간으로 모양마다 가장 빠른 후보를 고른다.
+4. 고른 값을 실제 실행에 하나씩 넣어 한 장 시간을 다시 잰다(§6.5).
+5. conv 출력 dump가 바꾸기 전과 byte까지 같은지 본다.
+
+- 3번의 conv별 시간은 run을 잇지 않는 모드(`EVTA_ASYNC=0 EVTA_CHAIN=0`)에서 잰다. 기본 모드에서는 conv 호출이 run이 끝나기 전에 돌아와서 conv별 시간이 나오지 않는다(한 장 9.92 ms 중 conv 호출의 합이 3.35 ms).
+
+### 6.4 잰 결과 1: thread 2는 3 × 3 conv에서 여전히 필요하다 (그림 아래 왼쪽)
+
+모양마다 thread 1과 thread 2 각각의 가장 빠른 tile을 골라 더한 값이다(run을 잇지 않는 모드).
+
+| conv | 모양 수 | thread 1<br>ms | thread 2<br>ms | thread 1이 느린 정도<br>% |
+|---|---|---|---|---|
+| 3 × 3 | 7 | 4.979 | 3.613 | 38 (모양별 17.5 – 76.7) |
+| 1 × 1 | 15 | 5.695 | 5.575 | 2.2 (몇 모양은 thread 1이 0.5 – 2.3 빠름) |
+| conv0 (4 × 1로 묶은 것) | 1 | 0.677 | 0.653 | 3.7 |
+| 합 | 23 | 11.351 | 9.841 | 15 |
+
+- 1 × 1 conv는 입력 buffer의 반쪽 번갈아 쓰기와 weight ring(큰 1 × 1 conv의 weight를 미리 읽어 두는 3칸 고리)이 thread 1 안에서도 load와 계산을 겹치게 한다. 3 × 3 conv에는 weight ring이 없다. 이 인과는 추론이고 따로 재지는 않았다.
+
+### 6.5 잰 결과 2: conv 하나만 재서 고르면 run 사이 겹침을 놓친다 (그림 아래 오른쪽)
+
+3번에서 고른 10개 모양을 모두 넣으면(예전 값에서) 한 장이 9.98 → 10.22 ms로 오히려 느려졌다. 하나씩 넣어 보니 거의 전부가 한 모양에서 나왔다.
+
+| 넣은 값 | 한 장<br>ms | 기본 대비<br>ms |
+|---|---|---|
+| 56 × 56, 64 → 256, 1 × 1 conv를 thread 2, tile 1 × 56으로 | 10.37 | +0.39 |
+| 56 × 56, 64 → 64, 1 × 1 conv를 thread 2, tile 14 × 28로 | 10.01 | +0.03 |
+| 나머지 8개 중 도움이 된 7개 (conv0 포함, `EVTA_SCHED`로) | 9.86 | −0.12 |
+| 10개 모두 | 10.22 | +0.24 |
+
+**원인은 run의 명령 수다.** 같은 모양(56 × 56, 64 → 256, 1 × 1)의 값만 바꿔 잰 것이다.
+
+| thread, tile | run의 명령 수 | fetch가 run을 다 읽는 시간<br>us | 한 장<br>ms |
+|---|---|---|---|
+| 2, 7 × 28 | 540 | 8 | 9.84 |
+| 2, 2 × 56 | 600 | 9 | 9.85 |
+| 1, 1 × 56 | 627 | 9 | 9.84 |
+| 2, 14 × 28 | | | 9.92 |
+| 2, 7 × 56 | | | 9.97 |
+| 2, 4 × 28 (예전 값) | 936 | 304 | 9.98 |
+| 2, 1 × 56 (conv 하나로는 가장 빠름) | 1,188 | 715 | 10.37 |
+| 2, 2 × 28 | 1,860 | 814 | 10.47 |
+
+- fetch(명령을 읽어 load / compute / store에 나눠 주는 블록)가 채우는 명령 queue는 각각 512칸이다(`vivado.tcl`). run의 명령이 적으면 run 전체가 곧바로 queue에 들어가고 CPU가 다음 run을 바로 넘긴다. 많으면 queue가 차서 fetch가 막히고, 그 단계가 명령을 실행해 자리를 비울 때까지 다음 run을 받지 못한다.
+- **손해는 run 하나 뒤에서만 생긴다.** 이 모양의 conv 4개 중 layer1.0의 conv3 뒤다. 그 다음 run은 downsample conv이고, 입력이 max pool의 출력이라 conv3을 기다리지 않고 시작할 수 있는 자리다. 나머지 3개는 다음 run이 자기 출력을 읽어야 해서, 늦게 넘겨도 합이 같다.
+- run을 잇지 않으면(`EVTA_CHAIN=0`) 차이가 없다: 예전 값 10.619, tile 1 × 56이 10.605 ms.
+- tile이 클수록 좋은 것은 아니다. 14 × 28과 7 × 56은 7 × 28보다 느리다. tile이 크면 명령 수는 줄지만 run 안에서 tile끼리 겹치는 횟수도 준다.
+- 늦게 받은 만큼 다음 run의 load가 지금 run의 계산과 겹치지 못한다는 부분은 추론이다. 잰 것은 명령 수와 시간의 대응까지이고, 세 queue 중 어느 것이 차는지는 재지 않았다.
+
+### 6.6 넣은 값과 얻은 것
+
+`include/Backends/VTA/VTASchedules.h`의 모양 8개를 바꾸고 bundle과 실행 파일을 다시 만들었다. 먼저 7개를 넣었고, conv0은 vtalib을 고친 뒤 넣었다(§6.7).
+
+| 모양 (입력 H, W, 채널 → 출력 채널, kernel, stride) | 예전 값<br>thread, tile | 새 값<br>thread, tile | 고른 근거 |
+|---|---|---|---|
+| 115, 112, 48 → 64, 4 × 1, 1<br>(conv0, 입력을 묶은 모양) | 1, 28 × 28 | 2, 28 × 28 | conv별 시간, 한 장으로 확인 (§6.7) |
+| 56, 56, 64 → 256, 1 × 1, 1 | 2, 4 × 28 | 2, 7 × 28 | 한 장 시간(§6.5) |
+| 56, 56, 256 → 64, 1 × 1, 1 | 2, 8 × 56 | 2, 28 × 28 | conv별 시간, 한 장으로 확인 |
+| 56, 56, 256 → 128, 1 × 1, 1 | 2, 14 × 14 | 2, 28 × 14 | 〃 |
+| 28, 28, 512 → 128, 1 × 1, 1 | 2, 28 × 7 | 2, 28 × 14 | 〃 |
+| 28, 28, 128 → 128, 3 × 3, 1 | 2, 28 × 28 | 2, 7 × 14 | 〃 |
+| 14, 14, 256 → 256, 3 × 3, 1 | 2, 14 × 14 | 2, 7 × 14 | 〃 |
+| 14, 14, 1024 → 2048, 1 × 1, 2 | 2, 7 × 7 | 1, 7 × 7 | 〃 |
+
+같은 표를 여러 모델이 함께 쓰므로, 이 모양이 든 모델 일곱을 모두 다시 만들어 앞 단계의 실행 파일과 번갈아 두 번씩 쟀다(25장).
+
+| 모델 (Dir) | 바뀐 conv 수 | 예전<br>ms | 모양 7개<br>ms | + conv0<br>ms | 변화<br>% |
+|---|---|---|---|---|---|
+| ResNet50 torchvision (`Resnet50TvTest`) | 20 | 9.98 | 9.75 | **9.69** | −2.9 |
+| Resnet50 Caffe2 (`Resnet50Test`) | 20 | 9.935 | 9.715 | **9.651** | −2.9 |
+| Resnet18 (`Resnet18Test`) | 7 | 4.094 | 4.060 | **3.989** | −2.6 |
+| ResNet101 TF (`TfResnet101Test`) | 34 | 18.61 | 18.44 | **18.44** | −0.9 |
+| ResNet152 TF (`TfResnet152Test`) | 55 | 26.28 | 26.04 | **26.02** | −1.0 |
+| ResNet101 torchvision (`TvResnet101Test`) | 37 | 17.65 | 17.32 | **17.26** | −2.2 |
+| ResNet152 torchvision (`TvResnet152Test`) | 58 | 25.46 | 24.99 | **24.95** | −2.0 |
+
+- 하드웨어 자원은 그대로다(LUT 47,731, BRAM36 225.5, DSP 593). Resnet50Tv는 103.2 fps, 844 GOPS다.
+- **30장으로 재면**(다른 문서의 표가 쓰는 횟수) Resnet50Tv 9.67 ms(103.4 fps, 846 GOPS, DPU S의 129 %), TF ResNet101 18.40 ms, TF ResNet152 25.99 ms, Resnet18 3.98 ms다.
+- **TF ResNet101 / 152는 conv0에서 얻은 것이 없다.** 이 두 모델은 conv0 뒤의 max pool을 conv와 한 호출로 하지 않는다(bundle이 `convolution_wo_tr`을 부른다).
+- **결과는 같다.** weight 파일은 모든 모델에서 예전과 md5가 같고, bundle `.cpp`에서 바뀐 것은 conv 호출의 thread / tile 인자뿐이다. top-1과 그 확률값도 같다. 그러니 정확도는 그대로다. conv 출력 dump의 byte 비교는 Resnet50Tv에서 했다(모양 7개: 5,300개 중 다른 것 0, conv0: 424개 중 다른 것 0).
+- 보드에 앞 단계의 실행 파일을 남겼다. 이름 끝 `S0`이 예전 값, `S1`이 모양 7개까지다(예: `vtaTvResnet50Bundle_pcsysS0`).
+
+### 6.7 conv0: 환경 변수로는 빠르고 bundle에 넣으면 느렸던 까닭
+
+탐색이 conv0에 고른 thread 2, 28 × 28은 `EVTA_SCHED`로 주면 0.06 ms 빨랐는데(9.75 → 9.69 ms), 같은 값을 `VTASchedules.h`에 넣어 bundle을 만들면 11.12 ms로 느려졌다. vtalib의 `convolution_wo_tr_pool`(conv0과 뒤의 max pool을 한 호출로 하는 함수)에 원인이 둘 있었다.
+
+- **들어가는지 따지는 식이 옛 식이었다.** 이 함수는 tile과 pool 결과가 thread 하나의 acc 구획에 들어가는지 보고, 안 들어가면 conv와 max pool을 따로 돌린다. 지금 판은 max pool을 STORE가 하므로(`_sp`) pool 결과가 acc에 들어가지 않는데, 식은 그것까지 셌다. thread 2, 28 × 28은 842칸이 필요한데 1,038칸으로 세어 thread당 1,024칸에 안 들어간다고 봤다.
+- **환경 변수는 그 판단 뒤에 적용됐다.** 판단은 bundle에 적힌 값으로 하고, `EVTA_SCHED`는 그 뒤 안쪽 함수에서 값을 바꿨다.
+
+| 경우 | 판단 | 실제로 돈 것 | 한 장<br>ms |
+|---|---|---|---|
+| bundle 1, 28 × 28 + `EVTA_SCHED` 2, 28 × 28 | 통과 (bundle 값으로 판단) | conv + pool 한 호출, thread 2 | 9.69 |
+| bundle 2, 28 × 28 | 실패 | conv와 max pool을 따로 (명령 1,150개짜리 pool run이 더 생김) | 11.12 |
+| bundle 2, 28 × 28 + `EVTA_SCHED` 1, 28 × 28 | 실패 (bundle 값으로 판단) | 위와 같음 | 11.11 |
+
+고친 것은 둘이다(`vtalib-zcu102-systolic/lib/Bundle/VTABundle.cpp` `convolution_wo_tr_pool`).
+
+- `EVTA_SCHED`를 판단 앞에서 적용한다.
+- pool을 STORE가 하는 판이면 pool 결과 칸을 세지 않는다.
+
+고친 뒤에는 어느 쪽으로 주어도 같다(25장, 번갈아 두 번).
+
+| 실행 파일 | 환경 변수 | 한 장<br>ms |
+|---|---|---|
+| bundle 1, 28 × 28, 고치기 전 vtalib | 없음 | 9.753 / 9.752 |
+| 〃 | conv0 2, 28 × 28 | 9.690 / 9.690 |
+| bundle 2, 28 × 28, 고친 vtalib | 없음 | 9.696 / 9.692 |
+| 〃 | conv0 1, 28 × 28 | 9.749 / 9.749 |
+
+- **조건이 있다.** conv0 thread 2는 2026-12-26 이후의 vtalib-systolic과, pool을 STORE가 하는 bitstream(이름에 `_sp`)이 있어야 한 호출로 돈다. 그 전의 vtalib이나 `_sp`가 없는 bitstream에서는 conv와 pool이 따로 돌아 결과는 같고 느리다(Resnet50Tv 11.12 ms).
+
+### 6.8 하지 않은 것
+
+- **한 장 시간으로 하는 탐색.** 한 장 시간으로 고른 것은 모양 하나뿐이다. 나머지 모양에서 같은 종류의 이득이 더 있는지는 재지 않았다.
+- **다른 모델에서의 탐색.** 다른 여섯 모델은 ResNet50에서 고른 값을 받았을 뿐이고, 자기 모양(예: ResNet101의 14 × 14 반복 블록)을 다시 찾지는 않았다.
+- **가장 빠른 판 `_st03j`에서의 값.** 새 schedule로는 재지 않았다.
+- ImageNet 평가용 실행 파일(`*Eval_pcsys*`), `_pcsysWC` 사본, SAVTA 4개용 bundle은 예전 값 그대로다.
+
+### 6.9 명령
+
+```bash
+# PC, vtabundles_xcmpl/: 후보 목록
+./sched_search.py cands hw/Resnet50TvTest/resnet50.cpp > TvR50_st.json       # 보드로 복사
+# 보드, vtabundles_xcmpl/: 후보마다 한 번씩 실행 (conv별 시간은 _pcsystimed 실행 파일의 timing.csv)
+sudo sh -c "env EVTA_ASYNC=0 EVTA_CHAIN=0 SCHED_SUFFIX=_pcsystimed \
+  ./sched_search.py run TvR50_st.json <결과 dir> Resnet50TvTest"
+./sched_search.py pick  TvR50_st.json <결과 dir>      # 모양마다 가장 빠른 후보
+./sched_search.py final TvR50_st.json <결과 dir>      # 그것을 EVTA_SCHED 값으로
+# 보드: 고른 값을 실제 실행(기본 모드)에 넣어 한 장 시간. 값 하나씩, 그리고 모두
+sudo sh -c "hw/script/run_prof.sh -s _pcsys -n 25 Resnet50TvTest"
+sudo sh -c 'env EVTA_SCHED="56,56,64,256,1,1:2,7,28" hw/script/run_prof.sh -s _pcsys -n 25 Resnet50TvTest'
+#   EVTA_SCHED=<H>,<W>,<C>,<출력 채널>,<kernel>,<stride>:<thread>,<tile 높이>,<tile 너비>[;...]
+# 보드: run마다 명령 수와 다음 run이 시작하기까지의 시간 (EVTA_TRACE가 든 실행 파일 _pcsystr)
+sudo sh -c "env EVTA_TRACE=/tmp/tr hw/script/run_prof.sh -s _pcsystr -n 25 Resnet50TvTest"
+./trace_runs.py /tmp/tr
+# 보드: conv 출력 byte 비교 (dir를 먼저 만든다. 끝나면 지운다)
+sudo mkdir -p /tmp/dA /tmp/dB
+sudo sh -c "env EVTA_DUMP_CONV=/tmp/dA hw/script/run_prof.sh -s _pcsystimed -n 2 Resnet50TvTest"
+sudo sh -c 'env EVTA_DUMP_CONV=/tmp/dB EVTA_SCHED="<값>" hw/script/run_prof.sh -s _pcsystimed -n 2 Resnet50TvTest'
+for f in /tmp/dA/*; do cmp -s $f /tmp/dB/$(basename $f) || echo differ $f; done; sudo rm -rf /tmp/dA /tmp/dB
+
+# PC, nestc-build 안: VTASchedules.h를 고친 뒤 compiler, bundle, 실행 파일
+cd Debug2_remote && make -j16 model-compiler && cd ../vtabundles_xcmpl
+B=$PWD/../Debug2_remote/vta/bundles
+ONNX=$B/Resnet50TvTest/resnet50_ada.onnx ./gen_calib_bundle.sh Resnet50TvTest \
+    ../vta/bundles/Resnet50TvTest/calib/resnet50_tv_calib_n200_b2048.yaml.gz
+ONNX=$B/Resnet18Test/ada/mxnet_exported_resnet18.onnx ./gen_calib_bundle.sh Resnet18Test \
+    $B/Resnet18Test/mxnet_exported_resnet18_calib_n200_b2048.yaml
+./gen_calib_bundle.sh Resnet50Test $B/Resnet50Test/resnet50_calib_n200.yaml
+for d in TfResnet101Test TfResnet152Test; do
+  ONNX=$B/$d/resnet50_ada.onnx OUT=$B/$d ./gen_calib_bundle.sh Resnet50TvTest $B/$d/resnet50_tv_calib_n.yaml; done
+for d in TvResnet101Test TvResnet152Test; do     # NORC=1: 이 둘은 -vta-res-round-comp 없이 만든 bundle이다
+  NORC=1 OUT=$B/$d ./gen_calib_bundle.sh Resnet50TvTest $B/$d/resnet50_tv_calib_n.yaml; done
+./collect_hw_bundles.py Resnet50TvTest Resnet18Test Resnet50Test TfResnet101Test TfResnet152Test TvResnet101Test TvResnet152Test
+(cd build_pcsys && make -j16 vtaTvResnet50Bundle vtaMxnetResnet18Bundle vtaCaffe2Resnet50Bundle)
+(cd build_pcsysQ8 && make -j16 vtaTfResnet101Bundle vtaTfResnet152Bundle vtaTvResnet101Bundle vtaTvResnet152Bundle)
+# hw/<Dir>/의 실행 파일과 .cpp를 보드의 같은 자리로 scp
+
+# PC: 그림 (SVG, 그리고 PNG 사본)
+python3 docs/figs/src/make_evta_runtime_figs.py 14
+google-chrome --headless --disable-gpu --hide-scrollbars --window-size=1200,850 \
+  --screenshot=docs/figs/savta_14_sched_search.png docs/figs/savta_14_sched_search.svg
+```
+
+## 7. C++ 코드를 HLS로 변환한 블록을 모두 직접 쓴 RTL (Verilog)로: 블록마다 얻은 것이 다르다
+
+SAVTA의 블록은 처음에 모두 C++ 코드를 HLS(고수준 합성 도구)를 이용해 RTL로 변환한 것이었다. 막히는 블록부터 하나씩 직접 쓴 RTL (Verilog)로 바꿨고, 지금은 HLS로 만드는 블록이 없다.
+
+![C++ 코드를 HLS로 변환한 블록을 모두 직접 쓴 RTL (Verilog)로: 블록마다 얻은 것이 다르다](figs/savta_15_hls_to_rtl.svg)
+
+### 7.1 블록과 바꾼 차례 (그림 위)
+
+| 블록 | 하는 일 | 지금의 RTL | 카드 |
+|---|---|---|---|
+| fetch | 명령을 DRAM에서 읽어 load / compute / store의 queue로 나눠 준다 | `rtl/fetch_rtl.v` | ④ |
+| load | DRAM의 입력과 weight를 SAVTA 안의 buffer로 읽는다 | `rtl/load_dma.v` | ② |
+| GEMM | 입력과 weight를 곱하고 더한다 | `gemm_sa` (systolic 배열) | ① |
+| compute | 명령을 해석해 GEMM에 일을 시키고, ALU 명령을 처리한다 | `rtl/compute_rtl.v`, `alu_lane.v` | ③ |
+| store | buffer의 결과를 DRAM에 쓴다 | `rtl/store_dma.v` | ② |
+
+- 바꾼 차례는 ① GEMM, ② load / store, ③ compute, ④ fetch다. 그때그때 가장 막히던 블록이다.
+- GEMM과 compute는 같은 단계다. 그림에서는 일의 차례대로 나란히 그렸다.
+
+### 7.2 블록마다 얻은 것 (그림의 카드)
+
+| 블록 | HLS에서 걸린 것 | RTL에서 한 것 | 얻은 것 | 종류 |
+|---|---|---|---|---|
+| ① GEMM | 입력 하나가 곱셈기 256개로 퍼지고,<br>16개를 더하는 트리가 한 clock 안에 있다 | weight는 칸에 두고<br>입력을 옆 칸으로 흘린다 | 380 → 400 MHz.<br>뒤에 GEMM만 따로 580 MHz | 클럭 |
+| ② load / store | 요청 하나가 끝난 뒤에야<br>다음 요청을 낸다 | 요청을 미리 내고,<br>HP 포트 둘로 나눈다 | 256 B 쓰기 하나<br>116 → 17.4 clock | 전송 시간 |
+| ③ compute | loop마다 16 lane ALU 경로를<br>한 벌씩, 두 벌 만든다 | 한 벌을 두 종류의 명령이<br>같이 쓴다 | LUT 59,354 → 48,473 | 자원 |
+| ④ fetch | 작은 일에 LUT 1,782개 | 작은 상태 기계 | LUT 1,782 → 375.<br>전체 47,731 | 자원 |
+
+- **① GEMM.** 400 MHz에서 timing을 못 맞추던 경로 상위 200개 가운데 169개가 GEMM 배열 안이었다. systolic 배열은 배선이 이웃 칸까지만 가서 이 경로들이 없어진다(§3, [evta_systolic.md](evta_systolic.md) §8). 380 MHz는 HLS GEMM으로 보드에서 돌던 가장 높은 클럭이다.
+- **② load / store.** 116 clock은 HLS 쪽의 추정이고 17.4 clock은 RTL의 시뮬레이션 값이다([evta_dma.md](evta_dma.md) §3, §5). 그때의 판에서 Resnet50Tv 58.71 → 54.22 ms, VGG16 6.66 → 4.98 ms였다(§4).
+- **③ compute.** 같은 프로그램을 돌리는 clock 수도 2.5 – 3.5 % 적다(시뮬레이션). 명령 하나의 앞뒤 처리가 짧아서다. BRAM36은 243 → 229.5, DSP는 605 → 593이다([evta_resource_shrink.md](evta_resource_shrink.md) §10).
+- **④ fetch.** 전체 LUT 47,731개는 DPU B4096(53,540)의 89 %다([evta_resource_shrink.md](evta_resource_shrink.md) §11).
+
+### 7.3 읽을 때 주의할 점
+
+- **값을 더하면 안 된다.** 네 카드의 값은 서로 다른 때, 서로 다른 판에서 잰 것이고 종류도 다르다(클럭, clock 수, LUT).
+- **시간을 줄인 것은 주로 ①과 ②다.** ③과 ④를 바꾼 판은 같은 클럭에서 15개 모델이 0.2 – 2.1 % 짧을 뿐이고(Resnet50Tv 10.05 → 9.97 ms), 얻은 것은 대부분 자원이다.
+- **HLS가 나빴다는 뜻이 아니다.** HLS로 빨리 만들어 돌려 본 덕에 어느 블록이 막히는지 알 수 있었다. RTL로 바꾼 뒤에는 clock 하나와 LUT 하나까지 우리가 정한다.
+- bitstream을 만들 때 HLS 단계를 건너뛴다(`make bin`에 `CRTL=1 FRTL=1 DMA=2`).
+
+### 7.4 명령
+
+```bash
+# PC: 그림 (SVG, 그리고 PNG 사본)
+python3 docs/figs/src/make_evta_runtime_figs.py 15
+google-chrome --headless --disable-gpu --hide-scrollbars --window-size=1200,842 \
+  --screenshot=docs/figs/savta_15_hls_to_rtl.png docs/figs/savta_15_hls_to_rtl.svg
 ```

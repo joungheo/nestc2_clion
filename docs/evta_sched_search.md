@@ -123,3 +123,11 @@ python3 sched_search.py pick MbTf_m4.json /home/xilinx/JO/sched/MbTf_m4
 - 탐색: `SCHED_SET=hw_multievtax4 SCHED_EXE=multivtaTvResnet50Bundle SCHED_SUFFIX=_pcsystimed`, 23개 모양, 46번(copy당 10장, copy들이 각자 돎). conv 문장 합 47.98 → 46.95 ms.
 - conv0 pack의 1,16,28은 실행 때는 0.6 % 빨랐지만 입력 tile이 1024 entry를 넘어 컴파일러가 pack을 쓰지 않는다(`getConv0Pack`). 같은 빠르기의 1,8,28을 넣었다.
 - 처리량과 dump는 [resnet50_optimization.md](resnet50_optimization.md) §6.3.
+
+## 7. 기본 판 `_cr_fr`에서 Resnet50Tv (2026-12-25 ~ 26)
+
+- single 목록을 지금의 기본 bitstream에서 다시 찾아 모양 8개를 바꿨다. Resnet50Tv 9.98 → 9.69 ms(25장), 같은 목록을 쓰는 여섯 모델도 0.9 – 2.9 % 빨라졌다.
+- conv별 시간은 `EVTA_ASYNC=0 EVTA_CHAIN=0`으로 재야 한다(기본 동작에서는 run이 겹쳐 conv별 시간이 나오지 않는다).
+- **conv 하나만 재서 고른 값을 그대로 넣으면 안 된다.** 모두 넣으면 10.22 ms로 느려졌다. run의 명령 수가 명령 queue(512칸)를 넘으면 다음 run을 넘겨주는 것이 늦어진다. 고른 값마다 실제 한 장 시간으로 확인한다. run별 명령 수는 `trace_runs.py`로 본다.
+- conv0의 thread 2는 vtalib `convolution_wo_tr_pool`의 판단식을 고친 뒤 넣었다(2026-12-26 이후의 vtalib-systolic과 `_sp` bitstream이 필요).
+- 값, 표, 명령은 [savta_performance_analysis.md](savta_performance_analysis.md) §6.

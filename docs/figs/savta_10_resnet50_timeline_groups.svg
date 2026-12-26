@@ -13,7 +13,7 @@
 <rect x="0.0" y="0.0" width="1200.0" height="884.0" rx="0" fill="#ffffff" stroke="none" stroke-width="1.2"/>
 <text x="24.0" y="38.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="22" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">ResNet50 한 장의 시간 선 (묶음별 합): compute 위에 load와 store가 겹친다 (SAVTA 기본판)</text>
 <text x="84.0" y="128.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15" text-anchor="end" font-weight="bold" fill="#222222" xml:space="preserve">전체</text>
-<text x="84.0" y="143.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="end" font-weight="bold" fill="#111111" xml:space="preserve">9.98 ms</text>
+<text x="84.0" y="143.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="end" font-weight="bold" fill="#111111" xml:space="preserve">9.69 ms</text>
 <text x="84.0" y="178.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15" text-anchor="end" font-weight="bold" fill="#222222" xml:space="preserve">CPU</text>
 <text x="84.0" y="193.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="end" font-weight="normal" fill="#666666" xml:space="preserve">기다림</text>
 <rect x="96.0" y="162.0" width="1076.0" height="34.0" rx="3" fill="#f4f5f7" stroke="none" stroke-width="0"/>
@@ -26,168 +26,167 @@
 <rect x="96.0" y="326.0" width="1076.0" height="34.0" rx="3" fill="#f4f5f7" stroke="none" stroke-width="0"/>
 <text x="84.0" y="397.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15" text-anchor="end" font-weight="bold" fill="#222222" xml:space="preserve">store</text>
 <rect x="96.0" y="376.0" width="1076.0" height="34.0" rx="3" fill="#f4f5f7" stroke="none" stroke-width="0"/>
-<text x="178.0" y="184.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">합 0.19 ms (잰 값)</text>
-<text x="178.0" y="234.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">합 0.54 ms (뺀 값)</text>
-<rect x="96.0" y="112.0" width="8.4" height="34.0" rx="0" fill="#8e6bb0" fill-opacity="0.6" stroke="none" stroke-width="0"/>
-<rect x="96.0" y="162.0" width="8.4" height="34.0" rx="0" fill="#8e6bb0" stroke="none" stroke-width="0"/>
-<rect x="104.4" y="112.0" width="1.1" height="34.0" rx="0" fill="#c0504d" fill-opacity="0.6" stroke="none" stroke-width="0"/>
-<rect x="104.4" y="212.0" width="1.1" height="34.0" rx="0" fill="#c0504d" stroke="none" stroke-width="0"/>
-<rect x="106.1" y="112.0" width="54.4" height="34.0" rx="2" fill="#c9ced6" stroke="none" stroke-width="0"/>
-<rect x="106.1" y="276.0" width="17.1" height="34.0" rx="2" fill="#0072B2" stroke="none" stroke-width="0"/>
-<rect x="110.8" y="326.0" width="44.9" height="34.0" rx="2" fill="#009E73" stroke="none" stroke-width="0"/>
-<rect x="144.3" y="376.0" width="16.2" height="34.0" rx="2" fill="#E69F00" stroke="none" stroke-width="0"/>
-<rect x="160.4" y="376.0" width="1.0" height="34.0" rx="0" fill="#9a5b00" stroke="none" stroke-width="0"/>
-<text x="133.3" y="134.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">0.52</text>
-<text x="133.3" y="348.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#ffffff" xml:space="preserve">0.43</text>
-<line x1="98.0" y1="100.0" x2="159.0" y2="100.0" stroke="#555555" stroke-width="1.4"/>
+<text x="178.0" y="184.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">합 0.16 ms (잰 값)</text>
+<text x="178.0" y="234.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">합 0.41 ms (뺀 값)</text>
+<rect x="96.0" y="112.0" width="10.0" height="34.0" rx="0" fill="#8e6bb0" fill-opacity="0.6" stroke="none" stroke-width="0"/>
+<rect x="96.0" y="162.0" width="10.0" height="34.0" rx="0" fill="#8e6bb0" stroke="none" stroke-width="0"/>
+<rect x="106.0" y="112.0" width="0.8" height="34.0" rx="0" fill="#c0504d" fill-opacity="0.6" stroke="none" stroke-width="0"/>
+<rect x="106.0" y="212.0" width="0.8" height="34.0" rx="0" fill="#c0504d" stroke="none" stroke-width="0"/>
+<rect x="107.4" y="112.0" width="47.0" height="34.0" rx="2" fill="#c9ced6" stroke="none" stroke-width="0"/>
+<rect x="107.4" y="276.0" width="18.1" height="34.0" rx="2" fill="#0072B2" stroke="none" stroke-width="0"/>
+<rect x="107.4" y="326.0" width="47.0" height="34.0" rx="2" fill="#009E73" stroke="none" stroke-width="0"/>
+<rect x="137.5" y="376.0" width="17.0" height="34.0" rx="2" fill="#E69F00" stroke="none" stroke-width="0"/>
+<rect x="154.4" y="376.0" width="1.0" height="34.0" rx="0" fill="#9a5b00" stroke="none" stroke-width="0"/>
+<text x="130.9" y="134.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">0.44</text>
+<text x="130.9" y="348.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#ffffff" xml:space="preserve">0.43</text>
+<line x1="98.0" y1="100.0" x2="153.0" y2="100.0" stroke="#555555" stroke-width="1.4"/>
 <line x1="98.0" y1="96.0" x2="98.0" y2="104.0" stroke="#555555" stroke-width="1.4"/>
-<line x1="159.0" y1="96.0" x2="159.0" y2="104.0" stroke="#555555" stroke-width="1.4"/>
-<text x="128.5" y="92.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#333333" xml:space="preserve">conv0</text>
-<rect x="161.0" y="112.0" width="2.2" height="34.0" rx="0" fill="#8e6bb0" fill-opacity="0.6" stroke="none" stroke-width="0"/>
-<rect x="161.0" y="162.0" width="2.2" height="34.0" rx="0" fill="#8e6bb0" stroke="none" stroke-width="0"/>
-<rect x="163.3" y="112.0" width="10.6" height="34.0" rx="0" fill="#c0504d" fill-opacity="0.6" stroke="none" stroke-width="0"/>
-<rect x="163.3" y="212.0" width="10.6" height="34.0" rx="0" fill="#c0504d" stroke="none" stroke-width="0"/>
-<rect x="174.5" y="112.0" width="170.6" height="34.0" rx="2" fill="#dfe2e7" stroke="none" stroke-width="0"/>
-<rect x="174.5" y="276.0" width="57.6" height="34.0" rx="2" fill="#0072B2" stroke="none" stroke-width="0"/>
-<rect x="197.4" y="326.0" width="124.6" height="34.0" rx="2" fill="#009E73" stroke="none" stroke-width="0"/>
-<rect x="267.5" y="376.0" width="77.5" height="34.0" rx="2" fill="#E69F00" stroke="none" stroke-width="0"/>
-<rect x="345.0" y="376.0" width="4.4" height="34.0" rx="0" fill="#9a5b00" stroke="none" stroke-width="0"/>
-<text x="259.7" y="134.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">1.63</text>
-<text x="203.2" y="298.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#ffffff" xml:space="preserve">0.55</text>
-<text x="259.7" y="348.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#ffffff" xml:space="preserve">1.17</text>
-<text x="306.3" y="398.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">0.77</text>
-<line x1="163.0" y1="100.0" x2="343.6" y2="100.0" stroke="#555555" stroke-width="1.4"/>
-<line x1="163.0" y1="96.0" x2="163.0" y2="104.0" stroke="#555555" stroke-width="1.4"/>
-<line x1="343.6" y1="96.0" x2="343.6" y2="104.0" stroke="#555555" stroke-width="1.4"/>
-<text x="253.3" y="92.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#333333" xml:space="preserve">layer1</text>
-<line x1="161.0" y1="108.0" x2="161.0" y2="414.0" stroke="#8a929c" stroke-width="1" stroke-dasharray="3,3"/>
-<rect x="345.6" y="112.0" width="2.9" height="34.0" rx="0" fill="#8e6bb0" fill-opacity="0.6" stroke="none" stroke-width="0"/>
-<rect x="345.6" y="162.0" width="2.9" height="34.0" rx="0" fill="#8e6bb0" stroke="none" stroke-width="0"/>
-<rect x="348.5" y="112.0" width="13.7" height="34.0" rx="0" fill="#c0504d" fill-opacity="0.6" stroke="none" stroke-width="0"/>
-<rect x="348.5" y="212.0" width="13.7" height="34.0" rx="0" fill="#c0504d" stroke="none" stroke-width="0"/>
-<rect x="362.9" y="112.0" width="204.2" height="34.0" rx="2" fill="#c9ced6" stroke="none" stroke-width="0"/>
-<rect x="362.9" y="276.0" width="85.1" height="34.0" rx="2" fill="#0072B2" stroke="none" stroke-width="0"/>
-<rect x="370.9" y="326.0" width="188.1" height="34.0" rx="2" fill="#009E73" stroke="none" stroke-width="0"/>
-<rect x="518.7" y="376.0" width="48.4" height="34.0" rx="2" fill="#E69F00" stroke="none" stroke-width="0"/>
-<rect x="567.1" y="376.0" width="5.7" height="34.0" rx="0" fill="#9a5b00" stroke="none" stroke-width="0"/>
-<text x="465.0" y="134.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">1.96</text>
-<text x="405.4" y="298.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#ffffff" xml:space="preserve">0.80</text>
-<text x="465.0" y="348.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#ffffff" xml:space="preserve">1.76</text>
-<text x="542.9" y="398.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">0.51</text>
-<line x1="347.6" y1="100.0" x2="565.7" y2="100.0" stroke="#555555" stroke-width="1.4"/>
-<line x1="347.6" y1="96.0" x2="347.6" y2="104.0" stroke="#555555" stroke-width="1.4"/>
-<line x1="565.7" y1="96.0" x2="565.7" y2="104.0" stroke="#555555" stroke-width="1.4"/>
-<text x="456.7" y="92.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#333333" xml:space="preserve">layer2</text>
-<line x1="345.6" y1="108.0" x2="345.6" y2="414.0" stroke="#8a929c" stroke-width="1" stroke-dasharray="3,3"/>
-<rect x="567.7" y="112.0" width="4.2" height="34.0" rx="0" fill="#8e6bb0" fill-opacity="0.6" stroke="none" stroke-width="0"/>
-<rect x="567.7" y="162.0" width="4.2" height="34.0" rx="0" fill="#8e6bb0" stroke="none" stroke-width="0"/>
-<rect x="572.0" y="112.0" width="20.1" height="34.0" rx="0" fill="#c0504d" fill-opacity="0.6" stroke="none" stroke-width="0"/>
-<rect x="572.0" y="212.0" width="20.1" height="34.0" rx="0" fill="#c0504d" stroke="none" stroke-width="0"/>
-<rect x="592.7" y="112.0" width="305.0" height="34.0" rx="2" fill="#dfe2e7" stroke="none" stroke-width="0"/>
-<rect x="592.7" y="276.0" width="143.1" height="34.0" rx="2" fill="#0072B2" stroke="none" stroke-width="0"/>
-<rect x="610.1" y="326.0" width="270.2" height="34.0" rx="2" fill="#009E73" stroke="none" stroke-width="0"/>
-<rect x="861.0" y="376.0" width="36.7" height="34.0" rx="2" fill="#E69F00" stroke="none" stroke-width="0"/>
-<rect x="897.7" y="376.0" width="8.3" height="34.0" rx="0" fill="#9a5b00" stroke="none" stroke-width="0"/>
-<text x="745.2" y="134.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">2.92</text>
-<text x="664.2" y="298.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#ffffff" xml:space="preserve">1.34</text>
-<text x="745.2" y="348.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#ffffff" xml:space="preserve">2.52</text>
-<text x="879.3" y="398.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">0.43</text>
-<line x1="569.7" y1="100.0" x2="896.3" y2="100.0" stroke="#555555" stroke-width="1.4"/>
-<line x1="569.7" y1="96.0" x2="569.7" y2="104.0" stroke="#555555" stroke-width="1.4"/>
-<line x1="896.3" y1="96.0" x2="896.3" y2="104.0" stroke="#555555" stroke-width="1.4"/>
-<text x="733.0" y="92.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#333333" xml:space="preserve">layer3</text>
-<line x1="567.7" y1="108.0" x2="567.7" y2="414.0" stroke="#8a929c" stroke-width="1" stroke-dasharray="3,3"/>
-<rect x="898.3" y="112.0" width="2.2" height="34.0" rx="0" fill="#8e6bb0" fill-opacity="0.6" stroke="none" stroke-width="0"/>
-<rect x="898.3" y="162.0" width="2.2" height="34.0" rx="0" fill="#8e6bb0" stroke="none" stroke-width="0"/>
-<rect x="900.5" y="112.0" width="10.6" height="34.0" rx="0" fill="#c0504d" fill-opacity="0.6" stroke="none" stroke-width="0"/>
-<rect x="900.5" y="212.0" width="10.6" height="34.0" rx="0" fill="#c0504d" stroke="none" stroke-width="0"/>
-<rect x="911.7" y="112.0" width="227.8" height="34.0" rx="2" fill="#c9ced6" stroke="none" stroke-width="0"/>
-<rect x="911.7" y="276.0" width="209.8" height="34.0" rx="2" fill="#0072B2" stroke="none" stroke-width="0"/>
-<rect x="951.3" y="326.0" width="148.7" height="34.0" rx="2" fill="#009E73" stroke="none" stroke-width="0"/>
-<rect x="1107.2" y="376.0" width="32.4" height="34.0" rx="2" fill="#E69F00" stroke="none" stroke-width="0"/>
-<rect x="1139.5" y="376.0" width="4.4" height="34.0" rx="0" fill="#9a5b00" stroke="none" stroke-width="0"/>
-<text x="1025.6" y="134.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">2.17</text>
-<text x="1016.6" y="298.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#ffffff" xml:space="preserve">1.96</text>
-<text x="1025.6" y="348.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#ffffff" xml:space="preserve">1.39</text>
-<text x="1123.3" y="398.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">0.35</text>
-<line x1="900.3" y1="100.0" x2="1138.1" y2="100.0" stroke="#555555" stroke-width="1.4"/>
-<line x1="900.3" y1="96.0" x2="900.3" y2="104.0" stroke="#555555" stroke-width="1.4"/>
-<line x1="1138.1" y1="96.0" x2="1138.1" y2="104.0" stroke="#555555" stroke-width="1.4"/>
-<text x="1019.2" y="92.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#333333" xml:space="preserve">layer4</text>
-<line x1="898.3" y1="108.0" x2="898.3" y2="414.0" stroke="#8a929c" stroke-width="1" stroke-dasharray="3,3"/>
-<rect x="1140.1" y="112.0" width="0.4" height="34.0" rx="0" fill="#8e6bb0" fill-opacity="0.6" stroke="none" stroke-width="0"/>
-<rect x="1140.1" y="162.0" width="0.4" height="34.0" rx="0" fill="#8e6bb0" stroke="none" stroke-width="0"/>
-<rect x="1140.6" y="112.0" width="2.1" height="34.0" rx="0" fill="#c0504d" fill-opacity="0.6" stroke="none" stroke-width="0"/>
-<rect x="1140.6" y="212.0" width="2.1" height="34.0" rx="0" fill="#c0504d" stroke="none" stroke-width="0"/>
-<rect x="1143.3" y="112.0" width="28.1" height="34.0" rx="2" fill="#dfe2e7" stroke="none" stroke-width="0"/>
-<rect x="1143.3" y="276.0" width="23.7" height="34.0" rx="2" fill="#0072B2" stroke="none" stroke-width="0"/>
-<rect x="1150.9" y="326.0" width="12.9" height="34.0" rx="2" fill="#009E73" stroke="none" stroke-width="0"/>
-<rect x="1169.3" y="376.0" width="2.1" height="34.0" rx="2" fill="#E69F00" stroke="none" stroke-width="0"/>
-<rect x="1171.4" y="376.0" width="1.0" height="34.0" rx="0" fill="#9a5b00" stroke="none" stroke-width="0"/>
-<line x1="1142.1" y1="100.0" x2="1170.0" y2="100.0" stroke="#555555" stroke-width="1.4"/>
-<line x1="1142.1" y1="96.0" x2="1142.1" y2="104.0" stroke="#555555" stroke-width="1.4"/>
-<line x1="1170.0" y1="96.0" x2="1170.0" y2="104.0" stroke="#555555" stroke-width="1.4"/>
-<text x="1156.1" y="92.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#333333" xml:space="preserve">fc</text>
-<line x1="1140.1" y1="108.0" x2="1140.1" y2="414.0" stroke="#8a929c" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="153.0" y1="96.0" x2="153.0" y2="104.0" stroke="#555555" stroke-width="1.4"/>
+<text x="125.5" y="92.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#333333" xml:space="preserve">conv0</text>
+<rect x="155.0" y="112.0" width="1.4" height="34.0" rx="0" fill="#8e6bb0" fill-opacity="0.6" stroke="none" stroke-width="0"/>
+<rect x="155.0" y="162.0" width="1.4" height="34.0" rx="0" fill="#8e6bb0" stroke="none" stroke-width="0"/>
+<rect x="156.5" y="112.0" width="8.4" height="34.0" rx="0" fill="#c0504d" fill-opacity="0.6" stroke="none" stroke-width="0"/>
+<rect x="156.5" y="212.0" width="8.4" height="34.0" rx="0" fill="#c0504d" stroke="none" stroke-width="0"/>
+<rect x="165.4" y="112.0" width="174.7" height="34.0" rx="2" fill="#dfe2e7" stroke="none" stroke-width="0"/>
+<rect x="165.4" y="276.0" width="58.1" height="34.0" rx="2" fill="#0072B2" stroke="none" stroke-width="0"/>
+<rect x="189.1" y="326.0" width="127.3" height="34.0" rx="2" fill="#009E73" stroke="none" stroke-width="0"/>
+<rect x="261.7" y="376.0" width="78.4" height="34.0" rx="2" fill="#E69F00" stroke="none" stroke-width="0"/>
+<rect x="340.1" y="376.0" width="3.7" height="34.0" rx="0" fill="#9a5b00" stroke="none" stroke-width="0"/>
+<text x="252.8" y="134.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">1.62</text>
+<text x="194.5" y="298.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#ffffff" xml:space="preserve">0.53</text>
+<text x="252.8" y="348.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#ffffff" xml:space="preserve">1.16</text>
+<text x="300.9" y="398.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">0.75</text>
+<line x1="157.0" y1="100.0" x2="338.7" y2="100.0" stroke="#555555" stroke-width="1.4"/>
+<line x1="157.0" y1="96.0" x2="157.0" y2="104.0" stroke="#555555" stroke-width="1.4"/>
+<line x1="338.7" y1="96.0" x2="338.7" y2="104.0" stroke="#555555" stroke-width="1.4"/>
+<text x="247.9" y="92.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#333333" xml:space="preserve">layer1</text>
+<line x1="155.0" y1="108.0" x2="155.0" y2="414.0" stroke="#8a929c" stroke-width="1" stroke-dasharray="3,3"/>
+<rect x="340.7" y="112.0" width="1.9" height="34.0" rx="0" fill="#8e6bb0" fill-opacity="0.6" stroke="none" stroke-width="0"/>
+<rect x="340.7" y="162.0" width="1.9" height="34.0" rx="0" fill="#8e6bb0" stroke="none" stroke-width="0"/>
+<rect x="342.6" y="112.0" width="10.9" height="34.0" rx="0" fill="#c0504d" fill-opacity="0.6" stroke="none" stroke-width="0"/>
+<rect x="342.6" y="212.0" width="10.9" height="34.0" rx="0" fill="#c0504d" stroke="none" stroke-width="0"/>
+<rect x="354.1" y="112.0" width="207.5" height="34.0" rx="2" fill="#c9ced6" stroke="none" stroke-width="0"/>
+<rect x="354.1" y="276.0" width="114.3" height="34.0" rx="2" fill="#0072B2" stroke="none" stroke-width="0"/>
+<rect x="360.4" y="326.0" width="194.8" height="34.0" rx="2" fill="#009E73" stroke="none" stroke-width="0"/>
+<rect x="509.6" y="376.0" width="52.0" height="34.0" rx="2" fill="#E69F00" stroke="none" stroke-width="0"/>
+<rect x="561.5" y="376.0" width="4.8" height="34.0" rx="0" fill="#9a5b00" stroke="none" stroke-width="0"/>
+<text x="457.8" y="134.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">1.92</text>
+<text x="411.2" y="298.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#ffffff" xml:space="preserve">1.04</text>
+<text x="457.8" y="348.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#ffffff" xml:space="preserve">1.76</text>
+<text x="535.5" y="398.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">0.52</text>
+<line x1="342.7" y1="100.0" x2="560.1" y2="100.0" stroke="#555555" stroke-width="1.4"/>
+<line x1="342.7" y1="96.0" x2="342.7" y2="104.0" stroke="#555555" stroke-width="1.4"/>
+<line x1="560.1" y1="96.0" x2="560.1" y2="104.0" stroke="#555555" stroke-width="1.4"/>
+<text x="451.4" y="92.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#333333" xml:space="preserve">layer2</text>
+<line x1="340.7" y1="108.0" x2="340.7" y2="414.0" stroke="#8a929c" stroke-width="1" stroke-dasharray="3,3"/>
+<rect x="562.1" y="112.0" width="2.7" height="34.0" rx="0" fill="#8e6bb0" fill-opacity="0.6" stroke="none" stroke-width="0"/>
+<rect x="562.1" y="162.0" width="2.7" height="34.0" rx="0" fill="#8e6bb0" stroke="none" stroke-width="0"/>
+<rect x="564.9" y="112.0" width="15.9" height="34.0" rx="0" fill="#c0504d" fill-opacity="0.6" stroke="none" stroke-width="0"/>
+<rect x="564.9" y="212.0" width="15.9" height="34.0" rx="0" fill="#c0504d" stroke="none" stroke-width="0"/>
+<rect x="581.4" y="112.0" width="312.1" height="34.0" rx="2" fill="#dfe2e7" stroke="none" stroke-width="0"/>
+<rect x="581.4" y="276.0" width="177.9" height="34.0" rx="2" fill="#0072B2" stroke="none" stroke-width="0"/>
+<rect x="598.9" y="326.0" width="277.0" height="34.0" rx="2" fill="#009E73" stroke="none" stroke-width="0"/>
+<rect x="855.5" y="376.0" width="38.0" height="34.0" rx="2" fill="#E69F00" stroke="none" stroke-width="0"/>
+<rect x="893.4" y="376.0" width="7.0" height="34.0" rx="0" fill="#9a5b00" stroke="none" stroke-width="0"/>
+<text x="737.4" y="134.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">2.88</text>
+<text x="670.3" y="298.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#ffffff" xml:space="preserve">1.61</text>
+<text x="737.4" y="348.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#ffffff" xml:space="preserve">2.50</text>
+<text x="874.4" y="398.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">0.42</text>
+<line x1="564.1" y1="100.0" x2="892.0" y2="100.0" stroke="#555555" stroke-width="1.4"/>
+<line x1="564.1" y1="96.0" x2="564.1" y2="104.0" stroke="#555555" stroke-width="1.4"/>
+<line x1="892.0" y1="96.0" x2="892.0" y2="104.0" stroke="#555555" stroke-width="1.4"/>
+<text x="728.1" y="92.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#333333" xml:space="preserve">layer3</text>
+<line x1="562.1" y1="108.0" x2="562.1" y2="414.0" stroke="#8a929c" stroke-width="1" stroke-dasharray="3,3"/>
+<rect x="894.0" y="112.0" width="1.4" height="34.0" rx="0" fill="#8e6bb0" fill-opacity="0.6" stroke="none" stroke-width="0"/>
+<rect x="894.0" y="162.0" width="1.4" height="34.0" rx="0" fill="#8e6bb0" stroke="none" stroke-width="0"/>
+<rect x="895.5" y="112.0" width="8.4" height="34.0" rx="0" fill="#c0504d" fill-opacity="0.6" stroke="none" stroke-width="0"/>
+<rect x="895.5" y="212.0" width="8.4" height="34.0" rx="0" fill="#c0504d" stroke="none" stroke-width="0"/>
+<rect x="904.4" y="112.0" width="234.5" height="34.0" rx="2" fill="#c9ced6" stroke="none" stroke-width="0"/>
+<rect x="904.4" y="276.0" width="215.2" height="34.0" rx="2" fill="#0072B2" stroke="none" stroke-width="0"/>
+<rect x="945.6" y="326.0" width="152.3" height="34.0" rx="2" fill="#009E73" stroke="none" stroke-width="0"/>
+<rect x="1108.2" y="376.0" width="30.7" height="34.0" rx="2" fill="#E69F00" stroke="none" stroke-width="0"/>
+<rect x="1138.9" y="376.0" width="3.7" height="34.0" rx="0" fill="#9a5b00" stroke="none" stroke-width="0"/>
+<text x="1021.7" y="134.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">2.16</text>
+<text x="1012.0" y="298.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#ffffff" xml:space="preserve">1.95</text>
+<text x="1021.7" y="348.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#ffffff" xml:space="preserve">1.38</text>
+<line x1="896.0" y1="100.0" x2="1137.5" y2="100.0" stroke="#555555" stroke-width="1.4"/>
+<line x1="896.0" y1="96.0" x2="896.0" y2="104.0" stroke="#555555" stroke-width="1.4"/>
+<line x1="1137.5" y1="96.0" x2="1137.5" y2="104.0" stroke="#555555" stroke-width="1.4"/>
+<text x="1016.8" y="92.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#333333" xml:space="preserve">layer4</text>
+<line x1="894.0" y1="108.0" x2="894.0" y2="414.0" stroke="#8a929c" stroke-width="1" stroke-dasharray="3,3"/>
+<rect x="1139.5" y="112.0" width="0.3" height="34.0" rx="0" fill="#8e6bb0" fill-opacity="0.6" stroke="none" stroke-width="0"/>
+<rect x="1139.5" y="162.0" width="0.3" height="34.0" rx="0" fill="#8e6bb0" stroke="none" stroke-width="0"/>
+<rect x="1139.8" y="112.0" width="1.7" height="34.0" rx="0" fill="#c0504d" fill-opacity="0.6" stroke="none" stroke-width="0"/>
+<rect x="1139.8" y="212.0" width="1.7" height="34.0" rx="0" fill="#c0504d" stroke="none" stroke-width="0"/>
+<rect x="1142.1" y="112.0" width="29.1" height="34.0" rx="2" fill="#dfe2e7" stroke="none" stroke-width="0"/>
+<rect x="1142.1" y="276.0" width="24.5" height="34.0" rx="2" fill="#0072B2" stroke="none" stroke-width="0"/>
+<rect x="1150.0" y="326.0" width="13.3" height="34.0" rx="2" fill="#009E73" stroke="none" stroke-width="0"/>
+<rect x="1168.9" y="376.0" width="2.3" height="34.0" rx="2" fill="#E69F00" stroke="none" stroke-width="0"/>
+<rect x="1171.2" y="376.0" width="1.0" height="34.0" rx="0" fill="#9a5b00" stroke="none" stroke-width="0"/>
+<line x1="1141.5" y1="100.0" x2="1169.8" y2="100.0" stroke="#555555" stroke-width="1.4"/>
+<line x1="1141.5" y1="96.0" x2="1141.5" y2="104.0" stroke="#555555" stroke-width="1.4"/>
+<line x1="1169.8" y1="96.0" x2="1169.8" y2="104.0" stroke="#555555" stroke-width="1.4"/>
+<text x="1155.7" y="92.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13.5" text-anchor="middle" font-weight="bold" fill="#333333" xml:space="preserve">fc</text>
+<line x1="1139.5" y1="108.0" x2="1139.5" y2="414.0" stroke="#8a929c" stroke-width="1" stroke-dasharray="3,3"/>
 <line x1="96.0" y1="420.0" x2="1172.0" y2="420.0" stroke="#8a929c" stroke-width="1"/>
 <line x1="96.0" y1="420.0" x2="96.0" y2="425.0" stroke="#8a929c" stroke-width="1"/>
 <text x="96.0" y="440.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="normal" fill="#666666" xml:space="preserve">0</text>
-<line x1="203.8" y1="420.0" x2="203.8" y2="425.0" stroke="#8a929c" stroke-width="1"/>
-<text x="203.8" y="440.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="normal" fill="#666666" xml:space="preserve">1</text>
-<line x1="311.6" y1="420.0" x2="311.6" y2="425.0" stroke="#8a929c" stroke-width="1"/>
-<text x="311.6" y="440.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="normal" fill="#666666" xml:space="preserve">2</text>
-<line x1="419.4" y1="420.0" x2="419.4" y2="425.0" stroke="#8a929c" stroke-width="1"/>
-<text x="419.4" y="440.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="normal" fill="#666666" xml:space="preserve">3</text>
-<line x1="527.3" y1="420.0" x2="527.3" y2="425.0" stroke="#8a929c" stroke-width="1"/>
-<text x="527.3" y="440.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="normal" fill="#666666" xml:space="preserve">4</text>
-<line x1="635.1" y1="420.0" x2="635.1" y2="425.0" stroke="#8a929c" stroke-width="1"/>
-<text x="635.1" y="440.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="normal" fill="#666666" xml:space="preserve">5</text>
-<line x1="742.9" y1="420.0" x2="742.9" y2="425.0" stroke="#8a929c" stroke-width="1"/>
-<text x="742.9" y="440.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="normal" fill="#666666" xml:space="preserve">6</text>
-<line x1="850.7" y1="420.0" x2="850.7" y2="425.0" stroke="#8a929c" stroke-width="1"/>
-<text x="850.7" y="440.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="normal" fill="#666666" xml:space="preserve">7</text>
-<line x1="958.5" y1="420.0" x2="958.5" y2="425.0" stroke="#8a929c" stroke-width="1"/>
-<text x="958.5" y="440.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="normal" fill="#666666" xml:space="preserve">8</text>
-<line x1="1066.3" y1="420.0" x2="1066.3" y2="425.0" stroke="#8a929c" stroke-width="1"/>
-<text x="1066.3" y="440.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="normal" fill="#666666" xml:space="preserve">9</text>
+<line x1="207.0" y1="420.0" x2="207.0" y2="425.0" stroke="#8a929c" stroke-width="1"/>
+<text x="207.0" y="440.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="normal" fill="#666666" xml:space="preserve">1</text>
+<line x1="318.1" y1="420.0" x2="318.1" y2="425.0" stroke="#8a929c" stroke-width="1"/>
+<text x="318.1" y="440.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="normal" fill="#666666" xml:space="preserve">2</text>
+<line x1="429.1" y1="420.0" x2="429.1" y2="425.0" stroke="#8a929c" stroke-width="1"/>
+<text x="429.1" y="440.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="normal" fill="#666666" xml:space="preserve">3</text>
+<line x1="540.2" y1="420.0" x2="540.2" y2="425.0" stroke="#8a929c" stroke-width="1"/>
+<text x="540.2" y="440.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="normal" fill="#666666" xml:space="preserve">4</text>
+<line x1="651.2" y1="420.0" x2="651.2" y2="425.0" stroke="#8a929c" stroke-width="1"/>
+<text x="651.2" y="440.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="normal" fill="#666666" xml:space="preserve">5</text>
+<line x1="762.3" y1="420.0" x2="762.3" y2="425.0" stroke="#8a929c" stroke-width="1"/>
+<text x="762.3" y="440.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="normal" fill="#666666" xml:space="preserve">6</text>
+<line x1="873.3" y1="420.0" x2="873.3" y2="425.0" stroke="#8a929c" stroke-width="1"/>
+<text x="873.3" y="440.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="normal" fill="#666666" xml:space="preserve">7</text>
+<line x1="984.3" y1="420.0" x2="984.3" y2="425.0" stroke="#8a929c" stroke-width="1"/>
+<text x="984.3" y="440.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="normal" fill="#666666" xml:space="preserve">8</text>
+<line x1="1095.4" y1="420.0" x2="1095.4" y2="425.0" stroke="#8a929c" stroke-width="1"/>
+<text x="1095.4" y="440.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="normal" fill="#666666" xml:space="preserve">9</text>
 <text x="1172.0" y="440.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="end" font-weight="normal" fill="#666666" xml:space="preserve">ms</text>
 <text x="96.0" y="464.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#666666" xml:space="preserve">묶음 안 run들의 시간을 더해 한 막대로 그렸다 (숫자는 ms). 위치는 재지 못해 load는 처음, compute는 가운데, store는 끝에 그렸다: 실제로는 tile마다 번갈아 돌아 더 많이 겹친다.</text>
 <rect x="96.0" y="476.0" width="14.0" height="12.0" rx="0" fill="#9a5b00" stroke="none" stroke-width="0"/>
-<text x="116.0" y="487.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#666666" xml:space="preserve">store의 진한 끝: 다음 run의 load와 겹친 몫 (run 사이 겹침, 합 0.22 ms). 묶음 안의 것을 더해 묶음 끝에 그렸다.</text>
+<text x="116.0" y="487.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#666666" xml:space="preserve">store의 진한 끝: 다음 run의 load와 겹친 몫 (run 사이 겹침, 합 0.18 ms). 묶음 안의 것을 더해 묶음 끝에 그렸다.</text>
 <rect x="96.0" y="534.0" width="344.0" height="144.0" rx="8" fill="#ffffff" stroke="#b9c0c9" stroke-width="1.2"/>
 <text x="116.0" y="566.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.5" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">지금 한 장 (겹쳐서)</text>
-<text x="116.0" y="612.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="34" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">9.98 ms</text>
-<text x="116.0" y="640.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">SAVTA가 일한 9.25 (run 안 9.47 − run 사이 겹침 0.22)</text>
-<text x="116.0" y="659.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">+ CPU 기다림 0.19 + run 사이 틈 0.54</text>
+<text x="116.0" y="612.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="34" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">9.69 ms</text>
+<text x="116.0" y="640.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">SAVTA가 일한 9.12 (run 안 9.30 − run 사이 겹침 0.18)</text>
+<text x="116.0" y="659.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">+ CPU 기다림 0.16 + run 사이 틈 0.41</text>
 <rect x="462.0" y="534.0" width="344.0" height="144.0" rx="8" fill="#ffffff" stroke="#b9c0c9" stroke-width="1.2"/>
 <text x="482.0" y="566.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.5" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">겹치지 않고 차례로 했다면</text>
-<text x="482.0" y="612.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="34" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">15.43 ms</text>
-<text x="482.0" y="640.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">load 5.04 + store 2.27 + compute 7.39 = 14.70</text>
-<text x="482.0" y="659.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">+ CPU 0.19 + 틈 0.54. 지금이 35 % 짧다</text>
+<text x="482.0" y="612.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="34" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">15.69 ms</text>
+<text x="482.0" y="640.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">load 5.54 + store 2.21 + compute 7.37 = 15.12</text>
+<text x="482.0" y="659.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">+ CPU 0.16 + 틈 0.41. 지금이 38 % 짧다</text>
 <rect x="828.0" y="534.0" width="344.0" height="144.0" rx="8" fill="#ffffff" stroke="#b9c0c9" stroke-width="1.2"/>
 <text x="848.0" y="566.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.5" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">load, store가 가려진 정도</text>
-<text x="848.0" y="612.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="34" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">75 %</text>
-<text x="848.0" y="640.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">load + store 7.31 ms 가운데 5.45 ms가 겹침</text>
-<text x="848.0" y="659.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">(run 안 5.23 + run 사이 0.22)</text>
+<text x="848.0" y="612.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="34" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">78 %</text>
+<text x="848.0" y="640.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">load + store 7.75 ms 가운데 6.01 ms가 겹침</text>
+<text x="848.0" y="659.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">(run 안 5.83 + run 사이 0.18)</text>
 <rect x="96.0" y="694.0" width="255.5" height="122.0" rx="8" fill="#ffffff" stroke="#b9c0c9" stroke-width="1.2"/>
 <text x="112.0" y="722.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">compute / 한 장 시간</text>
-<text x="112.0" y="760.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="29" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">74 %</text>
-<text x="112.0" y="784.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">7.39 / 9.98 ms</text>
+<text x="112.0" y="760.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="29" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">76 %</text>
+<text x="112.0" y="784.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">7.37 / 9.69 ms</text>
 <text x="112.0" y="802.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">100 %면 compute가 쉬지 않는다</text>
 <rect x="369.5" y="694.0" width="255.5" height="122.0" rx="8" fill="#ffffff" stroke="#b9c0c9" stroke-width="1.2"/>
 <text x="385.5" y="722.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">load / compute</text>
-<text x="385.5" y="760.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="29" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">68 %</text>
-<text x="385.5" y="784.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">5.04 / 7.39 ms</text>
+<text x="385.5" y="760.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="29" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">75 %</text>
+<text x="385.5" y="784.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">5.54 / 7.37 ms</text>
 <text x="385.5" y="802.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">100 % 아래면 다 가려질 수 있다</text>
 <rect x="643.0" y="694.0" width="255.5" height="122.0" rx="8" fill="#ffffff" stroke="#b9c0c9" stroke-width="1.2"/>
 <text x="659.0" y="722.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">store / compute</text>
-<text x="659.0" y="760.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="29" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">31 %</text>
-<text x="659.0" y="784.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">2.27 / 7.39 ms</text>
+<text x="659.0" y="760.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="29" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">30 %</text>
+<text x="659.0" y="784.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">2.21 / 7.37 ms</text>
 <text x="659.0" y="802.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">100 % 아래면 다 가려질 수 있다</text>
 <rect x="916.5" y="694.0" width="255.5" height="122.0" rx="8" fill="#ffffff" stroke="#b9c0c9" stroke-width="1.2"/>
 <text x="932.5" y="722.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">store와 load의 겹침 / store</text>
-<text x="932.5" y="760.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="29" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">61 %</text>
-<text x="932.5" y="784.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">1.39 / 2.27 ms</text>
-<text x="932.5" y="802.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">run 안 1.17 + run 사이 0.22</text>
-<text x="96.0" y="846.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15" text-anchor="start" font-weight="bold" fill="#333333" xml:space="preserve">compute 7.39 = GEMM 7.20 (97 %) + ALU 0.02 + 기타 0.17</text>
+<text x="932.5" y="760.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="29" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">58 %</text>
+<text x="932.5" y="784.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">1.29 / 2.21 ms</text>
+<text x="932.5" y="802.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">run 안 1.11 + run 사이 0.18</text>
+<text x="96.0" y="846.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15" text-anchor="start" font-weight="bold" fill="#333333" xml:space="preserve">compute 7.37 = GEMM 7.20 (98 %) + ALU 0.02 + 기타 0.15</text>
 </svg>

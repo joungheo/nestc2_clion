@@ -155,6 +155,10 @@ ALU는 pool MAX만 남아 EVTA 23.05 ms, 추론 25.49 ms다(그림 15, §7.17).
   residual 덧셈의 반올림 치우침 보정(`-vta-res-round-comp`), weight의 올림 / 내림을 층 출력 오차로 정하기(AdaRound, PC의 GPU).
   ImageNet val 50,000장 float 대비 손실: ResNet50 / 101 / 152 −0.86 / −2.26 / −2.43 → −0.22 / −0.29 / −0.32 %p(DPU −0.1 / −0.8 / −2.18), Resnet18 −1.97 → −0.25 %p(scale 방식을 ResNet50과 같게 바꾸고 실행 파일을 다시 빌드, 그 전 것은 `hw/Resnet18Test/old_cfg/`).
   → [evta_accuracy.md](evta_accuracy.md) §9–11, [evta_accuracy_code_review.md](evta_accuracy_code_review.md), [evta_model_zoo.md](evta_model_zoo.md) §6
+- **12-25 ~ 12-26 conv schedule을 기본 판 `_cr_fr`에서 다시 찾기(하드웨어, 결과 그대로):** conv 모양 8개의 tile과 thread 수를 보드에서 재서 다시 골랐다(`VTASchedules.h`).
+  conv 하나만 재서 고르면 run 사이 겹침을 놓쳐(run의 명령 수가 명령 queue 512칸을 넘으면 느려진다) 고른 값을 한 장 시간으로 다시 확인했다. conv0의 thread 2는 vtalib의 conv + pool 판단식을 고친 뒤 넣었다.
+  Resnet50Tv 9.97 → 9.67 ms(103.4 fps, 846 GOPS, DPU S의 129 %), TF ResNet101 / 152 18.58 / 26.31 → 18.40 / 25.99 ms(115 / 120 %), Resnet18 4.08 → 3.98 ms.
+  → [savta_performance_analysis.md](savta_performance_analysis.md) §6, [resnet50_optimization.md](resnet50_optimization.md) "지나온 값"
 
 ## 7. 운영 중 생긴 일
 

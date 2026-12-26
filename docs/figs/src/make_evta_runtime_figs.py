@@ -515,11 +515,15 @@ def f8():
     rows = [  # name, sub, now, load, store, compute, their sum, overlap (ms; sum / overlap from the unrounded values)
         #### conv0: measured with EVTA_INPUT_STREAM=0 (the CPU packs the input before the one run); its pooling STORE cannot be
         #### shrunk, so the load is only known as <= the load + store run (0.17) and compute is the GEMM-only run with the store
-        ("conv0 + max pool", "conv 1개, run 1개 (입력을 미리 묶음)", 0.52, 0.17, 0.17, 0.43, 0.76, 0.24),
-        ("layer1", "conv 10개, run 10개", 1.63, 0.55, 0.77, 1.17, 2.49, 0.86),
-        ("layer2", "conv 13개, run 13개", 1.96, 0.80, 0.51, 1.76, 3.07, 1.11),
-        ("layer3", "conv 19개, run 19개", 2.92, 1.34, 0.43, 2.52, 4.28, 1.37),
-        ("layer4", "conv 10개, run 10개", 2.17, 1.96, 0.35, 1.39, 3.70, 1.53),
+        #### JO changed (2026-12-26): measured again with the conv schedules of 2026-12-26 (VTASchedules.h, conv0 2 threads);
+        #### the values of 2026-12-24 were 0.52, 0.17, 0.17, 0.43, 0.76, 0.24 / 1.63, 0.55, 0.77, 1.17, 2.49, 0.86 /
+        #### 1.96, 0.80, 0.51, 1.76, 3.07, 1.11 / 2.92, 1.34, 0.43, 2.52, 4.28, 1.37 / 2.17, 1.96, 0.35, 1.39, 3.70, 1.53 /
+        #### 0.28, 0.23, 0.04, 0.13, 0.40, 0.12
+        ("conv0 + max pool", "conv 1개, run 1개 (입력을 미리 묶음)", 0.44, 0.17, 0.17, 0.43, 0.78, 0.34),
+        ("layer1", "conv 10개, run 10개", 1.62, 0.54, 0.75, 1.16, 2.44, 0.82),
+        ("layer2", "conv 13개, run 13개", 1.92, 1.04, 0.52, 1.77, 3.33, 1.41),
+        ("layer3", "conv 19개, run 19개", 2.89, 1.61, 0.41, 2.50, 4.53, 1.64),
+        ("layer4", "conv 10개, run 10개", 2.16, 1.95, 0.32, 1.38, 3.65, 1.50),
         ("avg pool + fc", "fc 1개, run 2개", 0.28, 0.23, 0.04, 0.13, 0.40, 0.12),
     ]
     # legend and axis
@@ -550,7 +554,7 @@ def f8():
             s.text(X0 + v * PX + 7, yy + 11, ("≤ " if r == 0 and k == "load" else "") + f"{v:.2f}", 12.5, color="#333333")
         s.text(1170, y + 22, ("≤ " if r == 0 else "") + f"{ov:.2f} ms", 16, anchor="end", weight="bold")
         s.text(1170, y + 41, f"셋의 합 {tot:.2f} − 지금 {now:.2f}", 12, anchor="end", color="#666666")
-    s.text(30, 656, "run 55개의 합: 지금 9.47 ms, load 5.04 + store 2.27 + compute 7.39 = 14.70 ms, 겹친 시간 5.23 ms. "
+    s.text(30, 656, "run 55개의 합: 지금 9.30 ms, load 5.54 + store 2.21 + compute 7.37 = 15.12 ms, 겹친 시간 5.83 ms. "
            "막대는 각 모듈만 남긴 run의 시간이다. conv0의 load는 store와 나눌 수 없어 위쪽 한계다.", 13, color="#333333")
     return s
 
@@ -559,19 +563,22 @@ def f8():
 #### EVTA_ASYNC=0: conv0 one run, runs one after another), per run the run time and the time of the load-only / compute-only /
 #### store-only run (us, 7.5 us per run taken off). Only the lengths are measured: inside a run the load is drawn from the
 #### run's start, the store up to its end and the compute in the middle.
-RN50_RUNS = [(527, 170, 428, 165, 170), (53, 28, 21, 29, 49), (223, 44, 204, 31, 56), (139, 32, 90, 127, 142), (182,
-             34, 90, 153, 172), (152, 125, 87, 32, 125), (223, 44, 204, 31, 56), (181, 34, 90, 152, 172), (151, 125,
-             87, 32, 125), (223, 44, 204, 31, 56), (182, 35, 90, 153, 172), (207, 132, 174, 65, 132), (222, 121, 205,
-             20, 123), (106, 24, 87, 62, 68), (210, 109, 174, 71, 144), (112, 70, 85, 16, 75), (219, 44, 200, 15, 44),
-             (106, 24, 87, 67, 83), (112, 70, 85, 17, 75), (219, 44, 200, 15, 44), (106, 24, 87, 67, 83), (112, 70,
-             85, 16, 75), (219, 44, 200, 15, 44), (106, 24, 87, 67, 83), (200, 82, 173, 35, 88), (214, 141, 199, 10,
-             143), (110, 52, 89, 31, 60), (240, 198, 176, 48, 222), (126, 56, 86, 10, 57), (219, 65, 201, 13, 68),
-             (115, 52, 89, 39, 78), (126, 56, 86, 10, 57), (219, 65, 201, 13, 68), (114, 52, 89, 37, 76), (126, 56,
-             86, 10, 57), (218, 65, 201, 13, 68), (114, 52, 89, 38, 76), (126, 56, 86, 10, 57), (219, 65, 201, 13,
-             68), (114, 52, 89, 38, 76), (126, 56, 86, 10, 57), (219, 65, 201, 12, 68), (115, 52, 89, 39, 78), (191,
-             108, 173, 26, 111), (260, 241, 196, 4, 242), (140, 121, 88, 25, 124), (435, 405, 182, 87, 422), (207,
-             188, 90, 70, 190), (252, 232, 196, 4, 234), (148, 121, 89, 31, 137), (207, 188, 91, 70, 190), (251, 232,
-             196, 4, 233), (149, 121, 89, 31, 138), (73, 32, 52, 30, 33), (218, 199, 79, 5, 199)]
+#### JO changed (2026-12-26): measured again with the conv schedules of 2026-12-26 (overlap_summary.py -l)
+RN50_RUNS = [(445, 174, 435, 167, 174), (53, 28, 21, 30, 49), (223, 44, 204, 31, 55), (142, 30, 88, 127,
+             139), (178, 32, 88, 146, 168), (148, 124, 85, 31, 124), (223, 44, 205, 31, 56), (177, 32,
+             88, 146, 167), (148, 124, 85, 31, 124), (223, 44, 205, 31, 56), (177, 32, 88, 146, 168),
+             (199, 127, 173, 65, 127), (221, 122, 205, 21, 123), (106, 24, 87, 62, 68), (210, 109, 174,
+             71, 144), (109, 67, 85, 16, 66), (213, 129, 203, 18, 135), (106, 24, 87, 67, 84), (109, 66,
+             85, 16, 67), (213, 129, 203, 18, 136), (106, 24, 87, 67, 83), (109, 66, 85, 16, 66), (213,
+             129, 203, 18, 135), (106, 24, 88, 67, 83), (200, 82, 173, 36, 88), (214, 141, 199, 10,
+             143), (110, 52, 88, 31, 60), (240, 198, 175, 49, 222), (126, 56, 86, 10, 57), (212, 120,
+             199, 10, 123), (115, 52, 89, 39, 79), (126, 56, 86, 10, 57), (212, 120, 199, 10, 123),
+             (114, 52, 89, 37, 76), (126, 56, 86, 10, 57), (213, 120, 199, 10, 123), (114, 52, 89, 38,
+             77), (126, 56, 86, 10, 57), (212, 120, 199, 10, 123), (114, 52, 89, 37, 77), (126, 56, 86,
+             10, 57), (212, 120, 199, 10, 123), (115, 52, 89, 39, 78), (191, 108, 173, 25, 111), (261,
+             241, 196, 4, 243), (141, 122, 88, 27, 124), (424, 397, 175, 55, 416), (207, 187, 90, 70,
+             190), (252, 232, 196, 4, 234), (148, 121, 88, 30, 137), (207, 188, 91, 70, 190), (251, 232,
+             196, 4, 234), (149, 121, 89, 32, 138), (73, 32, 52, 30, 33), (218, 199, 79, 5, 199)]
 
 
 #### JO changed (2026-12-24): one function draws both time lines: per run (fig 9) and with the runs of a stage added up into
@@ -589,14 +596,19 @@ def _rn50_tl(grouped=False):
     #### 10.20 ms with EVTA_RUN_TAIL=0 against 9.98). The per-run values were logged with it off (EVTA_REPLAY_LOG=2 turns the
     #### run chain off), so every run but the last is drawn TAIL us shorter with its store reaching TAIL us into the next run,
     #### and the run gap is what remains: 9.98 - (9.47 - 0.22) - 0.19 = 0.54 ms
-    FIX, WALL, CPUW, TAILW = 7.5, 9980.0, 190.0, 220.0
-    GAP = WALL - sum(r[0] - FIX for r in RN50_RUNS) + TAILW
+    #### JO changed (2026-12-26, the conv schedules of 2026-12-26): 9.69 ms per image, the runs' own time 9.30 ms, CPU wait 0.16 ms,
+    #### 9.87 ms with EVTA_RUN_TAIL=0 (0.18 ms), run gap 9.69 - (9.30 - 0.18) - 0.16 = 0.41 ms; was 7.5, 9980.0, 190.0, 220.0
+    FIX, WALL, CPUW, TAILW = 7.5, 9690.0, 160.0, 180.0
+    #### JO changed (2026-12-26): the runs' own time from the unrounded run sum of overlap_summary.py (9.708 ms - 55 x 7.5 us =
+    #### 9.2955; the rounded list gives 9.2935 and the gap printed 0.42 against the 0.41 of the text)
+    # GAP = WALL - sum(r[0] - FIX for r in RN50_RUNS) + TAILW
+    GAP = WALL - (9708.0 - FIX * len(RN50_RUNS)) + TAILW
     px = W / WALL
     COL = {"load": "#0072B2", "store": "#E69F00", "compute": "#009E73"}
     groups = [("conv0", 1), ("layer1", 10), ("layer2", 13), ("layer3", 19), ("layer4", 10), ("fc", 2)]
     YG, YT, YW, YR, YL, YC, YS = 86, 112, 162, 212, 276, 326, 376
     CW, CR = "#8e6bb0", "#c0504d"
-    for y, lab, sub in ((YT, "전체", "9.98 ms"), (YW, "CPU", "기다림"), (YR, "run 사이", "틈"), (YL, "load", ""), (YC, "compute", ""), (YS, "store", "")):
+    for y, lab, sub in ((YT, "전체", "9.69 ms"), (YW, "CPU", "기다림"), (YR, "run 사이", "틈"), (YL, "load", ""), (YC, "compute", ""), (YS, "store", "")):
         s.text(X0 - 12, y + 16 + (0 if sub else 5), lab, 15, anchor="end", weight="bold")
         if sub:
             s.text(X0 - 12, y + 31, sub, 12.5 if y == YT else 11.5, anchor="end", color="#111111" if y == YT else "#666666",
@@ -608,9 +620,9 @@ def _rn50_tl(grouped=False):
     #### run and the rest of it spread evenly over the other runs (about 20 pieces of 3 - 16 us, which runs was not looked at),
     #### the run gap as the same piece before every run (0.32 ms / 55 = 5.8 us; its real split over the runs is not known)
     NR = len(RN50_RUNS)
-    CPU0, CPUE, RGAP, TAIL = 78.0, (CPUW - 78.0) / (NR - 1), (GAP - CPUW) / NR, TAILW / (NR - 1)
+    CPU0, CPUE, RGAP, TAIL = 90.0, (CPUW - 90.0) / (NR - 1), (GAP - CPUW) / NR, TAILW / (NR - 1)
     if not grouped:
-        s.text(X0 + W, YW + 22, f"합 {CPUW / 1000:.2f} ms (잰 값): 두 장 사이 0.08 ms, 그 밖에는 run을 넘길 때 3 – 16 µs씩 약 20번",
+        s.text(X0 + W, YW + 22, f"합 {CPUW / 1000:.2f} ms (잰 값): 두 장 사이 0.09 ms, 그 밖에는 run을 넘길 때 3 – 4 µs씩 약 20번",
                12.5, anchor="end", color="#444444")
         s.text(X0 + W, YR + 22, f"합 {(GAP - CPUW) / 1000:.2f} ms (뺀 값): run마다 평균 {RGAP:.1f} µs",
                12.5, anchor="end", color="#444444")
@@ -686,12 +698,12 @@ def _rn50_tl(grouped=False):
     bx, by, bw, bh = 96, 534, 344, 144
     #### JO changed (2026-12-24): the first box is the real time per image (was the runs' own 9.47 ms), the sequential time
     #### with the same CPU wait and run gap, and the hidden share with the run-to-run overlap: (5.23 + 0.22) / 7.31
-    boxes = [("지금 한 장 (겹쳐서)", "9.98 ms", ("SAVTA가 일한 9.25 (run 안 9.47 − run 사이 겹침 0.22)",
-                                          "+ CPU 기다림 0.19 + run 사이 틈 0.54")),
-             ("겹치지 않고 차례로 했다면", "15.43 ms", ("load 5.04 + store 2.27 + compute 7.39 = 14.70",
-                                              "+ CPU 0.19 + 틈 0.54. 지금이 35 % 짧다")),
-             ("load, store가 가려진 정도", "75 %", ("load + store 7.31 ms 가운데 5.45 ms가 겹침",
-                                             "(run 안 5.23 + run 사이 0.22)"))]
+    boxes = [("지금 한 장 (겹쳐서)", "9.69 ms", ("SAVTA가 일한 9.12 (run 안 9.30 − run 사이 겹침 0.18)",
+                                          "+ CPU 기다림 0.16 + run 사이 틈 0.41")),
+             ("겹치지 않고 차례로 했다면", "15.69 ms", ("load 5.54 + store 2.21 + compute 7.37 = 15.12",
+                                              "+ CPU 0.16 + 틈 0.41. 지금이 38 % 짧다")),
+             ("load, store가 가려진 정도", "78 %", ("load + store 7.75 ms 가운데 6.01 ms가 겹침",
+                                             "(run 안 5.83 + run 사이 0.18)"))]
     for k, (a, b, c) in enumerate(boxes):
         x = bx + k * (bw + 22)
         s.rect(x, by, bw, bh, "#ffffff", "#b9c0c9", 1.2, 8)
@@ -701,10 +713,10 @@ def _rn50_tl(grouped=False):
             s.text(x + 20, by + 106 + 19 * m, line, 13, color="#555555")
     # the ratios against the compute time: how well the three overlap and what is left to shorten
     by2, bh2, bw2 = by + bh + 16, 122, (3 * bw + 44 - 3 * 18) / 4.0
-    ratios = [("compute / 한 장 시간", "74 %", ("7.39 / 9.98 ms", "100 %면 compute가 쉬지 않는다")),
-              ("load / compute", "68 %", ("5.04 / 7.39 ms", "100 % 아래면 다 가려질 수 있다")),
-              ("store / compute", "31 %", ("2.27 / 7.39 ms", "100 % 아래면 다 가려질 수 있다")),
-              ("store와 load의 겹침 / store", "61 %", ("1.39 / 2.27 ms", "run 안 1.17 + run 사이 0.22"))]
+    ratios = [("compute / 한 장 시간", "76 %", ("7.37 / 9.69 ms", "100 %면 compute가 쉬지 않는다")),
+              ("load / compute", "75 %", ("5.54 / 7.37 ms", "100 % 아래면 다 가려질 수 있다")),
+              ("store / compute", "30 %", ("2.21 / 7.37 ms", "100 % 아래면 다 가려질 수 있다")),
+              ("store와 load의 겹침 / store", "58 %", ("1.29 / 2.21 ms", "run 안 1.11 + run 사이 0.18"))]
     for k, (a, b, c) in enumerate(ratios):
         x = bx + k * (bw2 + 18)
         s.rect(x, by2, bw2, bh2, "#ffffff", "#b9c0c9", 1.2, 8)
@@ -712,7 +724,7 @@ def _rn50_tl(grouped=False):
         s.text(x + 16, by2 + 66, b, 29, weight="bold")
         for m, line in enumerate(c):
             s.text(x + 16, by2 + 90 + 18 * m, line, 12.5, color="#555555")
-    s.text(bx, by2 + bh2 + 30, "compute 7.39 = GEMM 7.20 (97 %) + ALU 0.02 + 기타 0.17", 15, weight="bold", color="#333333")
+    s.text(bx, by2 + bh2 + 30, "compute 7.37 = GEMM 7.20 (98 %) + ALU 0.02 + 기타 0.15", 15, weight="bold", color="#333333")
     return s
 
 
@@ -986,7 +998,7 @@ def f12():
     rows = (("256 B 요청 하나 쓰기 (store)", "116 → 17.4 clock", "시뮬레이션. HLS 쪽은 추정"),
             ("Resnet50Tv 한 장 (RTL load / store)", "58.71 → 54.22 ms", "−7.6 %, 그때의 판"),
             ("VGG16 한 장 (RTL load / store)", "6.66 → 4.98 ms", "−25 %, 그때의 판"),
-            ("지금 Resnet50Tv: load, store가", "75 % 가려짐", "차례로 15.43 ms → 겹쳐서 9.98 ms"))
+            ("지금 Resnet50Tv: load, store가", "78 % 가려짐", "차례로 15.69 ms → 겹쳐서 9.69 ms"))
     for k, (a_, b_, c_) in enumerate(rows):
         xx = 24 + k * 291
         s.rect(xx, 616, 279, 82, "#ffffff", "#b9c0c9", 1.2, 8)
@@ -1076,13 +1088,13 @@ def f13():
             s.text(x + w / 2, 474, f"{v:.1f}", 11, anchor="middle", color="#ffffff")
         x += w
     s.text(BX, 498, "SAVTA가 계산한 시간은 22 %. transpose만 44 %, CPU의 더하기 / pool / relu 25 %", 12, color="#444444")
-    s.text(BX, 534, "지금: ResNet50 한 장 9.98 ms (CPU 1 core)", 12.5, color="#2c6a26", weight="bold")
-    w = BW * 9.25 / 9.98
+    s.text(BX, 534, "지금: ResNet50 한 장 9.69 ms (CPU 1 core)", 12.5, color="#2c6a26", weight="bold")
+    w = BW * 9.12 / 9.69
     s.rect(BX, 544, w, 34, "#4a7fc0", "#ffffff", 1, 2)
     s.text(BX + w / 2, 558, "SAVTA가 일한 시간", 11, anchor="middle", weight="bold", color="#ffffff")
-    s.text(BX + w / 2, 572, "9.25 (93 %)", 11, anchor="middle", color="#ffffff")
+    s.text(BX + w / 2, 572, "9.12 (94 %)", 11, anchor="middle", color="#ffffff")
     s.rect(BX + w, 544, BW - w, 34, "#b9bec6", "#ffffff", 1, 2)
-    s.text(BX, 596, "나머지 0.73 ms = SAVTA가 CPU를 기다림 0.19 + run 사이 틈 0.54", 12, color="#444444")
+    s.text(BX, 596, "나머지 0.57 ms = SAVTA가 CPU를 기다림 0.16 + run 사이 틈 0.41", 12, color="#444444")
     s.text(BX, 618, "두 막대는 모델과 판이 다르다. 견주는 것은 몫(%)이다", 11.5, color="#777777")
     # ---------------- key strip
     KY = 654
@@ -1092,6 +1104,219 @@ def f13():
     s.text(44, KY + 83, "· 넣을 때 얻은 것 (Resnet18): 배치 그대로 73.6 → 56.4 ms,  residual 합치기 90.9 → 67.1 ms", 13, color="#333333")
     s.text(44, KY + 104, "· 이것이 되어야 run을 이어 보내고 겹칠 수 있다(10번): layer 사이에 CPU 일이 있으면 SAVTA가 거기서 멈춘다", 13, color="#333333")
     return s
+
+
+#### JO added (2026-12-25): method 12, the conv schedule search (tile and virtual thread per conv shape, measured on the board)
+@fig(14, "sched_search")
+def f14():
+    s = Svg(1200, 850, "conv schedule 탐색: 모양마다 tile과 thread를 보드에서 재서 고른다")
+    BL, BD = C["evta"]
+    PY, PH = 62, 400
+    # ---------------- 1: what a tile and a thread are
+    s.rect(24, PY, 380, PH, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(40, PY + 30, "① tile과 thread가 정하는 것", 15.5, weight="bold")
+    s.text(40, PY + 52, "같은 56 × 56 출력을 자르는 두 가지", 12.5, color="#555555")
+    G = 132
+    for k, (nm, n_r, n_c, l1, l2) in enumerate((("8 × 56 tile 7개", 7, 1, "load 한 번이 길다", "load와 계산이 자주 번갈아 겹친다"),
+                                                 ("28 × 28 tile 4개", 2, 2, "tile 수가 적다", "경계를 다시 읽는 양이 적다"))):
+        gx, gy = 52 + k * 188, PY + 66
+        s.rect(gx, gy, G, G, "#ffffff", BD, 1.6)
+        for r in range(n_r):
+            for c in range(n_c):
+                s.rect(gx + c * G / n_c + 2, gy + r * G / n_r + 2, G / n_c - 4, G / n_r - 4, BL, BD, 1, 2)
+        s.text(gx + G / 2, gy + G + 18, nm, 12.5, anchor="middle", weight="bold", color="#1d3f6b")
+        s.text(gx + G / 2, gy + G + 36, l1, 11.5, anchor="middle", color="#444444")
+        s.text(gx + G / 2, gy + G + 52, l2, 11.5, anchor="middle", color="#444444")
+    ty = PY + 278
+    s.text(40, ty, "thread = SAVTA 안의 buffer를 나누는 구획 (CPU 것이 아니다)", 12, weight="bold")
+    for k, (nm, parts) in enumerate((("thread 1", ("buffer 전체: 큰 tile이 들어간다",)), ("thread 2", ("thread 0: 계산 중", "thread 1: 다음 것 load")))):
+        yy = ty + 14 + k * 38
+        s.text(40, yy + 19, nm, 12, weight="bold")
+        w = 276 / len(parts)
+        for j, lab in enumerate(parts):
+            s.rect(108 + j * w, yy, w - 3, 28, BL if j == 0 else "#e2f1dc", BD if j == 0 else "#4c8f43", 1.3, 4)
+            s.text(108 + j * w + w / 2 - 1, yy + 19, lab, 11.3, anchor="middle", color="#1d3f6b" if j == 0 else "#2c6a26")
+    s.text(40, ty + 106, "thread 2는 buffer가 반이라 tile도 반까지만 들어간다", 11.8, color="#444444")
+    # ---------------- 2: why each layer can be searched alone
+    X2 = 416
+    s.rect(X2, PY, 368, PH, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(X2 + 16, PY + 30, "② layer마다 따로 찾아도 되는 까닭", 15.5, weight="bold")
+    s.text(X2 + 16, PY + 52, "tile은 SAVTA 안에 올릴 때만 있는 단위다", 12.5, color="#555555")
+    cx = X2 + 184
+
+    def layer(yy, nm, n_r, n_c):
+        s.rect(X2 + 34, yy, 300, 78, "#eef4fb", BD, 1.4, 8)
+        s.text(X2 + 48, yy + 24, nm, 13, weight="bold", color="#1d3f6b")
+        s.text(X2 + 48, yy + 44, "SAVTA: 자기 tile대로", 11.5, color="#2f5f98")
+        s.text(X2 + 48, yy + 60, "읽고 계산하고 쓴다", 11.5, color="#2f5f98")
+        g, gx, gy = 58, X2 + 256, yy + 10
+        for r in range(n_r):
+            for c in range(n_c):
+                s.rect(gx + c * g / n_c + 1, gy + r * g / n_r + 1, g / n_c - 2, g / n_r - 2, BL, BD, 1, 1)
+
+    layer(PY + 68, "layer A  (tile 2 × 2)", 2, 2)
+    s.arrow(cx, PY + 148, cx, PY + 176, "g", 2)
+    s.rect(X2 + 34, PY + 178, 300, 64, "#e2f1dc", "#4c8f43", 1.5, 8)
+    s.text(X2 + 48, PY + 202, "DRAM: 출력 전체가 한 덩어리", 13, weight="bold", color="#2c6a26")
+    s.text(X2 + 48, PY + 222, "tile 경계는 남지 않는다", 11.8, color="#2c6a26")
+    s.rect(X2 + 257, PY + 181, 58, 58, "#ffffff", "#4c8f43", 1.3, 1)
+    s.arrow(cx, PY + 244, cx, PY + 272, "g", 2)
+    layer(PY + 274, "layer B  (tile 7줄)", 7, 1)
+    s.text(X2 + 16, PY + 370, "→ A를 어떻게 잘랐든 B가 읽는 것은 같다.", 12, weight="bold", color="#333333")
+    s.text(X2 + 16, PY + 388, "    그래서 모양마다 따로 재서 고른다", 12, weight="bold", color="#333333")
+    # ---------------- 3: the search
+    X3 = 796
+    s.rect(X3, PY, 380, PH, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(X3 + 16, PY + 30, "③ 찾는 법: 실행 한 번에 모양마다 후보 하나씩", 15.5, weight="bold")
+    s.text(X3 + 16, PY + 52, "칸 = 후보 (thread, tile 높이, tile 너비) 하나", 12.5, color="#555555")
+    NR, NC, cw, ch, gx, gy = 7, 14, 17, 20, X3 + 122, PY + 84
+    best = (9, 3, 11, 6, 3, 12, 5)
+    hi = 6
+    names = ("56, 56, 64 → 64, 3 × 3", "56, 56, 64 → 256, 1 × 1", "28, 28, 128 → 512, 1 × 1", "28, 28, 512 → 128, 1 × 1", "14, 14, 256 → 1024, 1 × 1", "14, 14, 256 → 256, 3 × 3", "…")
+    s.text(gx + NC * cw / 2, gy - 10, "보드 실행 1, 2, 3, … (가장 긴 후보 목록만큼)", 11.3, anchor="middle", color="#555555")
+    s.rect(gx + hi * cw - 2, gy - 4, cw + 2, NR * ch + 8, "#fff6d6", "#c9a400", 1.6, 3)
+    for r in range(NR):
+        s.text(gx - 8, gy + r * ch + 14, names[r], 10.3, anchor="end", color="#333333")
+        if r == NR - 1:
+            continue
+        for c in range(NC):
+            b = c == best[r]
+            s.rect(gx + c * cw + 2, gy + r * ch + 3, cw - 4, ch - 6, "#4c8f43" if b else ("#9db9dc" if c == hi else "#dfe6ee"), "#2c6a26" if b else "#9aa6b4", 1, 2)
+    s.text(gx + hi * cw + cw / 2, gy + NR * ch + 22, "실행 하나", 11.5, anchor="middle", weight="bold", color="#8a6d00")
+    s.text(X3 + 16, PY + 262, "모양 (입력 H, W, 채널 → 출력 채널, kernel)마다 값이 하나", 11.5, color="#555555")
+    yy = PY + 290
+    for k, ln in enumerate(("· ResNet50: conv 53개, 모양 23개, 후보는 모양마다 4–44개",
+                            "· 실행 44번이면 모든 후보를 잰다 (묶어 찾으면 44의 23제곱)",
+                            "· 모양마다 가장 빠른 후보(초록)를 고른다",
+                            "· 고른 값을 실제 실행에 넣어 다시 잰다 (아래 오른쪽).",
+                            "  모든 conv 출력이 byte까지 같은지도 본다")):
+        s.text(X3 + 16, yy + k * 19, ln, 12, color="#333333")
+    # ---------------- bottom left: thread 1 against thread 2 (board, ResNet50, the default bitstream _tcf_cr_fr, 2026-12-25)
+    QY, QH = 476, 222
+    s.rect(24, QY, 566, QH, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(40, QY + 30, "잰 결과 1: thread 2는 3 × 3 conv에서 여전히 필요하다", 15.5, weight="bold")
+    s.text(40, QY + 51, "ResNet50 한 장에서 그 종류 conv의 시간 합 (ms). 모양마다 가장 빠른 tile을 골랐을 때", 12, color="#555555")
+    rows = (("3 × 3 conv (모양 7개)", 4.979, 3.613, "thread 1이 38 % 느리다"), ("1 × 1 conv (모양 15개)", 5.695, 5.575, "thread 1이 2 % 느리다"))
+    bx, bw_ = 112, 250 / 5.695
+    for k, (nm, v1, v2, note) in enumerate(rows):
+        yy = QY + 66 + k * 68
+        s.text(40, yy + 12, nm, 12.5, weight="bold")
+        for j, (lab, v, col) in enumerate((("thread 1", v1, "#c9ced6"), ("thread 2", v2, "#4a7fc0"))):
+            s.rect(bx, yy + 18 + j * 22, v * bw_, 18, col, "#ffffff", 1, 2)
+            s.text(bx - 6, yy + 32 + j * 22, lab, 11, anchor="end", color="#555555")
+            s.text(bx + v * bw_ + 6, yy + 32 + j * 22, f"{v:.2f}", 11.5, weight="bold" if j else "normal", color="#1d3f6b" if j else "#555555")
+        s.text(bx + 300, yy + 43, note, 12.3, weight="bold", color="#9a2a1f" if k == 0 else "#555555")
+    s.text(40, QY + 208, "1 × 1은 입력 반쪽과 weight ring이 thread 1 안에서도 겹친다. 3 × 3은 weight ring이 없다", 11.8, color="#444444")
+    # ---------------- bottom right: the picked values in the real run
+    RX = 602
+    s.rect(RX, QY, 574, QH, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(RX + 16, QY + 30, "잰 결과 2: conv 하나만 재서 고르면 run 사이 겹침을 놓친다", 15.5, weight="bold")
+    s.text(RX + 16, QY + 51, "56 × 56, 64 → 256, 1 × 1 conv의 tile만 바꿔 실제 한 장을 잰 값 (thread 2)", 12, color="#555555")
+    cx1, cx2, cx3 = RX + 16, RX + 300, RX + 440
+    hy = QY + 76
+    s.rect(RX + 10, hy - 16, 554, 24, "#e9edf2", "#c9ced6", 1, 3)
+    s.text(cx1, hy, "tile", 12, weight="bold")
+    s.text(cx2, hy, "run의 명령 수", 12, weight="bold")
+    s.text(cx3, hy, "실제 한 장 (ms)", 12, weight="bold")
+    tab = (("7 × 28 (새 값)", "540", "9.84", "#2c6a26"),
+           ("4 × 28 (예전 값)", "936", "9.98", "#333333"),
+           ("1 × 56 (conv 하나만 재면 가장 빠름)", "1,188", "10.37", "#9a2a1f"))
+    for k, (a, b, c_, col) in enumerate(tab):
+        yy = hy + 26 + k * 24
+        s.text(cx1, yy, a, 12.3)
+        s.text(cx2, yy, b, 12.3)
+        s.text(cx3, yy, c_, 12.8, weight="bold", color=col)
+    s.line(RX + 10, hy + 86, RX + 564, hy + 86, "#c9ced6", 1)
+    s.text(cx1, QY + 184, "· 명령 queue는 512칸이다. run의 명령이 넘치면 fetch가 막혀 다음 run이 늦게 시작한다", 12, color="#333333")
+    s.text(cx1, QY + 205, "· 그래서 실제 한 장 시간으로 다시 골랐다. conv 출력 5,300개는 byte까지 같다", 12, color="#333333")
+    # ---------------- key strip
+    KY = 712
+    s.rect(24, KY, 1152, 116, "#fff6d6", "#c9a400", 1.6, 10)
+    s.text(44, KY + 32, "핵심: tile과 thread는 식으로 정하지 못한다 → 모양마다 보드에서 재서 고르고, 실제 한 장 시간으로 다시 확인한다", 17, weight="bold")
+    s.text(44, KY + 60, "· tile은 load 한 번의 길이, load와 계산이 겹치는 정도, 경계를 다시 읽는 양을 함께 바꾼다. 셋이 서로 반대로 움직인다", 13, color="#333333")
+    s.text(44, KY + 81, "· 판이 바뀌면 다시 찾는다. 지금 판에서 모양 8개를 바꿔 ResNet50 9.98 → 9.69 ms (−2.9 %), Resnet18 / ResNet101 / 152도 0.9 – 2.6 % 빨라졌다", 13, color="#333333")
+    s.text(44, KY + 102, "· 하드웨어를 바꾸지 않고 얻는다. 컴파일러가 모양별 표(VTASchedules.h)에서 값을 꺼내 bundle에 적는다", 13, color="#333333")
+    return s
+
+#### JO added (2026-12-26): every HLS block rewritten in RTL, one card per block: what the HLS did, what the RTL does and the
+#### measured gain. The gains are of different kinds (clock, transfer time, area) and were measured on different bitstreams, so
+#### they are not added up. Values: docs/evta_systolic.md 8 (GEMM), docs/evta_dma.md / fig 12 (load / store),
+#### docs/evta_resource_shrink.md 10 - 11 (compute, fetch)
+@fig(15, "hls_to_rtl")
+def f15():
+    s = Svg(1200, 842, "C++ 코드를 HLS로 변환한 블록을 모두 직접 쓴 RTL (Verilog)로: 블록마다 얻은 것이 다르다")
+    HF, HS = C["hls"]
+    RF, RS = C["rtl"]
+    KIND = {"clk": ("클럭", "#2f5f98", "#dce8f5"), "time": ("전송 시간", "#3c8a35", "#dcefd6"), "area": ("자원", "#c06a10", "#fde5cc")}
+    # ---------------- top: the blocks, before and now
+    s.rect(24, 62, 1152, 226, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(44, 92, "SAVTA의 블록: 처음에는 모두 C++ 코드를 HLS를 이용해 RTL로 변환한 것, 지금은 모두 직접 쓴 RTL (Verilog)", 15.5, weight="bold")
+    blocks = (("fetch", "명령을 읽어 나눠 줌", "fetch_rtl.v", "④"), ("load", "DRAM → buffer", "load_dma.v", "②"),
+              ("GEMM", "곱하고 더함", "gemm_sa (systolic)", "①"), ("compute", "명령 해석, ALU", "compute_rtl.v", "③"),
+              ("store", "buffer → DRAM", "store_dma.v", "②"))
+    bw, gap, x0 = 186, 38, 60
+    for row, (lab, yy, fill, stroke, tcol) in enumerate((("처음", 112, HF, HS, "#4a2d6e"), ("지금", 196, RF, RS, "#6b5500"))):
+        s.text(x0 - 14, yy + 34, lab, 14, anchor="end", weight="bold", color=tcol)
+        for k, (nm, what, fn, num) in enumerate(blocks):
+            x = x0 + k * (bw + gap)
+            s.rect(x, yy, bw, 56, fill, stroke, 1.5, 7)
+            s.text(x + bw / 2, yy + 24, nm, 15, anchor="middle", weight="bold", color=tcol)
+            s.text(x + bw / 2, yy + 44, "C++ → HLS  ·  " + what if row == 0 else "Verilog  ·  " + fn, 11.8, anchor="middle", color=tcol)
+            if row == 0:
+                s.arrow(x + bw / 2, yy + 59, x + bw / 2, 193, "k", 1.6)
+                s.text(x + bw / 2 + 10, 187, "카드 " + num, 11.5, color="#555555")
+            if k < 4:
+                s.arrow(x + bw + 3, yy + 28, x + bw + gap - 4, yy + 28, "k", 1.4)
+    s.text(44, 276, "화살표는 일의 차례다. GEMM과 compute는 같은 단계(compute가 GEMM에 일을 시킨다). 바꾼 차례는 ① → ④", 12, color="#555555")
+    # ---------------- middle: one card per block
+    cards = (
+        ("① GEMM", "clk",
+         ("입력 하나가 곱셈기 256개로 퍼지고", "16개를 더하는 트리가 한 clock 안에 있다"),
+         ("weight는 칸에 두고 입력을 옆 칸으로", "흘린다. 배선이 이웃 칸까지만 간다"),
+         "380 → 400 MHz", ("400 MHz에서 못 맞추던 경로 200개 중", "169개가 GEMM 안이었다.", "뒤에 GEMM만 따로 580 MHz까지 올렸다")),
+        ("② load / store", "time",
+         ("요청 하나를 내고 그것이 끝난 뒤에야", "다음 요청을 낸다. 사이에 빈 clock이 많다"),
+         ("요청을 미리 내 두고, HP 포트 둘로", "나눠 읽고 쓴다"),
+         "116 → 17.4 clock", ("256 B 쓰기 하나 (시뮬레이션, HLS 쪽은 추정)", "Resnet50Tv 58.71 → 54.22 ms,", "VGG16 6.66 → 4.98 ms (그때의 판)")),
+        ("③ compute", "area",
+         ("loop마다 16 lane ALU 경로를", "한 벌씩, 두 벌 만든다"),
+         ("한 벌을 두 종류의 명령이 같이 쓴다.", "명령 사이에 쓰는 clock도 줄였다"),
+         "LUT 59,354 → 48,473", ("같은 프로그램의 clock 수가", "2.5 – 3.5 % 적다 (시뮬레이션)", "BRAM36 243 → 229.5, DSP 605 → 593")),
+        ("④ fetch", "area",
+         ("명령을 읽어 세 queue로 나누는", "작은 일에 LUT 1,782개를 쓴다"),
+         ("buffer에 자리가 있을 때만 읽는", "작은 상태 기계로 다시 썼다"),
+         "LUT 1,782 → 375", ("HLS 블록이 없는 판이 됐다:", "전체 LUT 47,731", "(DPU B4096 53,540의 89 %)")),
+    )
+    cw, cg, cy, chh = 276, 16, 304, 366
+    for k, (title, kind, hls, rtl, big, notes) in enumerate(cards):
+        x = 24 + k * (cw + cg)
+        kn, kc, kf = KIND[kind]
+        s.rect(x, cy, cw, chh, "#ffffff", "#b9c0c9", 1.3, 10)
+        s.text(x + 16, cy + 30, title, 16.5, weight="bold")
+        bwid = tw(kn, 12) + 22
+        s.rect(x + cw - 14 - bwid, cy + 13, bwid, 24, kf, kc, 1.2, 12)
+        s.text(x + cw - 14 - bwid / 2, cy + 30, kn, 12, anchor="middle", weight="bold", color=kc)
+        s.rect(x + 12, cy + 48, cw - 24, 74, HF, "none", 0, 6)
+        s.text(x + 22, cy + 68, "HLS에서 (C++ 코드를 RTL로 변환)", 11.5, weight="bold", color="#4a2d6e")
+        for m, ln in enumerate(hls):
+            s.text(x + 22, cy + 88 + 18 * m, ln, 12, color="#333333")
+        s.rect(x + 12, cy + 130, cw - 24, 74, RF, "none", 0, 6)
+        s.text(x + 22, cy + 150, "직접 쓴 RTL (Verilog)에서", 11.5, weight="bold", color="#6b5500")
+        for m, ln in enumerate(rtl):
+            s.text(x + 22, cy + 170 + 18 * m, ln, 12, color="#333333")
+        s.text(x + 16, cy + 232, "얻은 것", 11.5, weight="bold", color=kc)
+        s.text(x + 16, cy + 268, big, 23 if len(big) < 17 else 20.5, weight="bold", color=kc)
+        for m, ln in enumerate(notes):
+            s.text(x + 16, cy + 296 + 19 * m, ln, 12, color="#555555")
+    # ---------------- key strip
+    KY = 686
+    s.rect(24, KY, 1152, 132, "#fff6d6", "#c9a400", 1.6, 10)
+    s.text(44, KY + 32, "핵심: C++ 코드를 HLS로 변환해 빨리 돌려 보고, 막히는 블록부터 RTL (Verilog)로 바꿨다 → clock 하나, LUT 하나까지 우리가 정한다", 17, weight="bold")
+    s.text(44, KY + 60, "· 블록마다 얻은 것이 다르다: GEMM은 클럭, load / store는 전송 시간, compute와 fetch는 자원. 서로 다른 판에서 잰 값이라 더하지 않는다", 13, color="#333333")
+    s.text(44, KY + 81, "· compute와 fetch를 바꾼 판은 같은 클럭에서 15개 모델이 0.2 – 2.1 % 짧다 (Resnet50Tv 10.05 → 9.97 ms). 얻은 것은 대부분 자원이다", 13, color="#333333")
+    s.text(44, KY + 102, "· 지금 SAVTA에는 HLS로 변환해 만드는 블록이 없다 (모두 Verilog). bitstream을 만들 때 HLS 단계를 건너뛴다", 13, color="#333333")
+    return s
+
 
 
 def main():

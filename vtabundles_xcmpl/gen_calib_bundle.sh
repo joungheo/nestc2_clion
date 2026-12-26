@@ -64,7 +64,10 @@ case $D in
     NET=resnet50_tv; M=${ONNX:-$O/resnet50.onnx}; IN=gpu_0/data_0; SHAPE=[1,3,${SIZE:-224},${SIZE:-224}]
     #### JO changed (2026-12-20, docs/evta_accuracy.md 9): + -vta-res-round-comp (was: MC="-network-name=resnet50 -vta-round-shift")
     PF="-image-layout=NCHW -image-mode=0to1 -image-channel-order=BGR"; MC="-network-name=resnet50 -vta-round-shift -vta-res-round-comp"
-    DEF="-quantization-calibration=KL -quantization-pow2-mse=2" ;;
+    DEF="-quantization-calibration=KL -quantization-pow2-mse=2"
+    #### JO added (2026-12-26): NORC=1 leaves -vta-res-round-comp out (the TvResnet101Test / TvResnet152Test bundles of 2026-12-17
+    #### were made before that option: the same bytes when they are generated again, e.g. for new conv schedules)
+    [ -z "${NORC:-}" ] || MC="-network-name=resnet50 -vta-round-shift" ;;
   MobileNetV2TfTest)
     #### JO changed (2026-11-25): the ONNX is in git (vta/bundles/MobileNetV2TfTest, 14 MB); a copy in $O still wins
     NET=mobilenetv2_tf; M=$O/mobilenetv2_tf_f32.onnx; [ -s $M ] || M=$H/../vta/bundles/MobileNetV2TfTest/mobilenetv2_tf_f32.onnx

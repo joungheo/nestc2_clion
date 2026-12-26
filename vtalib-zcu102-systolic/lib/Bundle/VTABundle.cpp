@@ -6534,8 +6534,18 @@ int convolution_wo_tr_pool(int8_t* input, int8_t *kernel, int32_t *bias, int8_t 
   //#### areas fit (was: nF from the tile alone, then the check below with the bias / pooled entries failed for a large tile
   //#### whose smaller nF fits, e.g. conv0 28 x 28: 2 x 1,038 > 2,048, 1 x 1,038 fits; conv_kernel picks its own nF)
   uint32_t nF = 0;
+  //#### JO added (2026-12-26, docs/savta_performance_analysis.md §6.7): the EVTA_SCHED override before the check below (it was
+  //#### applied only in convolution_wo_tr_impl, so the check saw the bundle's schedule: an override could not bring back a fusion
+  //#### the bundle's schedule lost, and an override the check would refuse still ran fused)
+  schedOverride(H, W, C, KN, KH, stride_size, nVirtualThread, tileHSize, tileWSize);
+  //#### JO added (2026-12-26): spool: the pool in the STORE (conv_kernel's sPool, the same conditions): no pooled area in acc.
+  //#### Without it conv0 2 threads / 28 x 28 (841 + 1 entries per thread, 1,024 there) counted 1,038 and did not fuse: the conv
+  //#### and maxpool_evta apart, Resnet50Tv 11.12 instead of 9.69 ms
+  const bool spool = evtaStorePool() && evtaRequant() && tileWSize / 2 <= 64 && tileHSize + 1 <= 255 && tileWSize + 1 <= 255;
+  const uint32_t poolArea = spool ? 0 : tileHSize * tileWSize / 4;
   if (nVirtualThread > 0 && tileHSize > 0 && tileWSize > 0) {
-    const uint32_t per = (tileHSize + 1) * (tileWSize + 1) + 1 + tileHSize * tileWSize / 4;
+    // const uint32_t per = (tileHSize + 1) * (tileWSize + 1) + 1 + tileHSize * tileWSize / 4;
+    const uint32_t per = (tileHSize + 1) * (tileWSize + 1) + 1 + poolArea;
     nF = std::min<uint32_t>(KN / nVirtualThread / 16, 2048 / nVirtualThread / per);
     for (; nF > 0; nF--)
       if ((KN / 16) % (nF * nVirtualThread) == 0)
@@ -6548,7 +6558,8 @@ int convolution_wo_tr_pool(int8_t* input, int8_t *kernel, int32_t *bias, int8_t 
                     //#### JO changed (2026-11-17): evtaMinTile (1 on the systolic GEMM), the halo only for the 3 x 3 pool
                     tileHSize + (k3 ? 1 : 0) >= (int)evtaMinTile(MIN_H_SIZE) &&
                     tileWSize + (k3 ? 1 : 0) >= (int)evtaMinTile(MIN_W_SIZE) &&
-                    (tileHSize + 1) * (tileWSize + 1) * nF + nF + tileHSize * tileWSize / 4 * nF <= 2048 / (uint32_t)nVirtualThread;
+                    // (tileHSize + 1) * (tileWSize + 1) * nF + nF + tileHSize * tileWSize / 4 * nF <= 2048 / (uint32_t)nVirtualThread;
+                    (tileHSize + 1) * (tileWSize + 1) * nF + nF + poolArea * nF <= 2048 / (uint32_t)nVirtualThread;   //#### JO: poolArea (2026-12-26)
   static int check = -1;
   if (check < 0) {
     const char *e = getenv("EVTA_RES_CHECK");

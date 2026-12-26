@@ -25,6 +25,18 @@
 
 ---
 
+### 2026-12-26 ubuntu2 — conv schedule을 기본 판 `_cr_fr`에서 다시 찾음 (모양 8개), vtalib-systolic conv + pool 판단식
+
+- **바뀐 것**
+  - `include/Backends/VTA/VTASchedules.h`: single 목록의 모양 8개(conv0 포함). Resnet50Tv 9.97 → 9.67 ms, 결과 byte는 그대로.
+  - `vtalib-zcu102-systolic/lib/Bundle/VTABundle.cpp` `convolution_wo_tr_pool`: `EVTA_SCHED`를 판단 앞에서 적용, pool을 STORE가 하는 판이면 pool 결과 칸을 세지 않음.
+  - `vtabundles_xcmpl/gen_calib_bundle.sh`: `NORC=1`(`-vta-res-round-comp` 없이, TvResnet101 / 152 bundle용). `vtabundles_xcmpl/trace_runs.py` 새로.
+- **다른 쪽이 할 일**
+  - `model-compiler 다시 빌드`, `bundle 다시 생성`(Resnet50TvTest, Resnet18Test, Resnet50Test, TfResnet101Test, TfResnet152Test, TvResnet101Test, TvResnet152Test), `실행 파일 다시 빌드`(`build_pcsys`, `build_pcsysQ8`).
+  - **bundle과 실행 파일을 함께 바꾼다.** 새 bundle(conv0 thread 2)을 그 전의 vtalib으로 빌드하면 conv0과 max pool이 따로 돌아 결과는 같고 느리다(Resnet50Tv 11.12 ms).
+  - 보드(`hw/<Dir>/`)에는 새 실행 파일과 `.cpp`를 넣어 뒀다. 앞 단계의 것은 이름 끝 `S0`(예전 값), `S1`(모양 7개까지)이다. `*Eval_pcsys*`, `_pcsysWC`, multi4는 예전 값 그대로다.
+- **자세히**: [savta_performance_analysis.md](savta_performance_analysis.md) §6 (명령은 §6.9).
+
 
 
 
