@@ -3,7 +3,7 @@
 <style>table { border-collapse: collapse; } table, th, td { border: 1.5px solid #000 !important; } th, td { padding: 3px 6px; }</style>
 
 SAVTA(Vertune의 하드웨어 NPU IP)가 한 장을 처리하는 시간이 어디에 쓰이는지 재고 그림으로 보인다.
-분석을 하나씩 절로 더해 간다. 지금은 ResNet50에서 load, store, compute가 겹치는 정도(§2), systolic array GEMM의 구조(§3), RTL load / store(§4), layer 사이를 SAVTA 배치 그대로 두기(§5), conv schedule 탐색(§6), HLS 블록을 모두 RTL로 바꾼 것(§7), int8로 줄이는 일과 bias를 GEMM 안에서 하는 것(§8), residual 더하기와 max pool을 store에서 하는 것(§9), 명령을 기록해 두고 다시 쓰는 것(§10), 첫 conv를 채널로 접는 것(§11)이 있다.
+분석을 하나씩 절로 더해 간다. 지금은 ResNet50에서 load, store, compute가 겹치는 정도(§2), systolic array GEMM의 구조(§3), RTL load / store(§4), layer 사이를 SAVTA 배치 그대로 두기(§5), conv schedule 탐색(§6), HLS 블록을 모두 RTL로 바꾼 것(§7), int8로 줄이는 일과 bias를 GEMM 안에서 하는 것(§8), residual 더하기와 max pool을 store에서 하는 것(§9), 명령을 기록해 두고 다시 쓰는 것(§10), 첫 conv를 채널로 접는 것(§11)이 있다. 전체 구조 그림은 §12에 있다.
 
 용어는 다음과 같다.
 
@@ -915,4 +915,60 @@ google-chrome --headless --disable-gpu --hide-scrollbars --window-size=1200,884 
 
 # PC: 접힌 첫 conv의 호출을 bundle에서 보기 (끝의 7, 7, 2, 3, 48 = KH, KW, stride, pad, 접힌 채널)
 grep -n "preprocess_conv0pack" Debug2_remote/vta/bundles/Resnet50TvTest/resnet50.cpp
+```
+
+## 12. SAVTA의 구조: 이미지 한 장이 지나가는 길 (데이터, 명령, token)
+
+지금의 SAVTA 하나(기본 bitstream `_cr_fr`)를 동작의 차례대로 그린 것이다. 블록을 놓인 자리가 아니라 데이터가 흐르는 차례로 폈다. ETRI의 EVTA에서 systolic GEMM으로 바꿀 때의 블록 그림은 [evta_overview.md](evta_overview.md)의 그림 11에 그대로 있다.
+
+![SAVTA의 구조: 이미지 한 장이 지나가는 길 (데이터, 명령, token)](figs/savta_20_structure.svg)
+
+### 12.1 세 가지 선
+
+| 선 | 무엇 | 길 |
+|---|---|---|
+| 굵은 파랑 | 데이터 | DRAM → HP 포트 → load → inp / wgt buffer → GEMM → acc / out buffer → store → HP 포트 → DRAM |
+| 보라 | 명령 | CPU가 DRAM에 둔 명령 → fetch → load / compute / store의 queue |
+| 초록 | token | load ↔ compute, compute ↔ store. "다 받았다", "다 썼다"를 알리는 기다림 신호 |
+
+- 파란 점선 둘은 곁길이다. ALU는 compute가 acc buffer를 고치는 명령이고, residual은 store가 DRAM에서 읽어 더한다.
+- token이 미리 오게 명령을 짜면 load, GEMM, store가 같은 시각에 돈다(§2).
+
+### 12.2 블록
+
+| 블록 | 하는 일 | 방법 번호 |
+|---|---|---|
+| CPU (vtalib) | 기록해 둔 명령의 복사본을 DRAM에 넣고, 입력을 SAVTA 배치로 줄 세워 둔다 | 9, 11, 12 |
+| DRAM | 명령과 uop, 입력과 activation(SAVTA 배치 그대로), weight와 bias, 결과 | 8 |
+| HP 포트 둘 | SAVTA와 DRAM 사이의 길. 얇은 연결(`axi_thin.v`)과 읽기 FIFO로 묶는다 | 7 |
+| fetch | 명령을 읽어 queue 셋으로 나눈다 | 7 |
+| load | DRAM에서 입력과 weight를 buffer로 읽는다. 요청을 미리 내고 포트 둘로 나눈다 | 3 |
+| compute | 명령을 풀어 GEMM에 step을 보낸다. ALU 16 lane | 7 |
+| GEMM | 16 × 16 systolic 배열 둘(32 × 32, 곱셈 2,048개). bias를 넣고 out에 쓸 때 int8로 줄인다.<br>depthwise 창 회로 | 1, 2, 4, 5 |
+| buffer | inp(두 쪽을 번갈아), wgt(512 entry × 2), acc(32 bit 합), out(int8, 두 page) | 10 |
+| store | buffer의 결과를 DRAM에 쓴다. 쓰면서 residual을 더하고 max pool을 한다 | 3, 6 |
+
+- **클럭 구역.** GEMM은 580 MHz, 그 밖은 403 MHz다. 두 클럭은 buffer(BRAM)를 사이에 두고 만난다. buffer의 한쪽 포트는 load / store가, 다른 쪽은 GEMM이 쓴다.
+- **블록은 모두 직접 쓴 RTL (Verilog)이다(§7).**
+
+### 12.3 숫자
+
+| 항목 | 값 |
+|---|---|
+| 곱셈 (MAC) | 2,048개 (32 × 32 × 2) |
+| 클럭 (MHz) | SAVTA 403.1 / GEMM 579.4 |
+| LUT / BRAM36 / DSP | 47,731 / 225.5 / 593 (DPU B4096: 53,540 / 257 / 562) |
+| buffer의 BRAM36 | wgt 64, acc 64, out 32, inp 29 |
+| HP 포트 | 2개 |
+| ResNet50 한 장 (ms) | 9.67 (103.4 fps) |
+
+- 자원은 [evta_resource_shrink.md](evta_resource_shrink.md) §11, buffer의 BRAM은 같은 문서 §2.1과 §6의 값이다.
+
+### 12.4 명령
+
+```bash
+# PC: 그림 (SVG, 그리고 PNG 사본)
+python3 docs/figs/src/make_evta_runtime_figs.py 20
+google-chrome --headless --disable-gpu --hide-scrollbars --window-size=1200,930 \
+  --screenshot=docs/figs/savta_20_structure.png docs/figs/savta_20_structure.svg
 ```

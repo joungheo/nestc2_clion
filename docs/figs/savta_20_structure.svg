@@ -1,0 +1,186 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="930" viewBox="0 0 1200 930" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif">
+<title>SAVTA의 구조: 이미지 한 장이 지나가는 길 (데이터, 명령, token)</title>
+<defs>
+<marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker>
+<marker id="arb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f5f98"/></marker>
+<marker id="aro" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c06a10"/></marker>
+<marker id="arg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3c8a35"/></marker>
+<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker>
+<marker id="arp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6d4596"/></marker>
+<marker id="ary" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a7b00"/></marker>
+<marker id="ark" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888888"/></marker>
+</defs>
+<rect x="0.0" y="0.0" width="1200.0" height="930.0" rx="0" fill="#ffffff" stroke="none" stroke-width="1.2"/>
+<text x="24.0" y="38.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="22" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">SAVTA의 구조: 이미지 한 장이 지나가는 길 (데이터, 명령, token)</text>
+<rect x="24.0" y="62.0" width="1152.0" height="462.0" rx="10" fill="#fafbfc" stroke="#c9ced6" stroke-width="1.2"/>
+<rect x="462.0" y="296.0" width="566.0" height="162.0" rx="10" fill="#fff8e6" stroke="#d9a441" stroke-width="1.2" stroke-dasharray="6,4"/>
+<text x="472.0" y="451.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="start" font-weight="normal" fill="#8a5a00" xml:space="preserve">GEMM 클럭 580 MHz 구역. buffer가 두 클럭을 잇는다 (그 밖은 SAVTA 클럭 403 MHz)</text>
+<rect x="40.0" y="84.0" width="150.0" height="104.0" rx="8" fill="#fde5cc" stroke="#c06a10" stroke-width="1.5"/>
+<text x="115.0" y="105.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">CPU</text>
+<text x="115.0" y="124.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">runtime (vtalib)</text>
+<text x="115.0" y="140.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">명령의 복사본을 넣고</text>
+<text x="115.0" y="156.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">입력을 줄 세워 둔다</text>
+<rect x="141.0" y="74.0" width="45.0" height="20.0" rx="10" fill="#fff1e6" stroke="#b3541e" stroke-width="1.1"/>
+<text x="163.5" y="89.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="bold" fill="#b3541e" xml:space="preserve">⑨ ⑪ ⑫</text>
+<rect x="40.0" y="246.0" width="150.0" height="232.0" rx="8" fill="#efe6d6" stroke="#8a6d3b" stroke-width="1.5"/>
+<text x="115.0" y="267.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">DRAM</text>
+<text x="115.0" y="286.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">명령, uop</text>
+<text x="115.0" y="302.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve"></text>
+<text x="115.0" y="318.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">입력, activation</text>
+<text x="115.0" y="334.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">(SAVTA 배치 그대로)</text>
+<text x="115.0" y="350.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve"></text>
+<text x="115.0" y="366.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">weight, bias</text>
+<text x="115.0" y="382.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve"></text>
+<text x="115.0" y="398.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">결과</text>
+<rect x="169.0" y="236.0" width="17.0" height="20.0" rx="10" fill="#fff1e6" stroke="#b3541e" stroke-width="1.1"/>
+<text x="177.5" y="251.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="bold" fill="#b3541e" xml:space="preserve">⑧</text>
+<line x1="115.0" y1="190.0" x2="115.0" y2="244.0" stroke="#333333" stroke-width="1.5" marker-end="url(#ara)"/>
+<rect x="212.0" y="246.0" width="62.0" height="232.0" rx="8" fill="#eeeeee" stroke="#777777" stroke-width="1.5"/>
+<text x="243.0" y="267.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">HP</text>
+<text x="243.0" y="286.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">포트</text>
+<text x="243.0" y="302.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">둘</text>
+<text x="243.0" y="318.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve"></text>
+<text x="243.0" y="334.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">얇은</text>
+<text x="243.0" y="350.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">연결,</text>
+<text x="243.0" y="366.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">읽기</text>
+<text x="243.0" y="382.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">FIFO</text>
+<line x1="192.0" y1="362.0" x2="210.0" y2="362.0" stroke="#333333" stroke-width="1.8" marker-end="url(#ara)" marker-start="url(#ara)"/>
+<rect x="306.0" y="96.0" width="150.0" height="66.0" rx="8" fill="#ece2f4" stroke="#6d4596" stroke-width="1.5"/>
+<text x="381.0" y="117.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.5" text-anchor="middle" font-weight="bold" fill="#3f2466" xml:space="preserve">fetch</text>
+<text x="381.0" y="136.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">명령을 읽어 queue 셋으로</text>
+<text x="381.0" y="152.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">나눠 준다</text>
+<path d="M243,244 L243,129 L303,129" fill="none" stroke="#6d4596" stroke-width="1.6" marker-end="url(#arp)"/>
+<text x="250.0" y="122.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="start" font-weight="normal" fill="#6d4596" xml:space="preserve">명령</text>
+<path d="M381,164 L381,326" fill="none" stroke="#6d4596" stroke-width="1.6" marker-end="url(#arp)"/>
+<text x="375.0" y="292.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="end" font-weight="normal" fill="#6d4596" xml:space="preserve">load queue</text>
+<path d="M458,129 L690,129 L690,180" fill="none" stroke="#6d4596" stroke-width="1.6" marker-end="url(#arp)"/>
+<text x="520.0" y="122.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="start" font-weight="normal" fill="#6d4596" xml:space="preserve">compute queue</text>
+<path d="M381,94 L381,78 L1124,78 L1124,326" fill="none" stroke="#6d4596" stroke-width="1.6" marker-end="url(#arp)"/>
+<text x="900.0" y="72.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="start" font-weight="normal" fill="#6d4596" xml:space="preserve">store queue</text>
+<rect x="626.0" y="182.0" width="250.0" height="74.0" rx="8" fill="#dce8f5" stroke="#2f5f98" stroke-width="1.5"/>
+<text x="751.0" y="203.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.5" text-anchor="middle" font-weight="bold" fill="#1f3f66" xml:space="preserve">compute</text>
+<text x="751.0" y="222.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">명령을 풀어 GEMM에 step을 보낸다</text>
+<text x="751.0" y="238.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">ALU 16 lane (acc를 고치는 명령)</text>
+<line x1="751.0" y1="258.0" x2="751.0" y2="304.0" stroke="#2f5f98" stroke-width="1.6" marker-end="url(#arb)"/>
+<text x="757.0" y="284.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="start" font-weight="normal" fill="#2f5f98" xml:space="preserve">step (uop)</text>
+<path d="M878,205 L958,205 L958,314" fill="none" stroke="#2f5f98" stroke-width="1.3" marker-end="url(#arb)" stroke-dasharray="4,3"/>
+<text x="884.0" y="199.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="start" font-weight="normal" fill="#2f5f98" xml:space="preserve">ALU</text>
+<rect x="306.0" y="328.0" width="140.0" height="96.0" rx="8" fill="#dce8f5" stroke="#2f5f98" stroke-width="1.5"/>
+<text x="376.0" y="349.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.5" text-anchor="middle" font-weight="bold" fill="#1f3f66" xml:space="preserve">load</text>
+<text x="376.0" y="368.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">DRAM → buffer</text>
+<text x="376.0" y="384.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">요청을 미리 낸다</text>
+<text x="376.0" y="400.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">포트 둘로 나눠 읽는다</text>
+<rect x="425.0" y="318.0" width="17.0" height="20.0" rx="10" fill="#fff1e6" stroke="#b3541e" stroke-width="1.1"/>
+<text x="433.5" y="333.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="bold" fill="#b3541e" xml:space="preserve">③</text>
+<line x1="276.0" y1="376.0" x2="304.0" y2="376.0" stroke="#2f5f98" stroke-width="3" marker-end="url(#arb)"/>
+<rect x="474.0" y="316.0" width="122.0" height="54.0" rx="8" fill="#eeeeee" stroke="#777777" stroke-width="1.5"/>
+<text x="535.0" y="337.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">inp buffer</text>
+<text x="535.0" y="356.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">두 쪽을 번갈아</text>
+<rect x="474.0" y="376.0" width="122.0" height="54.0" rx="8" fill="#eeeeee" stroke="#777777" stroke-width="1.5"/>
+<text x="535.0" y="397.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">wgt buffer</text>
+<text x="535.0" y="416.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">512 entry × 2</text>
+<line x1="448.0" y1="346.0" x2="472.0" y2="346.0" stroke="#2f5f98" stroke-width="3" marker-end="url(#arb)"/>
+<line x1="448.0" y1="402.0" x2="472.0" y2="402.0" stroke="#2f5f98" stroke-width="3" marker-end="url(#arb)"/>
+<rect x="626.0" y="306.0" width="250.0" height="124.0" rx="8" fill="#fff3c4" stroke="#9a7b00" stroke-width="1.5"/>
+<text x="751.0" y="327.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.5" text-anchor="middle" font-weight="bold" fill="#5a4600" xml:space="preserve">GEMM (systolic)</text>
+<text x="751.0" y="346.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">16 × 16 배열 둘 = 32 × 32</text>
+<text x="751.0" y="362.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">곱셈 2,048개를 한 clock에</text>
+<text x="751.0" y="378.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve"></text>
+<text x="751.0" y="394.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">bias를 넣고, out에 쓸 때 int8로  ②</text>
+<text x="751.0" y="410.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">depthwise 창 회로</text>
+<rect x="827.0" y="296.0" width="45.0" height="20.0" rx="10" fill="#fff1e6" stroke="#b3541e" stroke-width="1.1"/>
+<text x="849.5" y="311.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="bold" fill="#b3541e" xml:space="preserve">① ④ ⑤</text>
+<line x1="598.0" y1="372.0" x2="624.0" y2="372.0" stroke="#2f5f98" stroke-width="3" marker-end="url(#arb)"/>
+<rect x="902.0" y="316.0" width="114.0" height="54.0" rx="8" fill="#eeeeee" stroke="#777777" stroke-width="1.5"/>
+<text x="959.0" y="337.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">acc buffer</text>
+<text x="959.0" y="356.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">32 bit 합</text>
+<rect x="902.0" y="376.0" width="114.0" height="54.0" rx="8" fill="#eeeeee" stroke="#777777" stroke-width="1.5"/>
+<text x="959.0" y="397.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.5" text-anchor="middle" font-weight="bold" fill="#222222" xml:space="preserve">out buffer</text>
+<text x="959.0" y="416.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">int8, 두 page</text>
+<line x1="878.0" y1="346.0" x2="900.0" y2="346.0" stroke="#2f5f98" stroke-width="3" marker-end="url(#arb)"/>
+<line x1="878.0" y1="402.0" x2="900.0" y2="402.0" stroke="#2f5f98" stroke-width="3" marker-end="url(#arb)"/>
+<rect x="1040.0" y="328.0" width="126.0" height="96.0" rx="8" fill="#dce8f5" stroke="#2f5f98" stroke-width="1.5"/>
+<text x="1103.0" y="349.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="14.5" text-anchor="middle" font-weight="bold" fill="#1f3f66" xml:space="preserve">store</text>
+<text x="1103.0" y="368.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">buffer → DRAM</text>
+<text x="1103.0" y="384.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">쓰면서 residual을</text>
+<text x="1103.0" y="400.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#333333" xml:space="preserve">더하고 max pool</text>
+<rect x="1131.0" y="318.0" width="31.0" height="20.0" rx="10" fill="#fff1e6" stroke="#b3541e" stroke-width="1.1"/>
+<text x="1146.5" y="333.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="bold" fill="#b3541e" xml:space="preserve">③ ⑥</text>
+<line x1="1018.0" y1="402.0" x2="1038.0" y2="402.0" stroke="#2f5f98" stroke-width="3" marker-end="url(#arb)"/>
+<path d="M1124,426 L1124,500 L276,500 L276,470" fill="none" stroke="#2f5f98" stroke-width="3" marker-end="url(#arb)"/>
+<text x="700.0" y="516.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#2f5f98" xml:space="preserve">결과를 DRAM에 쓴다 (포트 둘을 번갈아)</text>
+<path d="M276,466 L290,466 L290,484 L1082,484 L1082,426" fill="none" stroke="#2f5f98" stroke-width="1.5" marker-end="url(#arb)" stroke-dasharray="5,3"/>
+<text x="700.0" y="478.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="middle" font-weight="normal" fill="#2f5f98" xml:space="preserve">residual 읽기</text>
+<path d="M420,326 L420,219 L624,219" fill="none" stroke="#3c8a35" stroke-width="1.6" marker-end="url(#arg)"/>
+<path d="M624,232 L432,232 L432,326" fill="none" stroke="#3c8a35" stroke-width="1.6" marker-end="url(#arg)"/>
+<text x="440.0" y="212.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="start" font-weight="normal" fill="#3c8a35" xml:space="preserve">token: 다 받았다 / 다 썼다</text>
+<path d="M878,222 L1060,222 L1060,326" fill="none" stroke="#3c8a35" stroke-width="1.6" marker-end="url(#arg)"/>
+<path d="M1072,326 L1072,234 L878,234" fill="none" stroke="#3c8a35" stroke-width="1.6" marker-end="url(#arg)"/>
+<text x="968.0" y="250.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="start" font-weight="normal" fill="#3c8a35" xml:space="preserve">token</text>
+<rect x="1040.0" y="190.0" width="60.0" height="20.0" rx="10" fill="#fff1e6" stroke="#b3541e" stroke-width="1.1"/>
+<text x="1070.0" y="205.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="bold" fill="#b3541e" xml:space="preserve">⑩</text>
+<rect x="444.0" y="176.0" width="28.0" height="20.0" rx="10" fill="#fff1e6" stroke="#b3541e" stroke-width="1.1"/>
+<text x="458.0" y="191.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="middle" font-weight="bold" fill="#b3541e" xml:space="preserve">⑩</text>
+<text x="866.0" y="104.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="start" font-weight="bold" fill="#b3541e" xml:space="preserve">⑦ 블록은 모두 직접 쓴 RTL (Verilog)</text>
+<line x1="540.0" y1="100.0" x2="566.0" y2="100.0" stroke="#2f5f98" stroke-width="3"/>
+<text x="572.0" y="104.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">데이터</text>
+<line x1="627.9" y1="100.0" x2="653.9" y2="100.0" stroke="#6d4596" stroke-width="1.6"/>
+<text x="659.9" y="104.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">명령</text>
+<line x1="704.5" y1="100.0" x2="730.5" y2="100.0" stroke="#3c8a35" stroke-width="1.6"/>
+<text x="736.5" y="104.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">token (기다림 신호)</text>
+<rect x="24.0" y="540.0" width="1152.0" height="96.0" rx="10" fill="#fafbfc" stroke="#c9ced6" stroke-width="1.2"/>
+<text x="44.0" y="568.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15.5" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">tile 하나의 차례</text>
+<rect x="190.0" y="552.0" width="180.0" height="72.0" rx="7" fill="#ffffff" stroke="#b9c0c9" stroke-width="1.2"/>
+<text x="202.0" y="572.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="bold" fill="#1f3f66" xml:space="preserve">1  fetch</text>
+<text x="202.0" y="591.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">명령을 load, compute,</text>
+<text x="202.0" y="607.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">store의 queue에 넣는다</text>
+<line x1="371.0" y1="588.0" x2="385.0" y2="588.0" stroke="#888888" stroke-width="1.3" marker-end="url(#ark)"/>
+<rect x="386.0" y="552.0" width="180.0" height="72.0" rx="7" fill="#ffffff" stroke="#b9c0c9" stroke-width="1.2"/>
+<text x="398.0" y="572.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="bold" fill="#1f3f66" xml:space="preserve">2  load</text>
+<text x="398.0" y="591.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">입력과 weight를</text>
+<text x="398.0" y="607.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">buffer로 읽는다</text>
+<line x1="567.0" y1="588.0" x2="581.0" y2="588.0" stroke="#888888" stroke-width="1.3" marker-end="url(#ark)"/>
+<rect x="582.0" y="552.0" width="180.0" height="72.0" rx="7" fill="#ffffff" stroke="#b9c0c9" stroke-width="1.2"/>
+<text x="594.0" y="572.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="bold" fill="#1f3f66" xml:space="preserve">3  GEMM</text>
+<text x="594.0" y="591.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">곱하고 더한다.</text>
+<text x="594.0" y="607.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">int8로 줄여 out에 쓴다</text>
+<line x1="763.0" y1="588.0" x2="777.0" y2="588.0" stroke="#888888" stroke-width="1.3" marker-end="url(#ark)"/>
+<rect x="778.0" y="552.0" width="180.0" height="72.0" rx="7" fill="#ffffff" stroke="#b9c0c9" stroke-width="1.2"/>
+<text x="790.0" y="572.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="bold" fill="#1f3f66" xml:space="preserve">4  store</text>
+<text x="790.0" y="591.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">out을 DRAM에 쓴다.</text>
+<text x="790.0" y="607.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">쓰면서 더하고 고른다</text>
+<rect x="974.0" y="552.0" width="180.0" height="72.0" rx="7" fill="#dcefd6" stroke="#3c8a35" stroke-width="1.2"/>
+<text x="986.0" y="572.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="bold" fill="#225a1d" xml:space="preserve">겹침</text>
+<text x="986.0" y="591.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">3과 4가 도는 동안 다음</text>
+<text x="986.0" y="607.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">tile의 2가 이미 돈다</text>
+<rect x="24.0" y="652.0" width="1152.0" height="150.0" rx="10" fill="#fafbfc" stroke="#c9ced6" stroke-width="1.2"/>
+<text x="44.0" y="680.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15.5" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">번호 = 중요한 방법 12개가 사는 자리</text>
+<text x="44.0" y="702.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#b3541e" xml:space="preserve">①</text>
+<text x="66.0" y="702.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.3" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">systolic GEMM (weight는 칸에, 입력을 흘림)</text>
+<text x="44.0" y="725.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#b3541e" xml:space="preserve">②</text>
+<text x="66.0" y="725.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.3" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">int8로 줄이는 일과 bias를 GEMM 안에서</text>
+<text x="44.0" y="748.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#b3541e" xml:space="preserve">③</text>
+<text x="66.0" y="748.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.3" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">load / store를 RTL DMA로 (요청을 미리)</text>
+<text x="44.0" y="771.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#b3541e" xml:space="preserve">④</text>
+<text x="66.0" y="771.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.3" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">GEMM만 따로 빠른 클럭 (580 MHz)</text>
+<text x="424.0" y="702.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#b3541e" xml:space="preserve">⑤</text>
+<text x="446.0" y="702.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.3" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">32 × 32 GEMM (배열 둘, DSP 하나에 곱 둘)</text>
+<text x="424.0" y="725.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#b3541e" xml:space="preserve">⑥</text>
+<text x="446.0" y="725.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.3" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">residual 더하기, max pool을 store에서</text>
+<text x="424.0" y="748.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#b3541e" xml:space="preserve">⑦</text>
+<text x="446.0" y="748.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.3" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">모든 블록을 RTL로, 자원 줄이기</text>
+<text x="424.0" y="771.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#b3541e" xml:space="preserve">⑧</text>
+<text x="446.0" y="771.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.3" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">layer 사이를 SAVTA 배치 그대로</text>
+<text x="804.0" y="702.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#b3541e" xml:space="preserve">⑨</text>
+<text x="826.0" y="702.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.3" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">명령을 기록해 두고 복사본만 돌림</text>
+<text x="804.0" y="725.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#b3541e" xml:space="preserve">⑩</text>
+<text x="826.0" y="725.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.3" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">token을 앞당겨 load, store, GEMM을 겹침</text>
+<text x="804.0" y="748.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#b3541e" xml:space="preserve">⑪</text>
+<text x="826.0" y="748.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.3" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">첫 conv를 채널로 접음</text>
+<text x="804.0" y="771.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#b3541e" xml:space="preserve">⑫</text>
+<text x="826.0" y="771.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.3" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">conv마다 tile과 thread를 재서 고름</text>
+<rect x="24.0" y="818.0" width="1152.0" height="92.0" rx="10" fill="#fff6d6" stroke="#c9a400" stroke-width="1.6"/>
+<text x="44.0" y="850.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="16.5" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">지금의 SAVTA 하나: 곱셈 2,048개 (32 × 32 × 2), SAVTA 403 MHz / GEMM 580 MHz, ResNet50 한 장 9.67 ms (103.4 fps)</text>
+<text x="44.0" y="876.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">· 자원: LUT 47,731 · BRAM36 225.5 · DSP 593  (AMD DPU B4096은 53,540 · 257 · 562).  HP 포트 2개, HLS 블록 없음</text>
+<text x="44.0" y="896.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">· buffer(BRAM): wgt 64 · acc 64 · out 32 · inp 29.  GEMM과 buffer만 빠른 클럭에 있고, 그 밖의 블록은 buffer를 사이에 두고 만난다</text>
+</svg>

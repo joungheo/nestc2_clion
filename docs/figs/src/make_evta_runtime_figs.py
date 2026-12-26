@@ -1790,6 +1790,120 @@ def f19():
     s.text(44, KY + 81, "· 일반형: K × K / stride s, 채널 C → ceil(K / s) × 1 / stride 1, 채널 s · K · C. ResNet50의 첫 conv도 같고, DeiT의 patch 나누기는 1 × 1이 된다", 13, color="#333333")
     return s
 
+#### JO added (2026-12-26): the SAVTA structure as it runs (the default single bitstream _cr_fr: all RTL, SAVTA clock 403 MHz,
+#### GEMM clock 580 MHz, two HP ports), with the numbers of the twelve methods where they live. The October EVTA block
+#### diagram (evta_fig11_evta_block.svg, make_evta_struct_figs.py) stays as it is.
+@fig(20, "structure")
+def f20():
+    s = Svg(1200, 930, "SAVTA의 구조: 이미지 한 장이 지나가는 길 (데이터, 명령, token)")
+    BL, PU, GR = "#2f5f98", "#6d4596", "#3c8a35"
+    NUMC = "#b3541e"
+    def box(x, y, w, h, f, st, title, lines, tc="#222222", nums=None, sw=1.5):
+        s.rect(x, y, w, h, f, st, sw, 8)
+        s.text(x + w / 2, y + 21, title, 14.5, anchor="middle", weight="bold", color=tc)
+        for k, ln in enumerate(lines):
+            s.text(x + w / 2, y + 40 + k * 16, ln, 11.3, anchor="middle", color="#333333")
+        if nums:
+            bw_ = tw(nums, 12.5) + 10
+            s.rect(x + w - bw_ - 4, y - 10, bw_, 20, "#fff1e6", NUMC, 1.1, 10)
+            s.text(x + w - bw_ / 2 - 4, y + 5, nums, 12.5, anchor="middle", weight="bold", color=NUMC)
+    # ---------------- the diagram
+    s.rect(24, 62, 1152, 462, "#fafbfc", "#c9ced6", 1.2, 10)
+    # clock zone of the GEMM (behind everything)
+    s.rect(462, 296, 566, 162, "#fff8e6", "#d9a441", 1.2, 10, dash="6,4")
+    s.text(472, 451, "GEMM 클럭 580 MHz 구역. buffer가 두 클럭을 잇는다 (그 밖은 SAVTA 클럭 403 MHz)", 11.3, color="#8a5a00")
+    # CPU, DRAM, HP ports
+    box(40, 84, 150, 104, "#fde5cc", "#c06a10", "CPU", ("runtime (vtalib)", "명령의 복사본을 넣고", "입력을 줄 세워 둔다"), nums="⑨ ⑪ ⑫")
+    box(40, 246, 150, 232, "#efe6d6", "#8a6d3b", "DRAM", ("명령, uop", "", "입력, activation", "(SAVTA 배치 그대로)", "", "weight, bias", "", "결과"), nums="⑧")
+    s.arrow(115, 190, 115, 244, "a", 1.5)
+    box(212, 246, 62, 232, "#eeeeee", "#777777", "HP", ("포트", "둘", "", "얇은", "연결,", "읽기", "FIFO"))
+    s.arrow(192, 362, 210, 362, "a", 1.8, both=True)
+    # fetch and the instruction queues (purple)
+    box(306, 96, 150, 66, "#ece2f4", PU, "fetch", ("명령을 읽어 queue 셋으로", "나눠 준다"), "#3f2466")
+    s.path("M243,244 L243,129 L303,129", PU, 1.6, arrow="p")
+    s.text(250, 122, "명령", 11, color=PU)
+    s.path("M381,164 L381,326", PU, 1.6, arrow="p")
+    s.text(375, 292, "load queue", 11, anchor="end", color=PU)
+    s.path("M458,129 L690,129 L690,180", PU, 1.6, arrow="p")
+    s.text(520, 122, "compute queue", 11, color=PU)
+    s.path("M381,94 L381,78 L1124,78 L1124,326", PU, 1.6, arrow="p")
+    s.text(900, 72, "store queue", 11, color=PU)
+    # compute
+    box(626, 182, 250, 74, "#dce8f5", BL, "compute", ("명령을 풀어 GEMM에 step을 보낸다", "ALU 16 lane (acc를 고치는 명령)"), "#1f3f66")
+    s.arrow(751, 258, 751, 304, "b", 1.6)
+    s.text(757, 284, "step (uop)", 11, color=BL)
+    s.path("M878,205 L958,205 L958,314", BL, 1.3, arrow="b", dash="4,3")
+    s.text(884, 199, "ALU", 11, color=BL)
+    # data path (blue, thick)
+    box(306, 328, 140, 96, "#dce8f5", BL, "load", ("DRAM → buffer", "요청을 미리 낸다", "포트 둘로 나눠 읽는다"), "#1f3f66", nums="③")
+    s.arrow(276, 376, 304, 376, "b", 3)
+    box(474, 316, 122, 54, "#eeeeee", "#777777", "inp buffer", ("두 쪽을 번갈아",))
+    box(474, 376, 122, 54, "#eeeeee", "#777777", "wgt buffer", ("512 entry × 2",))
+    s.arrow(448, 346, 472, 346, "b", 3)
+    s.arrow(448, 402, 472, 402, "b", 3)
+    box(626, 306, 250, 124, "#fff3c4", "#9a7b00", "GEMM (systolic)", ("16 × 16 배열 둘 = 32 × 32", "곱셈 2,048개를 한 clock에", "", "bias를 넣고, out에 쓸 때 int8로  ②", "depthwise 창 회로"), "#5a4600", nums="① ④ ⑤")
+    s.arrow(598, 372, 624, 372, "b", 3)
+    box(902, 316, 114, 54, "#eeeeee", "#777777", "acc buffer", ("32 bit 합",))
+    box(902, 376, 114, 54, "#eeeeee", "#777777", "out buffer", ("int8, 두 page",))
+    s.arrow(878, 346, 900, 346, "b", 3)
+    s.arrow(878, 402, 900, 402, "b", 3)
+    box(1040, 328, 126, 96, "#dce8f5", BL, "store", ("buffer → DRAM", "쓰면서 residual을", "더하고 max pool"), "#1f3f66", nums="③ ⑥")
+    s.arrow(1018, 402, 1038, 402, "b", 3)
+    s.path("M1124,426 L1124,500 L276,500 L276,470", BL, 3, arrow="b")
+    s.text(700, 516, "결과를 DRAM에 쓴다 (포트 둘을 번갈아)", 11.3, anchor="middle", color=BL)
+    s.path("M276,466 L290,466 L290,484 L1082,484 L1082,426", BL, 1.5, arrow="b", dash="5,3")
+    s.text(700, 478, "residual 읽기", 11.3, anchor="middle", color=BL)
+    # tokens (green)
+    s.path("M420,326 L420,219 L624,219", GR, 1.6, arrow="g")
+    s.path("M624,232 L432,232 L432,326", GR, 1.6, arrow="g")
+    s.text(440, 212, "token: 다 받았다 / 다 썼다", 11, color=GR)
+    s.path("M878,222 L1060,222 L1060,326", GR, 1.6, arrow="g")
+    s.path("M1072,326 L1072,234 L878,234", GR, 1.6, arrow="g")
+    s.text(968, 250, "token", 11, color=GR)
+    s.rect(1040, 190, 60, 20, "#fff1e6", NUMC, 1.1, 10)
+    s.text(1070, 205, "⑩", 12.5, anchor="middle", weight="bold", color=NUMC)
+    s.rect(444, 176, 28, 20, "#fff1e6", NUMC, 1.1, 10)
+    s.text(458, 191, "⑩", 12.5, anchor="middle", weight="bold", color=NUMC)
+    s.text(866, 104, "⑦ 블록은 모두 직접 쓴 RTL (Verilog)", 11.3, weight="bold", color=NUMC)
+    # line legend
+    lx = 540
+    for col, w_, lab in ((BL, 3, "데이터"), (PU, 1.6, "명령"), (GR, 1.6, "token (기다림 신호)")):
+        s.line(lx, 100, lx + 26, 100, col, w_)
+        s.text(lx + 32, 104, lab, 11.3, color="#333333")
+        lx += 32 + tw(lab, 11.3) + 22
+    # ---------------- one tile, step by step
+    s.rect(24, 540, 1152, 96, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(44, 568, "tile 하나의 차례", 15.5, weight="bold")
+    steps = (("1  fetch", "명령을 load, compute,", "store의 queue에 넣는다"), ("2  load", "입력과 weight를", "buffer로 읽는다"), ("3  GEMM", "곱하고 더한다.", "int8로 줄여 out에 쓴다"),
+             ("4  store", "out을 DRAM에 쓴다.", "쓰면서 더하고 고른다"), ("겹침", "3과 4가 도는 동안 다음", "tile의 2가 이미 돈다"))
+    for k, (t, l1, l2) in enumerate(steps):
+        x = 190 + k * 196
+        last = k == 4
+        s.rect(x, 552, 180, 72, "#dcefd6" if last else "#ffffff", GR if last else "#b9c0c9", 1.2, 7)
+        s.text(x + 12, 572, t, 12.5, weight="bold", color="#225a1d" if last else "#1f3f66")
+        s.text(x + 12, 591, l1, 11.3, color="#444444")
+        s.text(x + 12, 607, l2, 11.3, color="#444444")
+        if k < 3:
+            s.arrow(x + 181, 588, x + 195, 588, "k", 1.3)
+    # ---------------- the twelve methods, where they live
+    s.rect(24, 652, 1152, 150, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(44, 680, "번호 = 중요한 방법 12개가 사는 자리", 15.5, weight="bold")
+    meth = (("①", "systolic GEMM (weight는 칸에, 입력을 흘림)"), ("②", "int8로 줄이는 일과 bias를 GEMM 안에서"), ("③", "load / store를 RTL DMA로 (요청을 미리)"),
+            ("④", "GEMM만 따로 빠른 클럭 (580 MHz)"), ("⑤", "32 × 32 GEMM (배열 둘, DSP 하나에 곱 둘)"), ("⑥", "residual 더하기, max pool을 store에서"),
+            ("⑦", "모든 블록을 RTL로, 자원 줄이기"), ("⑧", "layer 사이를 SAVTA 배치 그대로"), ("⑨", "명령을 기록해 두고 복사본만 돌림"),
+            ("⑩", "token을 앞당겨 load, store, GEMM을 겹침"), ("⑪", "첫 conv를 채널로 접음"), ("⑫", "conv마다 tile과 thread를 재서 고름"))
+    for k, (n, t) in enumerate(meth):
+        x, y = 44 + (k // 4) * 380, 702 + (k % 4) * 23
+        s.text(x, y, n, 13, weight="bold", color=NUMC)
+        s.text(x + 22, y, t, 12.3, color="#333333")
+    # ---------------- numbers
+    KY = 818
+    s.rect(24, KY, 1152, 92, "#fff6d6", "#c9a400", 1.6, 10)
+    s.text(44, KY + 32, "지금의 SAVTA 하나: 곱셈 2,048개 (32 × 32 × 2), SAVTA 403 MHz / GEMM 580 MHz, ResNet50 한 장 9.67 ms (103.4 fps)", 16.5, weight="bold")
+    s.text(44, KY + 58, "· 자원: LUT 47,731 · BRAM36 225.5 · DSP 593  (AMD DPU B4096은 53,540 · 257 · 562).  HP 포트 2개, HLS 블록 없음", 13, color="#333333")
+    s.text(44, KY + 78, "· buffer(BRAM): wgt 64 · acc 64 · out 32 · inp 29.  GEMM과 buffer만 빠른 클럭에 있고, 그 밖의 블록은 buffer를 사이에 두고 만난다", 13, color="#333333")
+    return s
+
 
 def main():
     nums = [int(a) for a in sys.argv[1:]] or sorted(FIGS)

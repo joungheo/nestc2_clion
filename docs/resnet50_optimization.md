@@ -38,6 +38,10 @@ runtime과 컴파일러
 
 그림이 있는 방법은 1, 4, 5번(systolic GEMM, 32 × 32), 2번(int8로 줄이는 일과 bias를 GEMM 안에서), 3번(RTL DMA), 6번(residual 더하기와 max pool을 store에서), 7번(HLS로 변환한 블록을 모두 RTL로), 8번(layer 사이를 SAVTA 배치 그대로), 9번(명령을 기록해 두고 다시 쓰기), 10번(겹치기), 11번(첫 conv를 채널로 접기), 12번(conv schedule 탐색)이다. 나머지는 그리는 대로 여기에 더한다.
 
+**전체 구조.** 아래 그림은 지금의 SAVTA 하나를 이미지 한 장이 지나가는 차례로 그린 것이다. 굵은 파란 선이 데이터(DRAM → load → buffer → GEMM → buffer → store → DRAM), 보라 선이 명령(fetch가 queue 셋으로 나눔), 초록 선이 token(블록끼리의 기다림 신호)이다. 번호는 위 표의 방법이 사는 자리다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §12에 있다.
+
+![SAVTA의 구조: 이미지 한 장이 지나가는 길 (데이터, 명령, token)](figs/savta_20_structure.svg)
+
 **1, 4, 5번: systolic GEMM과 32 × 32.** 칸이 이웃 칸과만 이어져서 array를 키워도 가장 긴 배선이 늘지 않는다. 그래서 16 × 16(DSP 256)과 32 × 32(DSP 512)가 같은 579.41 MHz로 돈다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §3에 있다.
 
 ![Systolic array GEMM: weight는 칸에 두고 입력을 흘린다](figs/savta_11_systolic_gemm.svg)
