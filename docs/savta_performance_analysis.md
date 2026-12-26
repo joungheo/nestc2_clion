@@ -3,7 +3,7 @@
 <style>table { border-collapse: collapse; } table, th, td { border: 1.5px solid #000 !important; } th, td { padding: 3px 6px; }</style>
 
 SAVTA(Vertune의 하드웨어 NPU IP)가 한 장을 처리하는 시간이 어디에 쓰이는지 재고 그림으로 보인다.
-분석을 하나씩 절로 더해 간다. 지금은 ResNet50에서 load, store, compute가 겹치는 정도(§2), systolic array GEMM의 구조(§3), RTL load / store(§4), layer 사이를 SAVTA 배치 그대로 두기(§5), conv schedule 탐색(§6), HLS 블록을 모두 RTL로 바꾼 것(§7), int8로 줄이는 일과 bias를 GEMM 안에서 하는 것(§8), residual 더하기와 max pool을 store에서 하는 것(§9), 명령을 기록해 두고 다시 쓰는 것(§10)이 있다.
+분석을 하나씩 절로 더해 간다. 지금은 ResNet50에서 load, store, compute가 겹치는 정도(§2), systolic array GEMM의 구조(§3), RTL load / store(§4), layer 사이를 SAVTA 배치 그대로 두기(§5), conv schedule 탐색(§6), HLS 블록을 모두 RTL로 바꾼 것(§7), int8로 줄이는 일과 bias를 GEMM 안에서 하는 것(§8), residual 더하기와 max pool을 store에서 하는 것(§9), 명령을 기록해 두고 다시 쓰는 것(§10), 첫 conv를 채널로 접는 것(§11)이 있다.
 
 용어는 다음과 같다.
 
@@ -856,4 +856,63 @@ ls /home/xilinx/JO/rdump | wc -l                                              # 
 cat /home/xilinx/JO/rdump/* | grep -c -E "^[0-9]+ (LOAD|STORE|GEMM|ALU|FINISH)"   # 명령 수
 cat /home/xilinx/JO/rdump/* | grep -c "^uop"                                  # uop 수
 sudo rm -r /home/xilinx/JO/rdump
+```
+
+## 11. 첫 conv를 채널로 접는다: 7 × 7 / stride 2를 4 × 1로 바꿔 곱셈기가 0을 곱하지 않게 한다
+
+첫 conv(conv0)는 다른 conv와 모양이 다르다. 입력 채널이 3개(R, G, B)뿐이고 창이 크며(7 × 7) 두 칸씩 건너뛴다(stride 2). SAVTA의 GEMM에 그대로 올리면 곱셈기의 대부분이 0을 곱한다.
+
+![첫 conv를 채널로 접는다: 7 × 7 / stride 2를 4 × 1로 바꿔 곱셈기가 0을 곱하지 않게 한다](figs/savta_19_conv0_pack.svg)
+
+### 11.1 문제 (그림 위)
+
+- GEMM은 한 step에 입력 채널 16개 묶음 하나를 곱한다. 3채널 입력을 16칸에 맞추려고 13칸을 0으로 채우면, step마다 곱셈기의 13/16이 0을 곱한다.
+- 그 step을 창의 칸마다, 7 × 7 = 49번 한다.
+
+### 11.2 접는 방법 (그림 가운데)
+
+| 걸음 | 하는 일 | 값의 수 |
+|---|---|---|
+| ① 가로 한 줄을 채널로 | 창의 가로 7칸 × 색 3개를 한 픽셀의 채널로 줄 세운다 | 7 × 3 = 21 |
+| ② 두 줄을 한 픽셀에 | 창이 2줄씩 건너뛰므로 이웃한 두 줄을 같이 넣는다 | 21 × 2 = 42 → 48채널 |
+
+- **접힌 입력.** 접힌 픽셀 (q, x)의 채널 (dh · 7 + j) · 3 + c는 pad를 넣은 입력의 (2q + dh, 2x + j, c)다(dh = 0, 1, j = 0 – 6, c = 0 – 2). 42개 값 뒤의 6칸은 0이다.
+- **접힌 conv.** 가로로는 접힌 픽셀 하나가 창의 폭을 다 담아 폭이 1이 된다. 세로로는 두 줄씩 4묶음이라 높이가 4다(8줄, 남는 줄 7의 weight는 0). 그래서 4 × 1 / stride 1 / 48채널이다.
+- **출력 byte가 같다.** 더하는 값들이 같고 자리만 다르다. conv 출력을 0으로 채운 길과 byte 단위로 견줘 확인했다.
+- ResNet의 입력 224 × 224는 접으면 115 × 112 × 48이 된다.
+
+### 11.3 세어 보기 (그림 아래 왼쪽)
+
+출력 한 칸, 출력 채널 묶음 하나를 만드는 GEMM step이다.
+
+| | 창의 칸 | 채널 묶음 | step | 일하는 곱셈기 |
+|---|---|---|---|---|
+| 앞서 (0으로 채움) | 7 × 7 = 49 | 1 | 49 | 3 / 16 = 19 % |
+| 지금 (접음) | 4 × 1 = 4 | 3 | 12 | 147 / 192 = 77 % |
+
+- 77 %는 4칸 × 48채널 = 192 가운데 원래 값이 7 × 7 × 3 = 147이라는 뜻이다. 0인 45칸은 채널을 16의 배수로 맞춘 6 × 4 = 24칸과 줄 7의 21칸이다.
+- 지금의 32 × 32 GEMM은 입력 묶음 둘을 한 step에 곱해 8번이다.
+
+### 11.4 얻은 것, 누가 하나
+
+| 잰 것 (Resnet18, systolic 400 MHz 판) | 앞<br>ms | 뒤<br>ms | 변화<br>% |
+|---|---|---|---|
+| 첫 conv가 SAVTA에서 도는 시간 | 9.13 | 3.64 | −60 |
+| 한 장 (CPU 1 core) | 34.48 | 29.19 | −15 |
+
+- 값은 넣을 때 잰 것이다([resnet18_optimization.md](resnet18_optimization.md) §3.12). 지금의 기본 bitstream에서 접기를 끄고 재지는 않았다(bundle과 실행 파일을 따로 만들어야 한다).
+- **컴파일러가 한다.** 채널이 적은 첫 conv를 찾아(`VTASave.cpp` `getConv0Pack`, model-compiler `-vta-conv0-pack`, 기본 켬) weight를 접힌 자리에 써 두고, 입력 복사가 접도록 호출을 낸다(vtalib `preprocess_conv0pack`). 접는 일은 CPU가 입력을 SAVTA 배치로 복사할 때 같이 한다.
+- **하드웨어는 그대로다.** 자원의 변화가 없다.
+- **일반형.** K × K / stride s, 채널 C인 첫 conv는 ceil(K / s) × 1 / stride 1, 채널 s · K · C(16의 배수로 올림)가 된다. ResNet50의 첫 conv도 같은 모양이고, DeiT의 patch 나누기(16 × 16 / 16)는 1 × 1 / 768채널이 된다.
+
+### 11.5 명령
+
+```bash
+# PC: 그림 (SVG, 그리고 PNG 사본)
+python3 docs/figs/src/make_evta_runtime_figs.py 19
+google-chrome --headless --disable-gpu --hide-scrollbars --window-size=1200,884 \
+  --screenshot=docs/figs/savta_19_conv0_pack.png docs/figs/savta_19_conv0_pack.svg
+
+# PC: 접힌 첫 conv의 호출을 bundle에서 보기 (끝의 7, 7, 2, 3, 48 = KH, KW, stride, pad, 접힌 채널)
+grep -n "preprocess_conv0pack" Debug2_remote/vta/bundles/Resnet50TvTest/resnet50.cpp
 ```

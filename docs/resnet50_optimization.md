@@ -36,7 +36,7 @@ runtime과 컴파일러
 
 ### 방법별 그림
 
-그림이 있는 방법은 1, 4, 5번(systolic GEMM, 32 × 32), 2번(int8로 줄이는 일과 bias를 GEMM 안에서), 3번(RTL DMA), 6번(residual 더하기와 max pool을 store에서), 7번(HLS로 변환한 블록을 모두 RTL로), 8번(layer 사이를 SAVTA 배치 그대로), 9번(명령을 기록해 두고 다시 쓰기), 10번(겹치기), 12번(conv schedule 탐색)이다. 나머지는 그리는 대로 여기에 더한다.
+그림이 있는 방법은 1, 4, 5번(systolic GEMM, 32 × 32), 2번(int8로 줄이는 일과 bias를 GEMM 안에서), 3번(RTL DMA), 6번(residual 더하기와 max pool을 store에서), 7번(HLS로 변환한 블록을 모두 RTL로), 8번(layer 사이를 SAVTA 배치 그대로), 9번(명령을 기록해 두고 다시 쓰기), 10번(겹치기), 11번(첫 conv를 채널로 접기), 12번(conv schedule 탐색)이다. 나머지는 그리는 대로 여기에 더한다.
 
 **1, 4, 5번: systolic GEMM과 32 × 32.** 칸이 이웃 칸과만 이어져서 array를 키워도 가장 긴 배선이 늘지 않는다. 그래서 16 × 16(DSP 256)과 32 × 32(DSP 512)가 같은 579.41 MHz로 돈다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §3에 있다.
 
@@ -71,6 +71,10 @@ runtime과 컴파일러
 ![ResNet50 한 장의 시간 선, 묶음별 합](figs/savta_10_resnet50_timeline_groups.svg)
 
 ![ResNet50 한 장의 시간 선](figs/savta_09_resnet50_timeline.svg)
+
+**11번: 첫 conv를 채널로 접는다.** GEMM은 한 step에 입력 채널 16개 묶음을 곱하는데 첫 conv의 입력은 색 3개뿐이라, 0으로 채우면 곱셈기의 13/16이 0을 곱한다. 그래서 창의 가로 7칸과 stride 2의 두 줄을 채널로 접어(2 × 7 × 3 = 42 → 48채널) 7 × 7 / stride 2를 4 × 1 / stride 1로 돌린다. 출력 한 칸의 GEMM step이 49 → 12가 되고 출력 byte는 같다. 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §11에 있다.
+
+![첫 conv를 채널로 접는다: 7 × 7 / stride 2를 4 × 1로 바꿔 곱셈기가 0을 곱하지 않게 한다](figs/savta_19_conv0_pack.svg)
 
 **12번: conv schedule 탐색.** conv를 몇 줄 × 몇 칸의 tile로 잘라 SAVTA에 올릴지, buffer를 몇 구획(thread)으로 나눌지는 식으로 정하지 못한다. 그래서 conv 모양마다 후보를 보드에서 재서 고르고, 고른 값을 실제 한 장 시간으로 다시 확인한다. 지금 판에서 다시 찾아 모양 8개를 바꾸니 Resnet50Tv가 9.98 → 9.69 ms다(하드웨어는 그대로, 결과 bytes도 그대로). 설명은 [savta_performance_analysis.md](savta_performance_analysis.md) §6이다.
 

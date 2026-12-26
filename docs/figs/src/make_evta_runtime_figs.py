@@ -1691,6 +1691,105 @@ def f18():
     s.text(44, KY + 81, "· 명령을 컴파일할 때 만들어 파일로 싣는 것(AOT)이 다음 단계다. 그러면 첫 이미지도 빠르다", 13, color="#333333")
     return s
 
+#### JO added (2026-12-26): method 11, the first conv folded into channels (model-compiler -vta-conv0-pack, vtalib
+#### preprocess_conv0pack; docs/resnet18_optimization.md 3.12): packed pixel (q, x), channel (dh * 7 + j) * 3 + c =
+#### padded input (2 q + dh, 2 x + j, c); 7 x 7 / 2 over 3 channels = 4 x 1 / 1 over 48 channels
+@fig(19, "conv0_pack")
+def f19():
+    s = Svg(1200, 884, "첫 conv를 채널로 접는다: 7 × 7 / stride 2를 4 × 1로 바꿔 곱셈기가 0을 곱하지 않게 한다")
+    RGB = ("#d9695c", "#5aa651", "#4a7fc0")
+    PAIR = (("#cfe0f5", "#a9c6ea", "#2f5f98"), ("#d6efcf", "#b2dca7", "#3c8a35"), ("#fde5cc", "#f6c998", "#c06a10"), ("#e8dcf5", "#cfb9ea", "#6c4a9a"))
+    # ---------------- top: the problem, how full one GEMM step is
+    s.rect(24, 62, 1152, 152, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(44, 92, "문제: GEMM은 한 step에 입력 채널 16개 묶음을 곱한다. 첫 conv의 입력은 색 3개(R, G, B)뿐이다", 15.5, weight="bold")
+    SX = 250
+    s.text(44, 126, "앞서: 0으로 채운다", 13, weight="bold", color="#8a241a")
+    for k in range(16):
+        s.rect(SX + k * 22, 110, 20, 24, RGB[k] if k < 3 else "#e3e6ea", "#ffffff", 1, 3)
+        if k >= 3:
+            s.text(SX + k * 22 + 10, 127, "0", 11, anchor="middle", color="#8b93a0")
+    s.text(SX + 368, 121, "16칸 가운데 3칸만 일한다 (19 %)", 12.5, weight="bold", color="#8a241a")
+    s.text(SX + 368, 138, "그 step을 창의 칸마다, 7 × 7 = 49번 한다", 11.8, color="#444444")
+    s.text(44, 176, "지금: 접어서 채운다", 13, weight="bold", color="#225a1d")
+    for k in range(48):
+        s.rect(SX + k * 7.33, 160, 6.3, 24, RGB[k % 3] if k < 42 else "#e3e6ea", "none", 0, 1.5)
+    for b in (1, 2):
+        s.line(SX + b * 16 * 7.33 - 0.5, 156, SX + b * 16 * 7.33 - 0.5, 188, "#333333", 1.2)
+    s.text(SX + 368, 171, "48칸(묶음 3개) 가운데 42칸에 값이 있다 (88 %)", 12.5, weight="bold", color="#225a1d")
+    s.text(SX + 368, 188, "창은 4 × 1 = 4칸. step은 4 × 묶음 3 = 12번", 11.8, color="#444444")
+    s.text(44, 204, "곱셈기와 배선은 그대로다. 입력을 줄 세우는 순서와 weight의 자리만 바꾼다", 11.5, color="#555555")
+    # ---------------- middle: how the window is folded
+    s.rect(24, 230, 1152, 344, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(44, 260, "접는 방법: 같은 값을 다른 자리에 놓는다 (색 = 원래의 줄 두 개씩)", 15.5, weight="bold")
+    gx, gy, cs = 70, 296, 26
+    s.text(gx, gy - 12, "원래: 7 × 7 창, 칸마다 값 3개 (R, G, B)", 12.3, weight="bold", color="#333333")
+    for r in range(8):
+        f, f2, st = PAIR[r // 2]
+        for c in range(7):
+            out = r == 7
+            s.rect(gx + c * cs, gy + r * cs, cs - 2, cs - 2, "#eef0f3" if out else (f if r % 2 == 0 else f2), "#b9c0c9" if out else st, 1, 3, dash="3,2" if out else None)
+        s.text(gx + 7 * cs + 6, gy + r * cs + 17, f"줄 {r}" + (" = 0" if r == 7 else ""), 11, color="#666666")
+    s.rect(gx - 3, gy - 3, 7 * cs + 4, 7 * cs + 4, "none", "#222222", 1.8, 4)
+    s.text(gx, gy + 8 * cs + 18, "창은 2칸씩 건너뛴다 (stride 2). 줄 7은 창 밖", 11.5, color="#444444")
+    bx0 = 318
+    for k, (t, l1, l2) in enumerate((("① 가로 한 줄을 채널로", "창의 가로 7칸 × 색 3개 = 값 21개를", "한 픽셀의 채널 21개로 줄 세운다"),
+                                     ("② 두 줄을 한 픽셀에", "창이 2줄씩 건너뛰므로 이웃한 두 줄을", "같이 넣는다. 21 × 2 = 42 → 48채널"))):
+        yy = 296 + k * 96
+        s.rect(bx0, yy, 280, 82, "#ffffff", "#8b93a0", 1.3, 7)
+        s.text(bx0 + 14, yy + 24, t, 13, weight="bold", color="#222222")
+        s.text(bx0 + 14, yy + 45, l1, 11.5, color="#444444")
+        s.text(bx0 + 14, yy + 63, l2, 11.5, color="#444444")
+    s.arrow(bx0 + 282, 378, 634, 378, "k", 1.6)
+    s.text(bx0 + 4, 510, "가로: 접힌 픽셀 하나가 창의 폭을 다 담는다 → 폭 1", 11.5, color="#333333")
+    s.text(bx0 + 4, 528, "세로: 두 줄씩 4묶음 (8줄, 남는 한 줄은 0) → 높이 4", 11.5, color="#333333")
+    px0, cw_ = 640, 10.6
+    s.text(px0 - 6, 284, "접은 뒤: 4 × 1 창, 픽셀마다 48채널 (16채널 묶음 3개)", 12.3, weight="bold", color="#333333")
+    for k in range(4):
+        f, f2, st = PAIR[k]
+        yy = 320 + k * 52
+        s.text(px0, yy - 5, f"접힌 픽셀 {k}  =  원래 줄 {2 * k}, {2 * k + 1}", 11, color="#555555")
+        zero = k == 3
+        s.rect(px0, yy, 21 * cw_, 26, f, st, 1.1, 3)
+        s.text(px0 + 21 * cw_ / 2, yy + 17, f"줄 {2 * k}의 값 21개", 11, anchor="middle", color="#222222")
+        s.rect(px0 + 21 * cw_, yy, 21 * cw_, 26, "#eef0f3" if zero else f2, "#b9c0c9" if zero else st, 1.1, 3, dash="3,2" if zero else None)
+        s.text(px0 + 31.5 * cw_, yy + 17, "줄 7 (weight 0)" if zero else f"줄 {2 * k + 1}의 값 21개", 11, anchor="middle", color="#666666" if zero else "#222222")
+        s.rect(px0 + 42 * cw_, yy, 6 * cw_, 26, "#e3e6ea", "#b9c0c9", 1.1, 3)
+        s.text(px0 + 45 * cw_, yy + 17, "0", 11, anchor="middle", color="#8b93a0")
+        for b in (1, 2):
+            s.line(px0 + b * 16 * cw_, yy - 3, px0 + b * 16 * cw_, yy + 29, "#222222", 1.3, dash="2,2")
+    s.rect(px0 - 6, 298, 48 * cw_ + 12, 4 * 52 + 6, "none", "#222222", 1.8, 4)
+    s.text(px0, 538, "점선 = 16채널 묶음의 경계. GEMM step 하나가 묶음 하나를 곱한다", 11.5, color="#444444")
+    s.text(px0, 556, "접는 일은 CPU가 입력을 복사할 때 같이 한다. 더하는 값들이 같아 출력 byte가 같다", 11.5, color="#444444")
+    # ---------------- bottom left: counting
+    s.rect(24, 590, 640, 152, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(44, 620, "세어 보기: 출력 한 칸을 만드는 GEMM step", 15.5, weight="bold")
+    cx = (44, 196, 300, 404, 520)
+    for k, h in enumerate(("", "창의 칸", "채널 묶음", "step", "일하는 곱셈기")):
+        s.text(cx[k], 646, h, 11.8, weight="bold", color="#555555")
+    for r, (row, col) in enumerate(((("앞서 (0으로 채움)", "7 × 7 = 49", "1", "49", "3 / 16 = 19 %"), "#8a241a"), (("지금 (접음)", "4 × 1 = 4", "3", "12", "147 / 192 = 77 %"), "#225a1d"))):
+        yy = 670 + r * 26
+        s.line(44, yy - 17, 644, yy - 17, "#d5d9df", 1)
+        for k, v in enumerate(row):
+            s.text(cx[k], yy, v, 13 if k else 12.3, weight="bold" if k in (0, 3) else "normal", color=col if k in (0, 3) else "#222222")
+    s.text(44, 730, "77 %: 4칸 × 48 = 192 가운데 원래 값 7 × 7 × 3 = 147. 지금의 32 × 32 GEMM은 묶음 둘을 한 step에 곱해 8번", 11.5, color="#555555")
+    # ---------------- bottom right: gains
+    s.rect(676, 590, 500, 152, "#fafbfc", "#c9ced6", 1.2, 10)
+    s.text(696, 620, "얻은 것 (넣을 때 잰 값, Resnet18)", 15.5, weight="bold")
+    for k, (t, big, note) in enumerate((("첫 conv가 SAVTA에서 도는 시간", "9.13 → 3.64 ms", "−60 %"), ("한 장 (CPU 1 core)", "34.48 → 29.19 ms", "−15 %"))):
+        x = 696 + k * 236
+        s.rect(x, 634, 224, 70, "#ffffff", "#b9c0c9", 1.2, 8)
+        s.text(x + 12, 654, t, 11.5, weight="bold", color="#555555")
+        s.text(x + 12, 680, big, 17.5, weight="bold", color="#2c6a26")
+        s.text(x + 12, 697, note, 12, weight="bold", color="#2c6a26")
+    s.text(696, 724, "systolic 400 MHz 판. conv 출력 40개가 0으로 채운 길과 byte 단위로 같다", 11.3, color="#555555")
+    # ---------------- key strip
+    KY = 758
+    s.rect(24, KY, 1152, 104, "#fff6d6", "#c9a400", 1.6, 10)
+    s.text(44, KY + 32, "핵심: 첫 conv의 입력을 GEMM에 맞는 모양으로 미리 줄 세운다 → 0을 곱하던 곱셈기가 일을 한다 (step 49 → 12)", 17, weight="bold")
+    s.text(44, KY + 60, "· 컴파일러가 한다: 채널이 적은 첫 conv를 찾아 weight를 접힌 자리에 써 두고, 입력 복사가 접도록 호출을 낸다. 하드웨어는 그대로다", 13, color="#333333")
+    s.text(44, KY + 81, "· 일반형: K × K / stride s, 채널 C → ceil(K / s) × 1 / stride 1, 채널 s · K · C. ResNet50의 첫 conv도 같고, DeiT의 patch 나누기는 1 × 1이 된다", 13, color="#333333")
+    return s
+
 
 def main():
     nums = [int(a) for a in sys.argv[1:]] or sorted(FIGS)

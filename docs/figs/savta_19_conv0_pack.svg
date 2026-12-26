@@ -1,0 +1,258 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="884" viewBox="0 0 1200 884" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif">
+<title>첫 conv를 채널로 접는다: 7 × 7 / stride 2를 4 × 1로 바꿔 곱셈기가 0을 곱하지 않게 한다</title>
+<defs>
+<marker id="ara" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#333333"/></marker>
+<marker id="arb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f5f98"/></marker>
+<marker id="aro" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c06a10"/></marker>
+<marker id="arg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3c8a35"/></marker>
+<marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/></marker>
+<marker id="arp" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6d4596"/></marker>
+<marker id="ary" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a7b00"/></marker>
+<marker id="ark" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#888888"/></marker>
+</defs>
+<rect x="0.0" y="0.0" width="1200.0" height="884.0" rx="0" fill="#ffffff" stroke="none" stroke-width="1.2"/>
+<text x="24.0" y="38.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="22" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">첫 conv를 채널로 접는다: 7 × 7 / stride 2를 4 × 1로 바꿔 곱셈기가 0을 곱하지 않게 한다</text>
+<rect x="24.0" y="62.0" width="1152.0" height="152.0" rx="10" fill="#fafbfc" stroke="#c9ced6" stroke-width="1.2"/>
+<text x="44.0" y="92.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15.5" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">문제: GEMM은 한 step에 입력 채널 16개 묶음을 곱한다. 첫 conv의 입력은 색 3개(R, G, B)뿐이다</text>
+<text x="44.0" y="126.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#8a241a" xml:space="preserve">앞서: 0으로 채운다</text>
+<rect x="250.0" y="110.0" width="20.0" height="24.0" rx="3" fill="#d9695c" stroke="#ffffff" stroke-width="1"/>
+<rect x="272.0" y="110.0" width="20.0" height="24.0" rx="3" fill="#5aa651" stroke="#ffffff" stroke-width="1"/>
+<rect x="294.0" y="110.0" width="20.0" height="24.0" rx="3" fill="#4a7fc0" stroke="#ffffff" stroke-width="1"/>
+<rect x="316.0" y="110.0" width="20.0" height="24.0" rx="3" fill="#e3e6ea" stroke="#ffffff" stroke-width="1"/>
+<text x="326.0" y="127.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#8b93a0" xml:space="preserve">0</text>
+<rect x="338.0" y="110.0" width="20.0" height="24.0" rx="3" fill="#e3e6ea" stroke="#ffffff" stroke-width="1"/>
+<text x="348.0" y="127.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#8b93a0" xml:space="preserve">0</text>
+<rect x="360.0" y="110.0" width="20.0" height="24.0" rx="3" fill="#e3e6ea" stroke="#ffffff" stroke-width="1"/>
+<text x="370.0" y="127.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#8b93a0" xml:space="preserve">0</text>
+<rect x="382.0" y="110.0" width="20.0" height="24.0" rx="3" fill="#e3e6ea" stroke="#ffffff" stroke-width="1"/>
+<text x="392.0" y="127.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#8b93a0" xml:space="preserve">0</text>
+<rect x="404.0" y="110.0" width="20.0" height="24.0" rx="3" fill="#e3e6ea" stroke="#ffffff" stroke-width="1"/>
+<text x="414.0" y="127.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#8b93a0" xml:space="preserve">0</text>
+<rect x="426.0" y="110.0" width="20.0" height="24.0" rx="3" fill="#e3e6ea" stroke="#ffffff" stroke-width="1"/>
+<text x="436.0" y="127.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#8b93a0" xml:space="preserve">0</text>
+<rect x="448.0" y="110.0" width="20.0" height="24.0" rx="3" fill="#e3e6ea" stroke="#ffffff" stroke-width="1"/>
+<text x="458.0" y="127.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#8b93a0" xml:space="preserve">0</text>
+<rect x="470.0" y="110.0" width="20.0" height="24.0" rx="3" fill="#e3e6ea" stroke="#ffffff" stroke-width="1"/>
+<text x="480.0" y="127.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#8b93a0" xml:space="preserve">0</text>
+<rect x="492.0" y="110.0" width="20.0" height="24.0" rx="3" fill="#e3e6ea" stroke="#ffffff" stroke-width="1"/>
+<text x="502.0" y="127.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#8b93a0" xml:space="preserve">0</text>
+<rect x="514.0" y="110.0" width="20.0" height="24.0" rx="3" fill="#e3e6ea" stroke="#ffffff" stroke-width="1"/>
+<text x="524.0" y="127.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#8b93a0" xml:space="preserve">0</text>
+<rect x="536.0" y="110.0" width="20.0" height="24.0" rx="3" fill="#e3e6ea" stroke="#ffffff" stroke-width="1"/>
+<text x="546.0" y="127.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#8b93a0" xml:space="preserve">0</text>
+<rect x="558.0" y="110.0" width="20.0" height="24.0" rx="3" fill="#e3e6ea" stroke="#ffffff" stroke-width="1"/>
+<text x="568.0" y="127.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#8b93a0" xml:space="preserve">0</text>
+<rect x="580.0" y="110.0" width="20.0" height="24.0" rx="3" fill="#e3e6ea" stroke="#ffffff" stroke-width="1"/>
+<text x="590.0" y="127.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#8b93a0" xml:space="preserve">0</text>
+<text x="618.0" y="121.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="bold" fill="#8a241a" xml:space="preserve">16칸 가운데 3칸만 일한다 (19 %)</text>
+<text x="618.0" y="138.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.8" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">그 step을 창의 칸마다, 7 × 7 = 49번 한다</text>
+<text x="44.0" y="176.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#225a1d" xml:space="preserve">지금: 접어서 채운다</text>
+<rect x="250.0" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#d9695c" stroke="none" stroke-width="0"/>
+<rect x="257.3" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#5aa651" stroke="none" stroke-width="0"/>
+<rect x="264.7" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#4a7fc0" stroke="none" stroke-width="0"/>
+<rect x="272.0" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#d9695c" stroke="none" stroke-width="0"/>
+<rect x="279.3" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#5aa651" stroke="none" stroke-width="0"/>
+<rect x="286.6" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#4a7fc0" stroke="none" stroke-width="0"/>
+<rect x="294.0" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#d9695c" stroke="none" stroke-width="0"/>
+<rect x="301.3" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#5aa651" stroke="none" stroke-width="0"/>
+<rect x="308.6" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#4a7fc0" stroke="none" stroke-width="0"/>
+<rect x="316.0" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#d9695c" stroke="none" stroke-width="0"/>
+<rect x="323.3" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#5aa651" stroke="none" stroke-width="0"/>
+<rect x="330.6" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#4a7fc0" stroke="none" stroke-width="0"/>
+<rect x="338.0" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#d9695c" stroke="none" stroke-width="0"/>
+<rect x="345.3" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#5aa651" stroke="none" stroke-width="0"/>
+<rect x="352.6" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#4a7fc0" stroke="none" stroke-width="0"/>
+<rect x="359.9" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#d9695c" stroke="none" stroke-width="0"/>
+<rect x="367.3" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#5aa651" stroke="none" stroke-width="0"/>
+<rect x="374.6" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#4a7fc0" stroke="none" stroke-width="0"/>
+<rect x="381.9" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#d9695c" stroke="none" stroke-width="0"/>
+<rect x="389.3" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#5aa651" stroke="none" stroke-width="0"/>
+<rect x="396.6" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#4a7fc0" stroke="none" stroke-width="0"/>
+<rect x="403.9" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#d9695c" stroke="none" stroke-width="0"/>
+<rect x="411.3" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#5aa651" stroke="none" stroke-width="0"/>
+<rect x="418.6" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#4a7fc0" stroke="none" stroke-width="0"/>
+<rect x="425.9" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#d9695c" stroke="none" stroke-width="0"/>
+<rect x="433.2" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#5aa651" stroke="none" stroke-width="0"/>
+<rect x="440.6" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#4a7fc0" stroke="none" stroke-width="0"/>
+<rect x="447.9" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#d9695c" stroke="none" stroke-width="0"/>
+<rect x="455.2" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#5aa651" stroke="none" stroke-width="0"/>
+<rect x="462.6" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#4a7fc0" stroke="none" stroke-width="0"/>
+<rect x="469.9" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#d9695c" stroke="none" stroke-width="0"/>
+<rect x="477.2" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#5aa651" stroke="none" stroke-width="0"/>
+<rect x="484.6" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#4a7fc0" stroke="none" stroke-width="0"/>
+<rect x="491.9" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#d9695c" stroke="none" stroke-width="0"/>
+<rect x="499.2" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#5aa651" stroke="none" stroke-width="0"/>
+<rect x="506.6" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#4a7fc0" stroke="none" stroke-width="0"/>
+<rect x="513.9" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#d9695c" stroke="none" stroke-width="0"/>
+<rect x="521.2" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#5aa651" stroke="none" stroke-width="0"/>
+<rect x="528.5" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#4a7fc0" stroke="none" stroke-width="0"/>
+<rect x="535.9" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#d9695c" stroke="none" stroke-width="0"/>
+<rect x="543.2" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#5aa651" stroke="none" stroke-width="0"/>
+<rect x="550.5" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#4a7fc0" stroke="none" stroke-width="0"/>
+<rect x="557.9" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#e3e6ea" stroke="none" stroke-width="0"/>
+<rect x="565.2" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#e3e6ea" stroke="none" stroke-width="0"/>
+<rect x="572.5" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#e3e6ea" stroke="none" stroke-width="0"/>
+<rect x="579.9" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#e3e6ea" stroke="none" stroke-width="0"/>
+<rect x="587.2" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#e3e6ea" stroke="none" stroke-width="0"/>
+<rect x="594.5" y="160.0" width="6.3" height="24.0" rx="1.5" fill="#e3e6ea" stroke="none" stroke-width="0"/>
+<line x1="366.8" y1="156.0" x2="366.8" y2="188.0" stroke="#333333" stroke-width="1.2"/>
+<line x1="484.1" y1="156.0" x2="484.1" y2="188.0" stroke="#333333" stroke-width="1.2"/>
+<text x="618.0" y="171.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.5" text-anchor="start" font-weight="bold" fill="#225a1d" xml:space="preserve">48칸(묶음 3개) 가운데 42칸에 값이 있다 (88 %)</text>
+<text x="618.0" y="188.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.8" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">창은 4 × 1 = 4칸. step은 4 × 묶음 3 = 12번</text>
+<text x="44.0" y="204.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">곱셈기와 배선은 그대로다. 입력을 줄 세우는 순서와 weight의 자리만 바꾼다</text>
+<rect x="24.0" y="230.0" width="1152.0" height="344.0" rx="10" fill="#fafbfc" stroke="#c9ced6" stroke-width="1.2"/>
+<text x="44.0" y="260.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15.5" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">접는 방법: 같은 값을 다른 자리에 놓는다 (색 = 원래의 줄 두 개씩)</text>
+<text x="70.0" y="284.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.3" text-anchor="start" font-weight="bold" fill="#333333" xml:space="preserve">원래: 7 × 7 창, 칸마다 값 3개 (R, G, B)</text>
+<rect x="70.0" y="296.0" width="24.0" height="24.0" rx="3" fill="#cfe0f5" stroke="#2f5f98" stroke-width="1"/>
+<rect x="96.0" y="296.0" width="24.0" height="24.0" rx="3" fill="#cfe0f5" stroke="#2f5f98" stroke-width="1"/>
+<rect x="122.0" y="296.0" width="24.0" height="24.0" rx="3" fill="#cfe0f5" stroke="#2f5f98" stroke-width="1"/>
+<rect x="148.0" y="296.0" width="24.0" height="24.0" rx="3" fill="#cfe0f5" stroke="#2f5f98" stroke-width="1"/>
+<rect x="174.0" y="296.0" width="24.0" height="24.0" rx="3" fill="#cfe0f5" stroke="#2f5f98" stroke-width="1"/>
+<rect x="200.0" y="296.0" width="24.0" height="24.0" rx="3" fill="#cfe0f5" stroke="#2f5f98" stroke-width="1"/>
+<rect x="226.0" y="296.0" width="24.0" height="24.0" rx="3" fill="#cfe0f5" stroke="#2f5f98" stroke-width="1"/>
+<text x="258.0" y="313.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="start" font-weight="normal" fill="#666666" xml:space="preserve">줄 0</text>
+<rect x="70.0" y="322.0" width="24.0" height="24.0" rx="3" fill="#a9c6ea" stroke="#2f5f98" stroke-width="1"/>
+<rect x="96.0" y="322.0" width="24.0" height="24.0" rx="3" fill="#a9c6ea" stroke="#2f5f98" stroke-width="1"/>
+<rect x="122.0" y="322.0" width="24.0" height="24.0" rx="3" fill="#a9c6ea" stroke="#2f5f98" stroke-width="1"/>
+<rect x="148.0" y="322.0" width="24.0" height="24.0" rx="3" fill="#a9c6ea" stroke="#2f5f98" stroke-width="1"/>
+<rect x="174.0" y="322.0" width="24.0" height="24.0" rx="3" fill="#a9c6ea" stroke="#2f5f98" stroke-width="1"/>
+<rect x="200.0" y="322.0" width="24.0" height="24.0" rx="3" fill="#a9c6ea" stroke="#2f5f98" stroke-width="1"/>
+<rect x="226.0" y="322.0" width="24.0" height="24.0" rx="3" fill="#a9c6ea" stroke="#2f5f98" stroke-width="1"/>
+<text x="258.0" y="339.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="start" font-weight="normal" fill="#666666" xml:space="preserve">줄 1</text>
+<rect x="70.0" y="348.0" width="24.0" height="24.0" rx="3" fill="#d6efcf" stroke="#3c8a35" stroke-width="1"/>
+<rect x="96.0" y="348.0" width="24.0" height="24.0" rx="3" fill="#d6efcf" stroke="#3c8a35" stroke-width="1"/>
+<rect x="122.0" y="348.0" width="24.0" height="24.0" rx="3" fill="#d6efcf" stroke="#3c8a35" stroke-width="1"/>
+<rect x="148.0" y="348.0" width="24.0" height="24.0" rx="3" fill="#d6efcf" stroke="#3c8a35" stroke-width="1"/>
+<rect x="174.0" y="348.0" width="24.0" height="24.0" rx="3" fill="#d6efcf" stroke="#3c8a35" stroke-width="1"/>
+<rect x="200.0" y="348.0" width="24.0" height="24.0" rx="3" fill="#d6efcf" stroke="#3c8a35" stroke-width="1"/>
+<rect x="226.0" y="348.0" width="24.0" height="24.0" rx="3" fill="#d6efcf" stroke="#3c8a35" stroke-width="1"/>
+<text x="258.0" y="365.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="start" font-weight="normal" fill="#666666" xml:space="preserve">줄 2</text>
+<rect x="70.0" y="374.0" width="24.0" height="24.0" rx="3" fill="#b2dca7" stroke="#3c8a35" stroke-width="1"/>
+<rect x="96.0" y="374.0" width="24.0" height="24.0" rx="3" fill="#b2dca7" stroke="#3c8a35" stroke-width="1"/>
+<rect x="122.0" y="374.0" width="24.0" height="24.0" rx="3" fill="#b2dca7" stroke="#3c8a35" stroke-width="1"/>
+<rect x="148.0" y="374.0" width="24.0" height="24.0" rx="3" fill="#b2dca7" stroke="#3c8a35" stroke-width="1"/>
+<rect x="174.0" y="374.0" width="24.0" height="24.0" rx="3" fill="#b2dca7" stroke="#3c8a35" stroke-width="1"/>
+<rect x="200.0" y="374.0" width="24.0" height="24.0" rx="3" fill="#b2dca7" stroke="#3c8a35" stroke-width="1"/>
+<rect x="226.0" y="374.0" width="24.0" height="24.0" rx="3" fill="#b2dca7" stroke="#3c8a35" stroke-width="1"/>
+<text x="258.0" y="391.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="start" font-weight="normal" fill="#666666" xml:space="preserve">줄 3</text>
+<rect x="70.0" y="400.0" width="24.0" height="24.0" rx="3" fill="#fde5cc" stroke="#c06a10" stroke-width="1"/>
+<rect x="96.0" y="400.0" width="24.0" height="24.0" rx="3" fill="#fde5cc" stroke="#c06a10" stroke-width="1"/>
+<rect x="122.0" y="400.0" width="24.0" height="24.0" rx="3" fill="#fde5cc" stroke="#c06a10" stroke-width="1"/>
+<rect x="148.0" y="400.0" width="24.0" height="24.0" rx="3" fill="#fde5cc" stroke="#c06a10" stroke-width="1"/>
+<rect x="174.0" y="400.0" width="24.0" height="24.0" rx="3" fill="#fde5cc" stroke="#c06a10" stroke-width="1"/>
+<rect x="200.0" y="400.0" width="24.0" height="24.0" rx="3" fill="#fde5cc" stroke="#c06a10" stroke-width="1"/>
+<rect x="226.0" y="400.0" width="24.0" height="24.0" rx="3" fill="#fde5cc" stroke="#c06a10" stroke-width="1"/>
+<text x="258.0" y="417.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="start" font-weight="normal" fill="#666666" xml:space="preserve">줄 4</text>
+<rect x="70.0" y="426.0" width="24.0" height="24.0" rx="3" fill="#f6c998" stroke="#c06a10" stroke-width="1"/>
+<rect x="96.0" y="426.0" width="24.0" height="24.0" rx="3" fill="#f6c998" stroke="#c06a10" stroke-width="1"/>
+<rect x="122.0" y="426.0" width="24.0" height="24.0" rx="3" fill="#f6c998" stroke="#c06a10" stroke-width="1"/>
+<rect x="148.0" y="426.0" width="24.0" height="24.0" rx="3" fill="#f6c998" stroke="#c06a10" stroke-width="1"/>
+<rect x="174.0" y="426.0" width="24.0" height="24.0" rx="3" fill="#f6c998" stroke="#c06a10" stroke-width="1"/>
+<rect x="200.0" y="426.0" width="24.0" height="24.0" rx="3" fill="#f6c998" stroke="#c06a10" stroke-width="1"/>
+<rect x="226.0" y="426.0" width="24.0" height="24.0" rx="3" fill="#f6c998" stroke="#c06a10" stroke-width="1"/>
+<text x="258.0" y="443.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="start" font-weight="normal" fill="#666666" xml:space="preserve">줄 5</text>
+<rect x="70.0" y="452.0" width="24.0" height="24.0" rx="3" fill="#e8dcf5" stroke="#6c4a9a" stroke-width="1"/>
+<rect x="96.0" y="452.0" width="24.0" height="24.0" rx="3" fill="#e8dcf5" stroke="#6c4a9a" stroke-width="1"/>
+<rect x="122.0" y="452.0" width="24.0" height="24.0" rx="3" fill="#e8dcf5" stroke="#6c4a9a" stroke-width="1"/>
+<rect x="148.0" y="452.0" width="24.0" height="24.0" rx="3" fill="#e8dcf5" stroke="#6c4a9a" stroke-width="1"/>
+<rect x="174.0" y="452.0" width="24.0" height="24.0" rx="3" fill="#e8dcf5" stroke="#6c4a9a" stroke-width="1"/>
+<rect x="200.0" y="452.0" width="24.0" height="24.0" rx="3" fill="#e8dcf5" stroke="#6c4a9a" stroke-width="1"/>
+<rect x="226.0" y="452.0" width="24.0" height="24.0" rx="3" fill="#e8dcf5" stroke="#6c4a9a" stroke-width="1"/>
+<text x="258.0" y="469.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="start" font-weight="normal" fill="#666666" xml:space="preserve">줄 6</text>
+<rect x="70.0" y="478.0" width="24.0" height="24.0" rx="3" fill="#eef0f3" stroke="#b9c0c9" stroke-width="1" stroke-dasharray="3,2"/>
+<rect x="96.0" y="478.0" width="24.0" height="24.0" rx="3" fill="#eef0f3" stroke="#b9c0c9" stroke-width="1" stroke-dasharray="3,2"/>
+<rect x="122.0" y="478.0" width="24.0" height="24.0" rx="3" fill="#eef0f3" stroke="#b9c0c9" stroke-width="1" stroke-dasharray="3,2"/>
+<rect x="148.0" y="478.0" width="24.0" height="24.0" rx="3" fill="#eef0f3" stroke="#b9c0c9" stroke-width="1" stroke-dasharray="3,2"/>
+<rect x="174.0" y="478.0" width="24.0" height="24.0" rx="3" fill="#eef0f3" stroke="#b9c0c9" stroke-width="1" stroke-dasharray="3,2"/>
+<rect x="200.0" y="478.0" width="24.0" height="24.0" rx="3" fill="#eef0f3" stroke="#b9c0c9" stroke-width="1" stroke-dasharray="3,2"/>
+<rect x="226.0" y="478.0" width="24.0" height="24.0" rx="3" fill="#eef0f3" stroke="#b9c0c9" stroke-width="1" stroke-dasharray="3,2"/>
+<text x="258.0" y="495.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="start" font-weight="normal" fill="#666666" xml:space="preserve">줄 7 = 0</text>
+<rect x="67.0" y="293.0" width="186.0" height="186.0" rx="4" fill="none" stroke="#222222" stroke-width="1.8"/>
+<text x="70.0" y="522.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">창은 2칸씩 건너뛴다 (stride 2). 줄 7은 창 밖</text>
+<rect x="318.0" y="296.0" width="280.0" height="82.0" rx="7" fill="#ffffff" stroke="#8b93a0" stroke-width="1.3"/>
+<text x="332.0" y="320.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">① 가로 한 줄을 채널로</text>
+<text x="332.0" y="341.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">창의 가로 7칸 × 색 3개 = 값 21개를</text>
+<text x="332.0" y="359.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">한 픽셀의 채널 21개로 줄 세운다</text>
+<rect x="318.0" y="392.0" width="280.0" height="82.0" rx="7" fill="#ffffff" stroke="#8b93a0" stroke-width="1.3"/>
+<text x="332.0" y="416.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">② 두 줄을 한 픽셀에</text>
+<text x="332.0" y="437.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">창이 2줄씩 건너뛰므로 이웃한 두 줄을</text>
+<text x="332.0" y="455.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">같이 넣는다. 21 × 2 = 42 → 48채널</text>
+<line x1="600.0" y1="378.0" x2="634.0" y2="378.0" stroke="#888888" stroke-width="1.6" marker-end="url(#ark)"/>
+<text x="322.0" y="510.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">가로: 접힌 픽셀 하나가 창의 폭을 다 담는다 → 폭 1</text>
+<text x="322.0" y="528.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">세로: 두 줄씩 4묶음 (8줄, 남는 한 줄은 0) → 높이 4</text>
+<text x="634.0" y="284.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.3" text-anchor="start" font-weight="bold" fill="#333333" xml:space="preserve">접은 뒤: 4 × 1 창, 픽셀마다 48채널 (16채널 묶음 3개)</text>
+<text x="640.0" y="315.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">접힌 픽셀 0  =  원래 줄 0, 1</text>
+<rect x="640.0" y="320.0" width="222.6" height="26.0" rx="3" fill="#cfe0f5" stroke="#2f5f98" stroke-width="1.1"/>
+<text x="751.3" y="337.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#222222" xml:space="preserve">줄 0의 값 21개</text>
+<rect x="862.6" y="320.0" width="222.6" height="26.0" rx="3" fill="#a9c6ea" stroke="#2f5f98" stroke-width="1.1"/>
+<text x="973.9" y="337.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#222222" xml:space="preserve">줄 1의 값 21개</text>
+<rect x="1085.2" y="320.0" width="63.6" height="26.0" rx="3" fill="#e3e6ea" stroke="#b9c0c9" stroke-width="1.1"/>
+<text x="1117.0" y="337.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#8b93a0" xml:space="preserve">0</text>
+<line x1="809.6" y1="317.0" x2="809.6" y2="349.0" stroke="#222222" stroke-width="1.3" stroke-dasharray="2,2"/>
+<line x1="979.2" y1="317.0" x2="979.2" y2="349.0" stroke="#222222" stroke-width="1.3" stroke-dasharray="2,2"/>
+<text x="640.0" y="367.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">접힌 픽셀 1  =  원래 줄 2, 3</text>
+<rect x="640.0" y="372.0" width="222.6" height="26.0" rx="3" fill="#d6efcf" stroke="#3c8a35" stroke-width="1.1"/>
+<text x="751.3" y="389.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#222222" xml:space="preserve">줄 2의 값 21개</text>
+<rect x="862.6" y="372.0" width="222.6" height="26.0" rx="3" fill="#b2dca7" stroke="#3c8a35" stroke-width="1.1"/>
+<text x="973.9" y="389.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#222222" xml:space="preserve">줄 3의 값 21개</text>
+<rect x="1085.2" y="372.0" width="63.6" height="26.0" rx="3" fill="#e3e6ea" stroke="#b9c0c9" stroke-width="1.1"/>
+<text x="1117.0" y="389.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#8b93a0" xml:space="preserve">0</text>
+<line x1="809.6" y1="369.0" x2="809.6" y2="401.0" stroke="#222222" stroke-width="1.3" stroke-dasharray="2,2"/>
+<line x1="979.2" y1="369.0" x2="979.2" y2="401.0" stroke="#222222" stroke-width="1.3" stroke-dasharray="2,2"/>
+<text x="640.0" y="419.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">접힌 픽셀 2  =  원래 줄 4, 5</text>
+<rect x="640.0" y="424.0" width="222.6" height="26.0" rx="3" fill="#fde5cc" stroke="#c06a10" stroke-width="1.1"/>
+<text x="751.3" y="441.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#222222" xml:space="preserve">줄 4의 값 21개</text>
+<rect x="862.6" y="424.0" width="222.6" height="26.0" rx="3" fill="#f6c998" stroke="#c06a10" stroke-width="1.1"/>
+<text x="973.9" y="441.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#222222" xml:space="preserve">줄 5의 값 21개</text>
+<rect x="1085.2" y="424.0" width="63.6" height="26.0" rx="3" fill="#e3e6ea" stroke="#b9c0c9" stroke-width="1.1"/>
+<text x="1117.0" y="441.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#8b93a0" xml:space="preserve">0</text>
+<line x1="809.6" y1="421.0" x2="809.6" y2="453.0" stroke="#222222" stroke-width="1.3" stroke-dasharray="2,2"/>
+<line x1="979.2" y1="421.0" x2="979.2" y2="453.0" stroke="#222222" stroke-width="1.3" stroke-dasharray="2,2"/>
+<text x="640.0" y="471.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">접힌 픽셀 3  =  원래 줄 6, 7</text>
+<rect x="640.0" y="476.0" width="222.6" height="26.0" rx="3" fill="#e8dcf5" stroke="#6c4a9a" stroke-width="1.1"/>
+<text x="751.3" y="493.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#222222" xml:space="preserve">줄 6의 값 21개</text>
+<rect x="862.6" y="476.0" width="222.6" height="26.0" rx="3" fill="#eef0f3" stroke="#b9c0c9" stroke-width="1.1" stroke-dasharray="3,2"/>
+<text x="973.9" y="493.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#666666" xml:space="preserve">줄 7 (weight 0)</text>
+<rect x="1085.2" y="476.0" width="63.6" height="26.0" rx="3" fill="#e3e6ea" stroke="#b9c0c9" stroke-width="1.1"/>
+<text x="1117.0" y="493.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11" text-anchor="middle" font-weight="normal" fill="#8b93a0" xml:space="preserve">0</text>
+<line x1="809.6" y1="473.0" x2="809.6" y2="505.0" stroke="#222222" stroke-width="1.3" stroke-dasharray="2,2"/>
+<line x1="979.2" y1="473.0" x2="979.2" y2="505.0" stroke="#222222" stroke-width="1.3" stroke-dasharray="2,2"/>
+<rect x="634.0" y="298.0" width="520.8" height="214.0" rx="4" fill="none" stroke="#222222" stroke-width="1.8"/>
+<text x="640.0" y="538.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">점선 = 16채널 묶음의 경계. GEMM step 하나가 묶음 하나를 곱한다</text>
+<text x="640.0" y="556.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="normal" fill="#444444" xml:space="preserve">접는 일은 CPU가 입력을 복사할 때 같이 한다. 더하는 값들이 같아 출력 byte가 같다</text>
+<rect x="24.0" y="590.0" width="640.0" height="152.0" rx="10" fill="#fafbfc" stroke="#c9ced6" stroke-width="1.2"/>
+<text x="44.0" y="620.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15.5" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">세어 보기: 출력 한 칸을 만드는 GEMM step</text>
+<text x="44.0" y="646.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.8" text-anchor="start" font-weight="bold" fill="#555555" xml:space="preserve"></text>
+<text x="196.0" y="646.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.8" text-anchor="start" font-weight="bold" fill="#555555" xml:space="preserve">창의 칸</text>
+<text x="300.0" y="646.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.8" text-anchor="start" font-weight="bold" fill="#555555" xml:space="preserve">채널 묶음</text>
+<text x="404.0" y="646.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.8" text-anchor="start" font-weight="bold" fill="#555555" xml:space="preserve">step</text>
+<text x="520.0" y="646.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.8" text-anchor="start" font-weight="bold" fill="#555555" xml:space="preserve">일하는 곱셈기</text>
+<line x1="44.0" y1="653.0" x2="644.0" y2="653.0" stroke="#d5d9df" stroke-width="1"/>
+<text x="44.0" y="670.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.3" text-anchor="start" font-weight="bold" fill="#8a241a" xml:space="preserve">앞서 (0으로 채움)</text>
+<text x="196.0" y="670.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">7 × 7 = 49</text>
+<text x="300.0" y="670.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">1</text>
+<text x="404.0" y="670.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#8a241a" xml:space="preserve">49</text>
+<text x="520.0" y="670.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">3 / 16 = 19 %</text>
+<line x1="44.0" y1="679.0" x2="644.0" y2="679.0" stroke="#d5d9df" stroke-width="1"/>
+<text x="44.0" y="696.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12.3" text-anchor="start" font-weight="bold" fill="#225a1d" xml:space="preserve">지금 (접음)</text>
+<text x="196.0" y="696.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">4 × 1 = 4</text>
+<text x="300.0" y="696.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">3</text>
+<text x="404.0" y="696.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="bold" fill="#225a1d" xml:space="preserve">12</text>
+<text x="520.0" y="696.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#222222" xml:space="preserve">147 / 192 = 77 %</text>
+<text x="44.0" y="730.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">77 %: 4칸 × 48 = 192 가운데 원래 값 7 × 7 × 3 = 147. 지금의 32 × 32 GEMM은 묶음 둘을 한 step에 곱해 8번</text>
+<rect x="676.0" y="590.0" width="500.0" height="152.0" rx="10" fill="#fafbfc" stroke="#c9ced6" stroke-width="1.2"/>
+<text x="696.0" y="620.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="15.5" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">얻은 것 (넣을 때 잰 값, Resnet18)</text>
+<rect x="696.0" y="634.0" width="224.0" height="70.0" rx="8" fill="#ffffff" stroke="#b9c0c9" stroke-width="1.2"/>
+<text x="708.0" y="654.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="bold" fill="#555555" xml:space="preserve">첫 conv가 SAVTA에서 도는 시간</text>
+<text x="708.0" y="680.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="17.5" text-anchor="start" font-weight="bold" fill="#2c6a26" xml:space="preserve">9.13 → 3.64 ms</text>
+<text x="708.0" y="697.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="bold" fill="#2c6a26" xml:space="preserve">−60 %</text>
+<rect x="932.0" y="634.0" width="224.0" height="70.0" rx="8" fill="#ffffff" stroke="#b9c0c9" stroke-width="1.2"/>
+<text x="944.0" y="654.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.5" text-anchor="start" font-weight="bold" fill="#555555" xml:space="preserve">한 장 (CPU 1 core)</text>
+<text x="944.0" y="680.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="17.5" text-anchor="start" font-weight="bold" fill="#2c6a26" xml:space="preserve">34.48 → 29.19 ms</text>
+<text x="944.0" y="697.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="12" text-anchor="start" font-weight="bold" fill="#2c6a26" xml:space="preserve">−15 %</text>
+<text x="696.0" y="724.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="11.3" text-anchor="start" font-weight="normal" fill="#555555" xml:space="preserve">systolic 400 MHz 판. conv 출력 40개가 0으로 채운 길과 byte 단위로 같다</text>
+<rect x="24.0" y="758.0" width="1152.0" height="104.0" rx="10" fill="#fff6d6" stroke="#c9a400" stroke-width="1.6"/>
+<text x="44.0" y="790.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="17" text-anchor="start" font-weight="bold" fill="#222222" xml:space="preserve">핵심: 첫 conv의 입력을 GEMM에 맞는 모양으로 미리 줄 세운다 → 0을 곱하던 곱셈기가 일을 한다 (step 49 → 12)</text>
+<text x="44.0" y="818.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">· 컴파일러가 한다: 채널이 적은 첫 conv를 찾아 weight를 접힌 자리에 써 두고, 입력 복사가 접도록 호출을 낸다. 하드웨어는 그대로다</text>
+<text x="44.0" y="839.0" font-family="'Noto Sans CJK KR', 'Noto Sans KR', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif" font-size="13" text-anchor="start" font-weight="normal" fill="#333333" xml:space="preserve">· 일반형: K × K / stride s, 채널 C → ceil(K / s) × 1 / stride 1, 채널 s · K · C. ResNet50의 첫 conv도 같고, DeiT의 patch 나누기는 1 × 1이 된다</text>
+</svg>
